@@ -1,0 +1,99 @@
+import pytest
+
+from coder_bee import models
+
+
+class _FakeChat:
+    def __init__(self, **kw):
+        self.kwargs = kw
+
+
+def test_opencode_go_slash_form_and_headers(monkeypatch):
+    captured = {}
+
+    class FakeChat:
+        def __init__(self, **kw):
+            captured.update(kw)
+
+    monkeypatch.setattr(models, "ChatOpenAI", FakeChat)
+    models.build_chat_model(
+        "opencode-go/kimi-k3",
+        session_id="acme/widgets:7",
+        environ={"OPENCODE_API_KEY": "k"},
+    )
+    assert captured["model"] == "kimi-k3"
+    assert captured["base_url"] == models.GO_BASE_URL
+    assert captured["default_headers"]["x-opencode-session"] == "acme/widgets:7"
+    assert captured["default_headers"]["User-Agent"].startswith("coder-bee/")
+
+
+def test_missing_go_key_errors(monkeypatch):
+    with pytest.raises(models.ModelConfigError):
+        models.build_chat_model("opencode-go:kimi-k3", session_id="s", environ={})
+
+
+def test_regular_provider_delegates(monkeypatch):
+    seen = {}
+
+    monkeypatch.setattr(
+        models,
+        "init_chat_model",
+        lambda spec: seen.setdefault("spec", spec),
+    )
+    models.build_chat_model("anthropic:claude-sonnet-4-6", session_id="s", environ={})
+    assert seen["spec"] == "anthropic:claude-sonnet-4-6"
+
+
+def test_go_api_key_forwarded(monkeypatch):
+    captured = {}
+
+    class FakeChat:
+        def __init__(self, **kw):
+            captured.update(kw)
+
+    monkeypatch.setattr(models, "ChatOpenAI", FakeChat)
+    models.build_chat_model(
+        "opencode-go:kimi-k3", session_id="s", environ={"OPENCODE_API_KEY": "k"}
+    )
+    assert captured["api_key"] == "k"
+
+
+def test_go_key_reads_os_environ(monkeypatch):
+    captured = {}
+
+    class FakeChat:
+        def __init__(self, **kw):
+            captured.update(kw)
+
+    monkeypatch.setattr(models, "ChatOpenAI", FakeChat)
+    monkeypatch.setenv("OPENCODE_API_KEY", "from-env")
+    models.build_chat_model("opencode-go/kimi-k3", session_id="s")
+    assert captured["api_key"] == "from-env"
+
+
+def test_missing_go_key_is_value_error(monkeypatch):
+    monkeypatch.setattr(models, "ChatOpenAI", _FakeChat)
+    with pytest.raises(ValueError):
+        models.build_chat_model("opencode-go:kimi-k3", session_id="s", environ={})
+
+
+@pytest.mark.parametrize(
+    ("spec", "expected"),
+    [
+        ("opencode-go/kimi-k3", ("opencode-go", "kimi-k3")),
+        ("opencode-go:kimi-k3", ("opencode-go", "kimi-k3")),
+        ("anthropic:claude-sonnet-4-6", ("anthropic", "claude-sonnet-4-6")),
+        ("openai:gpt-5", ("openai", "gpt-5")),
+    ],
+)
+def test_normalize_model_spec(spec, expected):
+    assert models.normalize_model_spec(spec) == expected
+
+
+@pytest.mark.parametrize(
+    "spec",
+    ["", "   ", "opencode-go", "opencode-go/", "opencode-go:", "anthropic", ":model"],
+)
+def test_normalize_model_spec_rejects_invalid(spec):
+    with pytest.raises(models.ModelConfigError):
+        models.normalize_model_spec(spec)
