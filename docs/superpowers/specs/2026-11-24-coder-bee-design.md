@@ -43,11 +43,12 @@ applies that loop unattended, stops only for real ambiguity, and leaves reviewab
 - Every judgment call made without the user is recorded and surfaced on the PR.
 - Superpowers skills are used as installed skills, not reimplemented as prompts.
 - Idempotent enough to retry safely: no duplicate branches/PRs, no double-claiming.
-- Runs locally via `langgraph dev`, and on LangGraph Server with the target in config.
+- Runs entirely locally and in-process; no Agent Server or LangSmith deployment is required.
 
 ## Non-goals
 
 - Merging PRs, deploying, or releasing.
+- Remote or hosted execution; the CLI is the only runtime.
 - A web UI or multi-tenant service.
 - Priority ordering or backlog grooming beyond the ready label.
 - Resuming interrupted runs; rerunning the target is the recovery path.
@@ -66,6 +67,7 @@ applies that loop unattended, stops only for real ambiguity, and leaves reviewab
 ## Constraints
 
 - Python 3.12, `uv`, `langgraph-cli`, `deepagents`, `langgraph`, `langchain`.
+- One machine, one local filesystem, one SQLite checkpointer. No server, queue, or distributed lock.
 - GitHub access through the already-authenticated `gh` CLI (scopes: `repo`). No PAT storage.
 - Superpowers skills live in `~/.agents/skills`; selected skills are vendored into the repo at a
   pinned commit for reproducibility.
@@ -116,6 +118,7 @@ coder-bee/
 │   ├── gitops.py               # clone/worktree/branch/commit/push
 │   ├── tools.py                # run_command allowlist tool with sanitized env
 │   ├── batch.py                # bounded concurrency across issues
+│   ├── recovery.py             # signal handling, locks, stale-claim reconciliation
 │   ├── agent.py                # build_planner(), build_implementer(), build_reviewer()
 │   ├── graph.py                # graph assembly + exported `make_graph`
 │   └── nodes/
@@ -198,7 +201,7 @@ START → resolve_issue ──(invalid/closed)──→ failed (END)
 ```
 
 - No mid-run interrupts. State is checkpointed per superstep, but coder-bee v1 does not expose
-  resume: a killed run restarts. See Threads and checkpointer.
+  resume: a killed run restarts. See Checkpointer.
 - The worktree is provisioned before brainstorming so brainstorm, design, and plan can read the
   real codebase; their artifacts are written directly into it.
 - `needs_input` and `failed` remove the worktree and local branch before ending, so a requeued
@@ -368,7 +371,7 @@ Recommendation: none / <if one exists but is not clearly best>
 Then add `agent:needs-input` and remove `agent:in-progress` and `agent:ready`. The worktree and
 local branch are removed; no remote branch or PR exists.
 
-To resume, answer in a new comment on the issue and add the `ready` label. On the next run the
+To continue, answer in a new comment on the issue and add the `ready` label. On the next run the
 comment is read as human input, the agent does not re-ask answered questions, and claiming removes
 `agent:needs-input`. A repeated needs-input run edits its previous marker comment instead of posting
 a duplicate.
@@ -393,7 +396,9 @@ A target is either an issue or a repository; there is no subcommand.
   `gh issue list --state open --label <ready> --json number,title,url,labels,createdAt`, oldest
   first, then re-fetches each issue before claiming. No ready issues exits 0.
 - Claiming adds `agent:in-progress`, removes `agent:ready`, `agent:needs-input`, and `agent:failed`,
-  and assigns the authenticated account. Two simultaneous runs on one issue are unsupported.
+  and assigns the authenticated account. A claim sidecar records whether the issue came from the
+  ready queue or an explicit target. The sidecar is removed on every terminal outcome. Two
+  simultaneous runs on one issue are unsupported.
 
 The base checkout is `repo_path` when configured, otherwise a cached clone at
 `$XDG_DATA_HOME/coder-bee/workspaces/<owner>__<repo>/repo`. `repo_path` must be clean; the run
@@ -422,23 +427,52 @@ an allowlisted command runner; it has no `git`/`gh` command access.
 - Needs-input comments carry `<!-- coder-bee:needs-input -->`; a second run edits the existing
   comment instead of posting a duplicate.
 
-## Threads and checkpointer
+## Interruption and cleanup
+
+There are two cases, and `finally` alone only covers one of them.
+
+**Graceful interruption (SIGINT, SIGTERM, Ctrl-C).** The CLI installs handlers, stops scheduling new
+issues, cancels in-flight issue tasks including child subprocesses, and awaits cleanup before exiting
+`130` (SIGINT) or `143` (SIGTERM). Cleanup per issue:
+
+- Remove the local worktree (`git worktree remove --force`) and prune.
+- Delete the local `agent/issue-<n>-<slug>` branch **only if no open PR exists**.
+- Remove `agent:in-progress`. If the claim came from the ready queue, re-add `agent:ready`.
+- If an open PR exists, keep the branch and complete the label transition to `agent:review`.
+- Never delete a remote branch.
+
+**Hard kill, crash, or power loss.** No handler runs. Recovery happens at the start of the next
+invocation through a repo-scoped exclusive `flock`:
+
+- Lock file: `$XDG_DATA_HOME/coder-bee/locks/<owner>__<repo>.lock`, held for the whole invocation.
+  A second local invocation on the same repo exits 2.
+- Because only one local process can hold the lock, any `agent:in-progress` issue found **after**
+  acquiring it is stale. Reconcile every one before listing or processing work.
+- Claim sidecars at `$XDG_DATA_HOME/coder-bee/claims/<owner>__<repo>/<issue>.json` record whether
+  the claim came from the ready queue or an explicit issue. Missing sidecar means explicit, so a
+  crashed manual run is not silently requeued.
+- Reconciliation uses `git worktree list --porcelain` and `git branch --list 'agent/issue-<n>-*'`,
+  applies the same cleanup rules as a graceful interrupt, and removes the sidecar.
+- The OS releases `flock` on process death; no PID or timeout heuristics are needed.
+
+Checkpoints are not used for cleanup. They record graph state, not the worktree, labels, or
+branches.
+
+## Checkpointer
 
 `graph.py` exports `make_graph(config: RunnableConfig)`, referenced from `langgraph.json` as a
-factory. This is the documented way to rebuild per run and lets persistence differ by host:
+factory. Execution is local and in-process:
 
-- **LangGraph Server / `langgraph dev`**: the server owns persistence. `issue_url`, `repo_url`, and
-  `human_answers` arrive in `config["configurable"]`; the caller supplies `thread_id`.
-- **CLI**: builds with a SQLite checkpointer and `thread_id = "<owner/name>:<issue-number>"`. V1 does
-  not auto-resume; each invocation starts a fresh thread. Repository mode creates one thread per
-  issue.
+- The CLI builds the graph with a SQLite checkpointer at
+  `$XDG_DATA_HOME/coder-bee/checkpoints.sqlite`.
+- `thread_id = "<owner/name>:<issue-number>"`; repository mode uses one thread per issue.
+- `langgraph.json` remains the standard LangGraph configuration and enables optional local
+  `langgraph dev`/Studio, but the CLI needs no server, remote API, or deployment.
 
-Checkpointing saves state after each superstep, but it does not resume by itself. Reusing a thread
-with new input starts at the entry node; continuing unfinished work requires `invoke(None, config)`
-(and `Command(resume=...)` for interrupts). Coder-bee v1 deliberately does not offer that: nodes
-have external side effects (labels, worktrees, commits), and a process kill can leave a dirty
-worktree or a claimed label. A rerun is the recovery path; stale `agent:in-progress` labels and
-worktrees are removed manually.
+Checkpointing saves state after each superstep, but coder-bee v1 does not resume. Reusing a thread
+with new input starts at the entry node; continuing unfinished work would require
+`invoke(None, config)` plus replay-safe nodes. Cleanup after interruption is handled by
+`recovery.py`, not by checkpoints: a checkpoint does not describe the worktree, labels, or branches.
 
 Supporting resume later would require deterministic thread reuse via `--resume`/`--fresh`, a
 phase-base SHA recorded per node so an interrupted phase can reset the worktree before replay, and
@@ -510,11 +544,10 @@ coder-bee <target> [--workers N] [--config PATH] [--dry-run]
 - Single-issue output: `outcome=pr url=...`, `outcome=needs_input url=...`, or
   `outcome=failed reason=...`.
 - Repository output: one line per issue plus a summary (`processed=N pr=… needs_input=… failed=…`).
-- Exit codes: `0` when every processed issue succeeded, `1` if any failed, `2` for invalid input.
-
-Equivalent Server invocation: `POST /runs` with
-`config.configurable = {"issue_url": ...}`. Repository batching is a CLI concern; a Server caller
-that wants it lists ready issues and submits one run per issue.
+- Exit codes: `0` when every processed issue succeeded, `1` if any failed, `2` for invalid input or a
+  repo lock held by another local run, `130`/`143` after a handled SIGINT/SIGTERM cleanup.
+- Every mutating invocation acquires the repo lock and reconciles stale claims before work starts.
+  `--dry-run` is read-only and does not acquire the lock or reconcile.
 
 ## Security and safety
 
@@ -546,6 +579,11 @@ that wants it lists ready issues and submits one run per issue.
   network.
 - Git integration: temporary repo fixture verifies phase commits, soft-reset of unexpected agent
   commits, clean worktree removal on `needs_input`, and no force-push path.
+- Recovery: SIGINT during an issue removes its worktree/branch, clears `agent:in-progress`, and
+  restores `agent:ready` for queued claims; a stale `agent:in-progress` left after `SIGKILL` is
+  reconciled on the next run after the lock is acquired; a second concurrent invocation exits 2; an
+  existing PR during reconciliation transitions labels instead of deleting the branch; remote
+  branches are never touched.
 - Opt-in end-to-end: `CODER_BEE_E2E_ISSUE_URL` plus `CODER_BEE_E2E_REPO` point at a scratch
   repository; skipped by default.
 
@@ -565,8 +603,8 @@ uv run coder-bee acme/widgets --workers 4
 
 Expected: `outcome=pr url=...`, or `outcome=needs_input url=...` when brainstorming genuinely
 cannot choose. In the needs-input case, reply in a new comment, add the `ready` label, and run the
-same target again. `uv run langgraph dev` exposes the single-issue graph in Studio; pass `issue_url`,
-`repo_url`, and `human_answers` as configurable values.
+same target again. Everything runs in-process; `uv run langgraph dev` is optional for inspecting the
+graph in Studio, not part of the normal workflow.
 
 ## Left to the builder
 
