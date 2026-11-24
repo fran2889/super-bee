@@ -1,0 +1,200 @@
+"""Git checkout, worktree, commit, diff, push, and cleanup operations.
+
+The graph is the only component that writes git history. These helpers keep the
+command construction thin: each method maps to one or two ``git`` invocations,
+and the caller decides policy (when to commit, push, or clean up).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from coder_bee.commands import CommandError, CommandResult, CommandRunner
+from coder_bee.errors import CoderBeeError
+from coder_bee.targets import RepoSpec
+
+_SLUG_MAX_LENGTH = 40
+_NON_ALPHANUMERIC = re.compile(r"[^a-z0-9]+")
+
+
+class GitError(CoderBeeError):
+    """Raised when a base checkout cannot be used."""
+
+
+@dataclass(frozen=True, slots=True)
+class Worktree:
+    """An issue worktree checked out on a new branch."""
+
+    path: Path
+    branch: str
+    base_sha: str
+
+
+def slugify(title: str) -> str:
+    """Turn an issue title into a short branch-name slug.
+
+    Lowercases, collapses runs of non-alphanumeric characters into ``-``,
+    trims, caps the result at 40 characters, and falls back to ``"issue"``.
+    """
+    slug = _NON_ALPHANUMERIC.sub("-", title.lower()).strip("-")
+    slug = slug[:_SLUG_MAX_LENGTH].strip("-")
+    return slug or "issue"
+
+
+def prepare_checkout(
+    spec: RepoSpec,
+    *,
+    cache_root: Path,
+    repo_path: Path | None = None,
+    runner: CommandRunner,
+) -> Git:
+    """Return a :class:`Git` for the base checkout of ``spec``.
+
+    A caller-supplied ``repo_path`` is used as-is and must be a clean git
+    repository. Otherwise a cached clone lives at
+    ``<cache_root>/<owner>__<name>/repo``; a missing clone is created with
+    ``gh repo clone`` and an existing one is fetched.
+    """
+    if repo_path is not None:
+        repo_dir = Path(repo_path)
+        status = runner.run(("git", "status", "--porcelain"), cwd=repo_dir, check=False)
+        if status.returncode != 0:
+            raise GitError(f"repo_path {repo_dir} is not a git repository")
+        if status.stdout.strip():
+            raise GitError(
+                f"repo_path {repo_dir} is not clean; commit or stash changes first"
+            )
+        return Git(repo_dir, runner)
+
+    repo_dir = Path(cache_root) / f"{spec.owner}__{spec.name}" / "repo"
+    if (repo_dir / ".git").exists():
+        checkout = Git(repo_dir, runner)
+        checkout.fetch()
+        return checkout
+
+    repo_dir.parent.mkdir(parents=True, exist_ok=True)
+    runner.run(("gh", "repo", "clone", spec.slug, str(repo_dir)))
+    return Git(repo_dir, runner)
+
+
+class Git:
+    """Git operations for one base checkout and its current worktree.
+
+    Repository-wide commands (fetch, worktree management, branch inspection)
+    run in the base checkout. Commands that touch the working tree -- staging,
+    committing, diffing, resetting, and pushing -- run in the worktree created
+    by the most recent :meth:`add_worktree` call, or in the base checkout when
+    there is none. The graph therefore keeps one ``Git`` per issue and creates
+    its worktree before committing anything.
+    """
+
+    def __init__(self, repo_dir: Path, runner: CommandRunner) -> None:
+        self.repo_dir = Path(repo_dir)
+        self.runner = runner
+        self._worktree: Worktree | None = None
+
+    def fetch(self) -> None:
+        """Fetch ``origin`` so worktrees branch from current remote state."""
+        self._run("fetch", "origin", cwd=self.repo_dir)
+
+    def add_worktree(self, path: Path, branch: str, base_sha: str) -> Worktree:
+        """Create a worktree at ``path`` on new ``branch`` from ``base_sha``."""
+        path = Path(path)
+        self._run(
+            "worktree",
+            "add",
+            "-b",
+            branch,
+            str(path),
+            base_sha,
+            cwd=self.repo_dir,
+        )
+        worktree = Worktree(path=path, branch=branch, base_sha=base_sha)
+        self._worktree = worktree
+        return worktree
+
+    def remove_worktree(self, path: Path) -> None:
+        """Force-remove a worktree, discarding any uncommitted agent changes."""
+        path = Path(path)
+        self._run("worktree", "remove", "--force", str(path), cwd=self.repo_dir)
+        if self._worktree is not None and self._worktree.path == path:
+            self._worktree = None
+
+    def prune(self) -> None:
+        """Drop stale worktree administrative entries."""
+        self._run("worktree", "prune", cwd=self.repo_dir)
+
+    def delete_branch(self, branch: str) -> None:
+        """Delete a local branch; remote branches are never touched."""
+        if not self.branch_exists(branch):
+            return
+        self._run("branch", "-D", branch, cwd=self.repo_dir)
+
+    def branch_exists(self, branch: str) -> bool:
+        """Return whether a local branch exists."""
+        result = self._run(
+            "show-ref",
+            "--verify",
+            "--quiet",
+            f"refs/heads/{branch}",
+            cwd=self.repo_dir,
+            check=False,
+        )
+        return result.returncode == 0
+
+    def branches_with_prefix(self, prefix: str) -> list[str]:
+        """Return local branch names starting with ``prefix``, sorted by git."""
+        result = self._run(
+            "branch",
+            "--list",
+            f"{prefix}*",
+            "--format=%(refname:short)",
+            cwd=self.repo_dir,
+        )
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    def reset_soft(self, sha: str) -> None:
+        """Move ``HEAD`` back to ``sha`` while keeping changes staged."""
+        self._run("reset", "--soft", sha)
+
+    def commit_all(self, message: str) -> str | None:
+        """Commit every change, returning the new SHA or ``None`` when clean."""
+        self._run("add", "-A")
+        staged = self._run("diff", "--cached", "--quiet", check=False)
+        if staged.returncode == 0:
+            return None
+        if staged.returncode != 1:
+            raise CommandError(staged)
+        self._run("commit", "-m", message)
+        return self.head()
+
+    def head(self, rev: str = "HEAD") -> str:
+        """Return the commit SHA that ``rev`` resolves to."""
+        return self._run("rev-parse", rev).stdout.strip()
+
+    def diff(self, base_sha: str) -> str:
+        """Return the diff from ``base_sha`` to the worktree's ``HEAD``."""
+        return self._run("diff", f"{base_sha}...HEAD").stdout
+
+    def push(self, branch: str) -> None:
+        """Push ``branch`` and set its upstream; never force-push."""
+        self._run("push", "-u", "origin", branch)
+
+    def _cwd(self) -> Path:
+        if self._worktree is not None:
+            return self._worktree.path
+        return self.repo_dir
+
+    def _run(
+        self,
+        *args: str,
+        cwd: Path | None = None,
+        check: bool = True,
+    ) -> CommandResult:
+        return self.runner.run(
+            ("git", *args),
+            cwd=cwd if cwd is not None else self._cwd(),
+            check=check,
+        )
