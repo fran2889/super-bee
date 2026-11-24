@@ -498,58 +498,99 @@ Vendored set: `brainstorming`, `writing-plans`, `executing-plans`, `test-driven-
 
 ## Configuration
 
-Optional `.coder-bee.yml` at the target repo root, or a path passed with `--config`:
+Two optional files, merged:
+
+- **Global:** `$XDG_CONFIG_HOME/coder-bee/config.yml` (default `~/.config/coder-bee/config.yml`),
+  overridable with `--global-config` or `CODER_BEE_GLOBAL_CONFIG`. Holds agent profiles, the default
+  agent, and portable defaults.
+- **Repo:** `.coder-bee.yml` at the target repo root, overridable with `--config` or
+  `CODER_BEE_CONFIG`. Holds repo-specific overrides.
+
+Neither file is required. With a global `default_agent` and a detectable verify command, a repo
+needs no config at all. Precedence: CLI flag → environment → repo config → global config → built-in
+default/detection.
+
+Global example:
 
 ```yaml
-base_branch: main
-model: anthropic:claude-sonnet-4-6        # required (or CODER_BEE_MODEL)
-review_model: anthropic:claude-sonnet-4-6 # optional, defaults to model
-repo_path: null            # optional existing checkout; otherwise cached clone
-verify_command: "uv run pytest -q"        # optional; auto-detected when omitted
-allowed_commands: ["uv run", "uv sync", "pytest", "python -m pytest", "npm test", "npm run", "make", "ruff", "mypy"]
+default_agent: go
+
+agents:
+  go:
+    model: opencode-go:kimi-k3
+    review_model: opencode-go:glm-5.3
+    instructions: |
+      Prefer small, reviewable commits.
+  claude:
+    model: anthropic:claude-sonnet-4-6
+
+workers: 2
 max_review_rounds: 2
-workers: 1
+allowed_commands: ["uv run", "uv sync", "pytest", "npm test", "make", "ruff", "mypy"]
 labels:
   ready: agent:ready
   in_progress: agent:in-progress
   needs_input: agent:needs-input
   review: agent:review
   failed: agent:failed
-instructions: |
-  Project-specific context the agent should know.
 ```
 
-| Key | Type | Default | Meaning |
+Repo example, all optional:
+
+```yaml
+agent: claude              # selects a global profile; default_agent used otherwise
+# model: anthropic:claude-sonnet-4-6   # direct override, bypasses the profile's model
+base_branch: main
+repo_path: null
+verify_command: "uv run pytest -q"     # omit to auto-detect
+workers: 4
+instructions: |
+  This repo uses the packages/ layout; run tests from the repo root.
+```
+
+| Key | Scope | Default | Meaning |
 | --- | --- | --- | --- |
-| `base_branch` | string | `main` | Branch fetched and used as the worktree base. Must exist on `origin`. |
-| `model` | string | none, required | Model for all agent phases, as `<provider>:<model>`. |
-| `review_model` | string | `model` | Model for the reviewer call. |
-| `repo_path` | path or null | null | Existing checkout to use instead of the cached clone. Must be a clean git repo. |
-| `verify_command` | string | auto-detected | Full test command run by the verify node and recorded in the PR. |
-| `allowed_commands` | list of argv prefixes | tool defaults | Commands the agent's `run_command` tool may execute. Must cover `verify_command`. |
-| `max_review_rounds` | int `1..5` | `2` | Fix rounds after review before routing to `failed`. |
-| `workers` | int `1..8` | `1` | Concurrent issues in repository mode; ignored for an issue target. |
-| `labels.ready` | string | `agent:ready` | Queue label for repository mode. |
-| `labels.in_progress` | string | `agent:in-progress` | Claim label. |
-| `labels.needs_input` | string | `agent:needs-input` | Set when the run stops for questions. |
-| `labels.review` | string | `agent:review` | Set when a PR is opened. |
-| `labels.failed` | string | `agent:failed` | Set when a run fails. |
-| `instructions` | string | empty | Extra project context appended to every phase prompt. |
+| `default_agent` | global only | none | Agent profile used when the repo selects none. |
+| `agents` | global only | `{}` | Named profiles: `model` (required), `review_model`, `instructions`. |
+| `agent` | repo only | `default_agent` | Selects a global profile. Also `CODER_BEE_AGENT`. |
+| `model` | global profile, repo | none, required after resolution | `<provider>:<model>` for all phases. |
+| `review_model` | global profile, repo | `model` | Reviewer model. |
+| `base_branch` | global, repo | `main` | Branch fetched and used as worktree base. |
+| `repo_path` | repo only | null | Existing clean checkout instead of the cached clone. |
+| `verify_command` | repo only | auto-detected | Full test command run by the verify node. Cannot be global. |
+| `allowed_commands` | global, repo | tool defaults | Argv prefixes `run_command` may execute. Replaces, never merges. |
+| `max_review_rounds` | global, repo | `2` | Fix rounds (`1..5`) before `failed`. |
+| `workers` | global, repo | `1` | Concurrent issues (`1..8`) in repository mode. |
+| `labels.*` | global, repo | agent labels | Per-key merge; repo key wins. |
+| `instructions` | global profile + repo | empty | Profile instructions then repo instructions, concatenated. |
+
+Agent resolution:
+
+1. `CODER_BEE_AGENT`, else `agent` from the repo config, else global `default_agent`.
+2. The selected profile supplies `model`, `review_model`, and profile `instructions`. An unknown
+   profile name exits 2.
+3. Repo `model` or `CODER_BEE_MODEL` overrides the profile model, with the environment taking
+   precedence. Repo `review_model` overrides the profile review model.
+4. No profile and no `model` anywhere exits 2; there is no silent provider default.
 
 Validation rules:
 
-- Unknown keys are rejected (`extra="forbid"`), so typos fail before any clone or label change.
-- `model` is required, from the file or `CODER_BEE_MODEL`. `verify_command` is optional; when
-  omitted, it is auto-detected (see below) and the resolved command is printed before the run.
-- `verify_command`, when set, must match at least one `allowed_commands` prefix.
-- `workers`, `max_review_rounds`, and label strings are range/format checked.
+- Unknown keys are rejected (`extra="forbid"`) in both files, and keys used outside their scope are
+  rejected (for example `verify_command` in the global file).
+- `verify_command` is optional; when omitted, it is auto-detected and the resolved command is
+  printed before the run.
+- `verify_command`, when set, must match at least one resolved `allowed_commands` prefix.
+- `workers`, `max_review_rounds`, profile names, and label strings are range/format checked.
 - Missing labels are created with `gh label create` on the first mutating run.
-- For an issue or repo target, the file is read from the base-branch checkout after cloning;
-  `--config` bypasses that and is read directly.
+- The global file is read at startup. The repo file is read from the base-branch checkout after
+  cloning; `--config` bypasses that and is read directly.
+- `--dry-run` prints the resolved agent profile, model, verify command and its source, worker count,
+  and both config paths.
 
 ### Model
 
-`model` is a LangChain `provider:model` string passed to `create_deep_agent` and the reviewer:
+`model` is a LangChain `provider:model` string passed to `create_deep_agent` and the reviewer. It can
+come from the selected agent profile, a repo override, or `CODER_BEE_MODEL`:
 
 ```yaml
 model: anthropic:claude-sonnet-4-6        # requires langchain-anthropic + ANTHROPIC_API_KEY
@@ -561,8 +602,9 @@ key), `groq:<model-id>`, `bedrock:<model-id>` (AWS credentials). The provider's 
 must be installed. The model must support tool calling and structured output; without those, the
 brainstorm and review schemas cannot be produced.
 
-There is no default because a silent provider choice would hide cost and data-flow decisions.
-`CODER_BEE_MODEL` overrides `model`. `review_model` defaults to `model`.
+There is no built-in default because a silent provider choice would hide cost and data-flow
+decisions. A profile supplies the default through `default_agent`; `CODER_BEE_MODEL` overrides the
+resolved model, and `review_model` defaults to it.
 
 #### OpenCode Go
 
@@ -602,8 +644,9 @@ package.
 
 ### verify_command
 
-The config file lives in the target repository, so a repo-specific command belongs there. It is
-optional: repos without `.coder-bee.yml` still run via auto-detection or `--config`.
+`verify_command` is repo-scope only: it cannot be set in the global file because it is inherently
+repo-specific. It is optional; repos without `.coder-bee.yml` still run via auto-detection or
+`--config`.
 
 The command defines "done". It runs from the worktree root after implementation and after each fix
 round; exit `0` passes, anything else feeds the fix loop. It is split with `shlex` and executed
@@ -658,19 +701,20 @@ This split is deliberate: TDD supplies the tests, detection or configuration sup
 and the graph supplies the verdict. Letting the model both choose and judge the gate would make the
 outcome non-reproducible and easy to game.
 
-Precedence applies per field where an override exists: CLI flag → environment variable → config
-file → default.
+Overrides:
 
-| Setting | Flag | Env | Default |
-| --- | --- | --- | --- |
-| workers | `--workers` | `CODER_BEE_WORKERS` | `1` |
-| model | — | `CODER_BEE_MODEL` | none (error if unset) |
-| config path | `--config` | `CODER_BEE_CONFIG` | `<repo>/.coder-bee.yml` |
+| Setting | Flag | Environment |
+| --- | --- | --- |
+| workers | `--workers` | `CODER_BEE_WORKERS` |
+| agent | — | `CODER_BEE_AGENT` |
+| model | — | `CODER_BEE_MODEL` |
+| repo config | `--config` | `CODER_BEE_CONFIG` |
+| global config | `--global-config` | `CODER_BEE_GLOBAL_CONFIG` |
 
 ## CLI
 
 ```sh
-coder-bee <target> [--workers N] [--config PATH] [--dry-run]
+coder-bee <target> [--workers N] [--config PATH] [--global-config PATH] [--dry-run]
 ```
 
 - `<target>` is an issue URL or a repository; there is no `run` subcommand.
@@ -679,8 +723,8 @@ coder-bee <target> [--workers N] [--config PATH] [--dry-run]
   at most `--workers` concurrent issue runs.
 - `--workers` accepts `1..8`; ignored for an issue target.
 - `--dry-run` prints what would be processed: the issue number, or the list of ready issues, plus
-  the resolved repository, base branch, worker count, and config path. No labels, clone, or
-  worktree.
+  the resolved repository, agent profile, model, base branch, verify command and its source, worker
+  count, and both config paths. No labels, clone, or worktree.
 - Single-issue output: `outcome=pr url=...`, `outcome=needs_input url=...`, or
   `outcome=failed reason=...`.
 - Repository output: one line per issue plus a summary (`processed=N pr=… needs_input=… failed=…`).
@@ -707,11 +751,11 @@ coder-bee <target> [--workers N] [--config PATH] [--dry-run]
 
 ## Testing
 
-- Unit: config validation, target parsing (issue vs repo, malformed URLs), ready-label selection,
-  comment filtering and answer extraction, batch concurrency limit and failure isolation,
-  `run_command` allowlist and environment sanitization, routing for `BrainstormResult` and
-  `ReviewResult`, decision-comment and PR body rendering, label lifecycle, branch/PR collision
-  handling.
+- Unit: config validation and merge precedence (global-only, repo-only, both, env overrides, unknown
+  profile), target parsing (issue vs repo, malformed URLs), ready-label selection, comment filtering
+  and answer extraction, batch concurrency limit and failure isolation, `run_command` allowlist and
+  environment sanitization, routing for `BrainstormResult` and `ReviewResult`, decision-comment and
+  PR body rendering, label lifecycle, branch/PR collision handling.
 - Integration: a fake `gh` executable on `PATH` records calls and returns fixtures; asserts no PR
   on `needs_input`, exactly one decisions comment on the PR path, correct label lifecycle, stale
   branch without PR becomes a failed run, and reruns do not duplicate comments.
@@ -732,7 +776,16 @@ coder-bee <target> [--workers N] [--config PATH] [--dry-run]
 ```sh
 git clone <this repo> && cd coder-bee
 uv sync
-cp .env.example .env            # set the model provider key
+cp .env.example .env            # set provider keys, e.g. OPENCODE_API_KEY
+
+# Global default agent; no repo config needed
+mkdir -p ~/.config/coder-bee
+cat > ~/.config/coder-bee/config.yml <<'YAML'
+default_agent: go
+agents:
+  go:
+    model: opencode-go:kimi-k3
+YAML
 
 # One issue (labels do not matter)
 uv run coder-bee https://github.com/acme/widgets/issues/42
@@ -741,10 +794,11 @@ uv run coder-bee https://github.com/acme/widgets/issues/42
 uv run coder-bee acme/widgets --workers 4
 ```
 
-Expected: `outcome=pr url=...`, or `outcome=needs_input url=...` when brainstorming genuinely
-cannot choose. In the needs-input case, reply in a new comment, add the `ready` label, and run the
-same target again. Everything runs in-process; `uv run langgraph dev` is optional for inspecting the
-graph in Studio, not part of the normal workflow.
+Add `.coder-bee.yml` only when a repo needs an override, a non-detectable test command, or extra
+instructions. Expected: `outcome=pr url=...`, or `outcome=needs_input url=...` when brainstorming
+genuinely cannot choose. In the needs-input case, reply in a new comment, add the `ready` label, and
+run the same target again. Everything runs in-process; `uv run langgraph dev` is optional for
+inspecting the graph in Studio, not part of the normal workflow.
 
 ## Left to the builder
 
