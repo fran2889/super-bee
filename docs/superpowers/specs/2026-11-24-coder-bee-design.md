@@ -505,7 +505,7 @@ base_branch: main
 model: anthropic:claude-sonnet-4-6        # required (or CODER_BEE_MODEL)
 review_model: anthropic:claude-sonnet-4-6 # optional, defaults to model
 repo_path: null            # optional existing checkout; otherwise cached clone
-verify_command: "uv run pytest -q"
+verify_command: "uv run pytest -q"        # required
 allowed_commands: ["uv run", "uv sync", "pytest", "python -m pytest", "npm test", "npm run", "make", "ruff", "mypy"]
 max_review_rounds: 2
 workers: 1
@@ -519,7 +519,35 @@ instructions: |
   Project-specific context the agent should know.
 ```
 
-Precedence, highest first: CLI flag → environment variable → repo config → default.
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `base_branch` | string | `main` | Branch fetched and used as the worktree base. Must exist on `origin`. |
+| `model` | string | none, required | Model for all agent phases, as `<provider>:<model>`. |
+| `review_model` | string | `model` | Model for the reviewer call. |
+| `repo_path` | path or null | null | Existing checkout to use instead of the cached clone. Must be a clean git repo. |
+| `verify_command` | string | none, required | Full test command run by the verify node and recorded in the PR. |
+| `allowed_commands` | list of argv prefixes | tool defaults | Commands the agent's `run_command` tool may execute. Must cover `verify_command`. |
+| `max_review_rounds` | int `1..5` | `2` | Fix rounds after review before routing to `failed`. |
+| `workers` | int `1..8` | `1` | Concurrent issues in repository mode; ignored for an issue target. |
+| `labels.ready` | string | `agent:ready` | Queue label for repository mode. |
+| `labels.in_progress` | string | `agent:in-progress` | Claim label. |
+| `labels.needs_input` | string | `agent:needs-input` | Set when the run stops for questions. |
+| `labels.review` | string | `agent:review` | Set when a PR is opened. |
+| `labels.failed` | string | `agent:failed` | Set when a run fails. |
+| `instructions` | string | empty | Extra project context appended to every phase prompt. |
+
+Validation rules:
+
+- Unknown keys are rejected (`extra="forbid"`), so typos fail before any clone or label change.
+- `model` and `verify_command` are required; `verify_command` must match at least one
+  `allowed_commands` prefix.
+- `workers`, `max_review_rounds`, and label strings are range/format checked.
+- Missing labels are created with `gh label create` on the first mutating run.
+- For an issue or repo target, the file is read from the base-branch checkout after cloning;
+  `--config` bypasses that and is read directly.
+
+Precedence applies per field where an override exists: CLI flag → environment variable → config
+file → default.
 
 | Setting | Flag | Env | Default |
 | --- | --- | --- | --- |
