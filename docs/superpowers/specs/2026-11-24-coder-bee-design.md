@@ -505,7 +505,7 @@ base_branch: main
 model: anthropic:claude-sonnet-4-6        # required (or CODER_BEE_MODEL)
 review_model: anthropic:claude-sonnet-4-6 # optional, defaults to model
 repo_path: null            # optional existing checkout; otherwise cached clone
-verify_command: "uv run pytest -q"        # required
+verify_command: "uv run pytest -q"        # optional; auto-detected when omitted
 allowed_commands: ["uv run", "uv sync", "pytest", "python -m pytest", "npm test", "npm run", "make", "ruff", "mypy"]
 max_review_rounds: 2
 workers: 1
@@ -525,7 +525,7 @@ instructions: |
 | `model` | string | none, required | Model for all agent phases, as `<provider>:<model>`. |
 | `review_model` | string | `model` | Model for the reviewer call. |
 | `repo_path` | path or null | null | Existing checkout to use instead of the cached clone. Must be a clean git repo. |
-| `verify_command` | string | none, required | Full test command run by the verify node and recorded in the PR. |
+| `verify_command` | string | auto-detected | Full test command run by the verify node and recorded in the PR. |
 | `allowed_commands` | list of argv prefixes | tool defaults | Commands the agent's `run_command` tool may execute. Must cover `verify_command`. |
 | `max_review_rounds` | int `1..5` | `2` | Fix rounds after review before routing to `failed`. |
 | `workers` | int `1..8` | `1` | Concurrent issues in repository mode; ignored for an issue target. |
@@ -539,8 +539,9 @@ instructions: |
 Validation rules:
 
 - Unknown keys are rejected (`extra="forbid"`), so typos fail before any clone or label change.
-- `model` and `verify_command` are required; `verify_command` must match at least one
-  `allowed_commands` prefix.
+- `model` is required, from the file or `CODER_BEE_MODEL`. `verify_command` is optional; when
+  omitted, it is auto-detected (see below) and the resolved command is printed before the run.
+- `verify_command`, when set, must match at least one `allowed_commands` prefix.
 - `workers`, `max_review_rounds`, and label strings are range/format checked.
 - Missing labels are created with `gh label create` on the first mutating run.
 - For an issue or repo target, the file is read from the base-branch checkout after cloning;
@@ -563,10 +564,49 @@ brainstorm and review schemas cannot be produced.
 There is no default because a silent provider choice would hide cost and data-flow decisions.
 `CODER_BEE_MODEL` overrides `model`. `review_model` defaults to `model`.
 
+#### OpenCode Go
+
+OpenCode Go is not a LangChain provider package, so coder-bee adds a built-in alias:
+
+```yaml
+model: opencode-go:kimi-k3
+review_model: opencode-go:glm-5.3
+```
+
+`opencode-go/<model-id>` (the OpenCode form) is accepted too. The adapter builds an OpenAI-compatible
+client:
+
+- base URL: `https://opencode.ai/inference/go/v1`
+- key: `OPENCODE_API_KEY` from the OpenCode Console
+- headers: `User-Agent: coder-bee/<version>` and `x-opencode-session: <thread_id>`
+
+The session header is required: Go rejects text-model requests that do not send one, and it is what
+lets Go route prompt caching. coder-bee uses the issue's thread id, so it is stable per issue.
+
+Go allowance is shared across models and counts every request this tool makes, including review
+rounds. Region and privacy settings apply per model; some models are restricted. The chosen model
+must still support tool calling and structured output.
+
+To find model IDs:
+
+```sh
+curl -s https://opencode.ai/inference/go/v1/models \
+  -H "Authorization: Bearer $OPENCODE_API_KEY" | jq -r '.data[].id'
+
+# or, with OpenCode installed
+opencode models | grep '^opencode-go/'
+```
+
+The [Go console](https://opencode.ai/console/go#models) also lists each model with its API path and
+package.
+
 ### verify_command
 
-The command that defines "done". It runs from the worktree root after implementation and after each
-fix round; exit `0` passes, anything else feeds the fix loop. It is split with `shlex` and executed
+The config file lives in the target repository, so a repo-specific command belongs there. It is
+optional: repos without `.coder-bee.yml` still run via auto-detection or `--config`.
+
+The command defines "done". It runs from the worktree root after implementation and after each fix
+round; exit `0` passes, anything else feeds the fix loop. It is split with `shlex` and executed
 **without a shell**, so it must be one command, not a pipeline or `&&` chain:
 
 ```yaml
@@ -585,6 +625,22 @@ allowed_commands: ["./scripts/verify.sh"]
 It must be non-interactive and independent of credentials or network services the agent cannot
 reach; otherwise the run loops on a failure it can never fix. Output tail and exit code are recorded
 in the PR body or failure comment.
+
+When `verify_command` is omitted, detection runs against the base checkout:
+
+| Signal | Candidate |
+| --- | --- |
+| `uv.lock` + `pyproject.toml` with pytest | `uv run pytest -q` |
+| `pytest.ini` / `tox.ini` / `conftest.py` | `pytest -q` |
+| `package.json` with a `test` script | `npm test` (used as-is; must be non-watch) |
+| `Cargo.toml` | `cargo test --quiet` |
+| `go.mod` | `go test ./...` |
+| `Makefile` with a `test` target | `make test` |
+
+Exactly one candidate is required. Zero or multiple candidates exit 2 and list what was found, so
+the user adds `verify_command` rather than the tool guessing wrong. The resolved command and where it
+came from (config, detection, or script) are printed before the run and included in the PR body.
+`allowed_commands` always gains the resolved command's prefix.
 
 Precedence applies per field where an override exists: CLI flag → environment variable → config
 file → default.
@@ -678,5 +734,5 @@ graph in Studio, not part of the normal workflow.
 
 - Exact Deep Agents prompt wording for brainstorm/implement/review.
 - Batch progress rendering and how per-issue logs are surfaced.
-- Test-command auto-detection beyond the configured `verify_command`.
+- Detection edge cases: monorepos, package-manager workspaces, and watch-mode test scripts.
 - Retry/backoff details for transient `gh`/network failures.
