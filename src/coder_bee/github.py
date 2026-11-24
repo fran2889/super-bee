@@ -8,6 +8,7 @@ the occasional lookup) and parse its JSON output into immutable records.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -19,9 +20,12 @@ from coder_bee.errors import CoderBeeError
 NEEDS_INPUT_MARKER = "<!-- coder-bee:needs-input -->"
 DECISIONS_MARKER = "<!-- coder-bee:decisions -->"
 
-_ISSUE_FIELDS = "number,title,body,url,state,labels,comments"
+_ISSUE_FIELDS = "number,title,body,url,state,labels"
 _ISSUE_SUMMARY_FIELDS = "number,title,url,createdAt"
 _MISSING_LABEL_COLOR = "ededed"
+_PR_URL_RE = re.compile(
+    r"^https?://(?:www\.)?github\.com/([^/]+/[^/]+)/pull/(\d+)(?:[/?#].*)?$"
+)
 
 
 class GitHubError(CoderBeeError):
@@ -94,14 +98,18 @@ class GitHub:
         self.runner = runner
 
     def view_issue(self, number: int) -> Issue:
-        """Fetch an issue with its labels and comments."""
+        """Fetch an issue with its labels and comments.
+
+        ``gh issue view --json`` cannot be combined with ``--comments``, so
+        comments are read from the REST endpoint, which also paginates past
+        GitHub's 30-comment default.
+        """
         data = self._json(
             "issue",
             "view",
             str(number),
             "--repo",
             self.repo,
-            "--comments",
             "--json",
             _ISSUE_FIELDS,
         )
@@ -110,8 +118,7 @@ class GitHub:
             for label in _object_list(data.get("labels"), "issue labels")
         )
         comments = tuple(
-            _parse_comment(comment)
-            for comment in _object_list(data.get("comments"), "issue comments")
+            _parse_comment(payload) for payload in self._rest_comment_payloads(number)
         )
         return Issue(
             number=int(data.get("number", number)),
@@ -238,21 +245,20 @@ class GitHub:
 
         Returns the URL of the created or updated comment.
         """
-        payloads = self._issue_comment_payloads(number)
-        return self._upsert_comment(
-            payloads,
-            body,
-            marker,
-            create_args=(
-                "issue",
-                "comment",
-                str(number),
-                "--repo",
-                self.repo,
-                "--body-file",
-                "-",
-            ),
+        target = _last_marker_payload(self._rest_comment_payloads(number), marker)
+        if target is not None:
+            return self._patch_comment(target, body)
+        result = self._run(
+            "issue",
+            "comment",
+            str(number),
+            "--repo",
+            self.repo,
+            "--body-file",
+            "-",
+            input=body,
         )
+        return _printed_url(result, "comment")
 
     def pr_for_branch(self, branch: str) -> str | None:
         """Return the open pull request for ``branch``, if one exists."""
@@ -297,22 +303,28 @@ class GitHub:
         return _printed_url(result, "pull request")
 
     def upsert_pr_comment(self, pr_url: str, body: str, marker: str) -> str:
-        """Create or update the last pull-request comment carrying ``marker``."""
+        """Create or update the last pull-request comment carrying ``marker``.
+
+        Pull-request conversation comments are issue comments, so the REST
+        issue-comment endpoint performs lookup, update, and creation.
+        """
+        number = self._pr_number(pr_url)
+        target = _last_marker_payload(self._rest_comment_payloads(number), marker)
+        if target is not None:
+            return self._patch_comment(target, body)
+
         data = self._json(
-            "pr",
-            "view",
-            pr_url,
-            "--comments",
-            "--json",
-            "comments",
+            "api",
+            "-X",
+            "POST",
+            f"repos/{self.repo}/issues/{number}/comments",
+            "-f",
+            f"body={body}",
         )
-        payloads = _object_list(data.get("comments"), "pull request comments")
-        return self._upsert_comment(
-            payloads,
-            body,
-            marker,
-            create_args=("pr", "comment", pr_url, "--body-file", "-"),
-        )
+        url = _text(data.get("html_url"))
+        if not url:
+            raise GitHubError("gh api returned no comment html_url")
+        return url
 
     def _edit_labels(
         self,
@@ -331,40 +343,33 @@ class GitHub:
             args += ["--add-assignee", assignee]
         self._run(*args)
 
-    def _issue_comment_payloads(self, number: int) -> list[dict[str, Any]]:
-        data = self._json(
-            "issue",
-            "view",
-            str(number),
-            "--repo",
-            self.repo,
-            "--comments",
-            "--json",
-            "comments",
+    def _rest_comment_payloads(self, number: int) -> list[dict[str, Any]]:
+        """List every comment on an issue or pull request over REST.
+
+        ``--slurp`` makes multi-page output a single JSON document: an array
+        of pages, each an array of comments. A single non-slurped page is
+        accepted too, so callers can rely on one flat list.
+        """
+        data = self._load_json(
+            "api",
+            f"repos/{self.repo}/issues/{number}/comments",
+            "--paginate",
+            "--slurp",
         )
-        return _object_list(data.get("comments"), "issue comments")
+        if not isinstance(data, list):
+            raise GitHubError("gh api did not return a JSON array for issue comments")
+        pages = data if data and all(isinstance(page, list) for page in data) else [data]
+        payloads: list[dict[str, Any]] = []
+        for page in pages:
+            payloads.extend(_object_list(page, "issue comments"))
+        return payloads
 
-    def _upsert_comment(
-        self,
-        payloads: list[dict[str, Any]],
-        body: str,
-        marker: str,
-        *,
-        create_args: tuple[str, ...],
-    ) -> str:
-        target = _last_marker_payload(payloads, marker)
-        if target is None:
-            result = self._run(*create_args, input=body)
-            return _printed_url(result, "comment")
-
-        comment_id = target.get("id")
-        if not isinstance(comment_id, int):
-            raise GitHubError("gh returned a comment without a numeric id")
+    def _patch_comment(self, payload: dict[str, Any], body: str) -> str:
         data = self._json(
             "api",
-            f"repos/{self.repo}/issues/comments/{comment_id}",
             "-X",
             "PATCH",
+            f"repos/{self.repo}/issues/comments/{_comment_id(payload)}",
             "-f",
             f"body={body}",
         )
@@ -372,6 +377,14 @@ class GitHub:
         if not url:
             raise GitHubError("gh api returned no comment html_url")
         return url
+
+    def _pr_number(self, pr_url: str) -> int:
+        match = _PR_URL_RE.fullmatch(pr_url.strip())
+        if match is None or match.group(1).lower() != self.repo.lower():
+            raise GitHubError(
+                f"expected a pull request URL in {self.repo}, got {pr_url!r}"
+            )
+        return int(match.group(2))
 
     def _run(self, *args: str, input: str | None = None) -> CommandResult:
         return self.runner.run(("gh", *args), input=input)
@@ -406,14 +419,24 @@ def _object_list(value: Any, context: str) -> list[dict[str, Any]]:
 
 
 def _parse_comment(payload: dict[str, Any]) -> Comment:
-    author = payload.get("author")
-    login = _text(author.get("login")) if isinstance(author, dict) else ""
+    user = payload.get("user")
+    login = _text(user.get("login")) if isinstance(user, dict) else ""
     return Comment(
         author=login,
         body=_text(payload.get("body")),
-        url=_text(payload.get("url")),
-        created_at=_text(payload.get("createdAt")),
+        url=_text(payload.get("html_url")),
+        created_at=_text(payload.get("created_at")),
     )
+
+
+def _comment_id(payload: dict[str, Any]) -> int:
+    comment_id = payload.get("id")
+    if not isinstance(comment_id, int) or isinstance(comment_id, bool):
+        raise GitHubError(
+            "gh returned a comment without a numeric REST id; "
+            "GraphQL node IDs cannot be used with the REST comments endpoint"
+        )
+    return comment_id
 
 
 def _last_marker_index(comments: Sequence[Comment]) -> int | None:

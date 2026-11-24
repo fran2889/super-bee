@@ -1,8 +1,11 @@
 import json
+import os
+import shutil
+import subprocess
 
 import pytest
 
-from coder_bee.commands import CommandResult
+from coder_bee.commands import CommandResult, SubprocessRunner
 from coder_bee.config import LabelSet
 from coder_bee.errors import CoderBeeError
 from coder_bee.github import (
@@ -36,15 +39,21 @@ def _comment_payload(
     body="body",
     url="https://example.test/c",
     created_at="2026-11-25T10:00:00Z",
-    comment_id=1,
+    comment_id=3987079426,
 ):
+    """A comment as returned by the REST issue-comments endpoint."""
     return {
         "id": comment_id,
-        "author": {"login": login},
+        "user": {"login": login},
         "body": body,
-        "url": url,
-        "createdAt": created_at,
+        "html_url": url,
+        "created_at": created_at,
     }
+
+
+def _comments_page(*comments):
+    """The slurped ``gh api --paginate --slurp`` shape for one page."""
+    return json.dumps([list(comments)])
 
 
 def _issue_payload(**overrides):
@@ -55,10 +64,14 @@ def _issue_payload(**overrides):
         "url": "https://github.com/acme/widgets/issues/7",
         "state": "OPEN",
         "labels": [{"name": "agent:ready"}],
-        "comments": [_comment_payload(login="alice", body="hello")],
     }
     payload.update(overrides)
     return json.dumps(payload)
+
+
+def _assert_never_comments_with_json(calls):
+    for call in calls:
+        assert not ("--comments" in call and "--json" in call), call
 
 
 # --- comment answer extraction ---------------------------------------------
@@ -119,8 +132,8 @@ def test_latest_question_comment_is_none_without_marker():
 # --- view_issue ------------------------------------------------------------
 
 
-def test_view_issue_parses_json():
-    r = FakeRunner([_issue_payload()])
+def test_view_issue_parses_json_and_rest_comments():
+    r = FakeRunner([_issue_payload(), _comments_page(_comment_payload(login="alice", body="hello"))])
     issue = GitHub("acme/widgets", r).view_issue(7)
 
     assert issue == Issue(
@@ -146,15 +159,33 @@ def test_view_issue_parses_json():
         "7",
         "--repo",
         "acme/widgets",
-        "--comments",
         "--json",
-        "number,title,body,url,state,labels,comments",
+        "number,title,body,url,state,labels",
     )
+    assert r.calls[1] == (
+        "gh",
+        "api",
+        "repos/acme/widgets/issues/7/comments",
+        "--paginate",
+        "--slurp",
+    )
+    _assert_never_comments_with_json(r.calls)
+
+
+def test_view_issue_flattens_paginated_comment_pages():
+    pages = json.dumps(
+        [
+            [_comment_payload(login="a", body="first", comment_id=1)],
+            [_comment_payload(login="b", body="second", comment_id=2)],
+        ]
+    )
+    issue = GitHub("acme/widgets", FakeRunner([_issue_payload(), pages])).view_issue(7)
+    assert [comment.body for comment in issue.comments] == ["first", "second"]
 
 
 def test_view_issue_tolerates_missing_body_and_empty_lists():
-    payload = _issue_payload(body=None, labels=[], comments=[])
-    issue = GitHub("acme/widgets", FakeRunner([payload])).view_issue(7)
+    payload = _issue_payload(body=None, labels=[])
+    issue = GitHub("acme/widgets", FakeRunner([payload, _comments_page()])).view_issue(7)
     assert issue.body == ""
     assert issue.labels == ()
     assert issue.comments == ()
@@ -354,7 +385,7 @@ def test_mark_failed_adds_failed_and_clears_in_progress():
 
 
 def test_upsert_issue_comment_creates_when_marker_absent():
-    comments = json.dumps({"comments": [_comment_payload(body="plain")]})
+    comments = _comments_page(_comment_payload(body="plain"))
     created = "https://github.com/acme/widgets/issues/7#issuecomment-99"
     r = FakeRunner([comments, created])
     url = GitHub("acme/widgets", r).upsert_issue_comment(
@@ -362,6 +393,13 @@ def test_upsert_issue_comment_creates_when_marker_absent():
     )
 
     assert url == created
+    assert r.calls[0] == (
+        "gh",
+        "api",
+        "repos/acme/widgets/issues/7/comments",
+        "--paginate",
+        "--slurp",
+    )
     assert r.calls[1] == (
         "gh",
         "issue",
@@ -373,17 +411,14 @@ def test_upsert_issue_comment_creates_when_marker_absent():
         "-",
     )
     assert r.inputs[1] == f"question {NEEDS_INPUT_MARKER}"
+    _assert_never_comments_with_json(r.calls)
 
 
 def test_upsert_issue_comment_patches_the_last_marker_comment():
-    comments = json.dumps(
-        {
-            "comments": [
-                _comment_payload(body=f"old {NEEDS_INPUT_MARKER}", comment_id=11),
-                _comment_payload(body="answer"),
-                _comment_payload(body=f"newer {NEEDS_INPUT_MARKER}", comment_id=22),
-            ]
-        }
+    comments = _comments_page(
+        _comment_payload(body=f"old {NEEDS_INPUT_MARKER}", comment_id=11),
+        _comment_payload(body="answer"),
+        _comment_payload(body=f"newer {NEEDS_INPUT_MARKER}", comment_id=22),
     )
     patched = json.dumps({"html_url": "https://example.test/comment-22"})
     r = FakeRunner([comments, patched])
@@ -395,9 +430,9 @@ def test_upsert_issue_comment_patches_the_last_marker_comment():
     assert r.calls[1] == (
         "gh",
         "api",
-        "repos/acme/widgets/issues/comments/22",
         "-X",
         "PATCH",
+        "repos/acme/widgets/issues/comments/22",
         "-f",
         f"body=replacement {NEEDS_INPUT_MARKER}",
     )
@@ -405,8 +440,8 @@ def test_upsert_issue_comment_patches_the_last_marker_comment():
 
 
 def test_upsert_issue_comment_matches_only_the_requested_marker():
-    comments = json.dumps(
-        {"comments": [_comment_payload(body=f"decisions {DECISIONS_MARKER}", comment_id=5)]}
+    comments = _comments_page(
+        _comment_payload(body=f"decisions {DECISIONS_MARKER}", comment_id=5)
     )
     created = "https://example.test/new"
     r = FakeRunner([comments, created])
@@ -416,8 +451,18 @@ def test_upsert_issue_comment_matches_only_the_requested_marker():
     assert r.calls[1][2] == "comment"
 
 
-def test_upsert_issue_comment_requires_a_comment_id_for_patching():
-    comments = json.dumps({"comments": [{"body": f"question {NEEDS_INPUT_MARKER}"}]})
+def test_upsert_issue_comment_requires_a_numeric_rest_id_for_patching():
+    comments = _comments_page({"body": f"question {NEEDS_INPUT_MARKER}"})
+    with pytest.raises(GitHubError):
+        GitHub("acme/widgets", FakeRunner([comments])).upsert_issue_comment(
+            7, f"question {NEEDS_INPUT_MARKER}", NEEDS_INPUT_MARKER
+        )
+
+
+def test_upsert_issue_comment_rejects_graphql_node_ids():
+    comments = _comments_page(
+        {"id": "IC_kwDODKw3uc7tpgEC", "body": f"question {NEEDS_INPUT_MARKER}"}
+    )
     with pytest.raises(GitHubError):
         GitHub("acme/widgets", FakeRunner([comments])).upsert_issue_comment(
             7, f"question {NEEDS_INPUT_MARKER}", NEEDS_INPUT_MARKER
@@ -471,9 +516,9 @@ def test_create_pr_sends_body_and_returns_url():
 
 
 def test_upsert_pr_comment_creates_when_marker_absent():
-    comments = json.dumps({"comments": []})
+    comments = _comments_page()
     created = "https://example.test/pr-comment"
-    r = FakeRunner([comments, created])
+    r = FakeRunner([comments, json.dumps({"html_url": created})])
     url = GitHub("acme/widgets", r).upsert_pr_comment(
         "https://github.com/acme/widgets/pull/9", f"log {DECISIONS_MARKER}", DECISIONS_MARKER
     )
@@ -481,27 +526,26 @@ def test_upsert_pr_comment_creates_when_marker_absent():
     assert url == created
     assert r.calls[0] == (
         "gh",
-        "pr",
-        "view",
-        "https://github.com/acme/widgets/pull/9",
-        "--comments",
-        "--json",
-        "comments",
+        "api",
+        "repos/acme/widgets/issues/9/comments",
+        "--paginate",
+        "--slurp",
     )
     assert r.calls[1] == (
         "gh",
-        "pr",
-        "comment",
-        "https://github.com/acme/widgets/pull/9",
-        "--body-file",
-        "-",
+        "api",
+        "-X",
+        "POST",
+        "repos/acme/widgets/issues/9/comments",
+        "-f",
+        f"body=log {DECISIONS_MARKER}",
     )
-    assert r.inputs[1] == f"log {DECISIONS_MARKER}"
+    _assert_never_comments_with_json(r.calls)
 
 
 def test_upsert_pr_comment_patches_the_last_marker_comment():
-    comments = json.dumps(
-        {"comments": [_comment_payload(body=f"log {DECISIONS_MARKER}", comment_id=42)]}
+    comments = _comments_page(
+        _comment_payload(body=f"log {DECISIONS_MARKER}", comment_id=42)
     )
     patched = json.dumps({"html_url": "https://example.test/pr-comment-42"})
     r = FakeRunner([comments, patched])
@@ -513,9 +557,71 @@ def test_upsert_pr_comment_patches_the_last_marker_comment():
     assert r.calls[1] == (
         "gh",
         "api",
-        "repos/acme/widgets/issues/comments/42",
         "-X",
         "PATCH",
+        "repos/acme/widgets/issues/comments/42",
         "-f",
         f"body=new log {DECISIONS_MARKER}",
     )
+
+
+def test_upsert_pr_comment_rejects_a_url_from_another_repository():
+    with pytest.raises(GitHubError):
+        GitHub("acme/widgets", FakeRunner([])).upsert_pr_comment(
+            "https://github.com/other/repo/pull/9", "body", DECISIONS_MARKER
+        )
+
+
+def test_upsert_pr_comment_rejects_a_non_pr_url():
+    with pytest.raises(GitHubError):
+        GitHub("acme/widgets", FakeRunner([])).upsert_pr_comment(
+            "https://github.com/acme/widgets/issues/9", "body", DECISIONS_MARKER
+        )
+
+
+# --- gh CLI contract guards ------------------------------------------------
+
+
+def test_generated_argv_never_combines_comments_with_json():
+    r = FakeRunner(
+        [
+            _issue_payload(),
+            _comments_page(_comment_payload(body=f"q {NEEDS_INPUT_MARKER}")),
+            _comments_page(_comment_payload(body=f"q {NEEDS_INPUT_MARKER}")),
+            json.dumps({"html_url": "https://example.test/patched"}),
+            _comments_page(_comment_payload(body=f"q {NEEDS_INPUT_MARKER}")),
+            json.dumps({"html_url": "https://example.test/pr-patched"}),
+        ]
+    )
+    gh = GitHub("acme/widgets", r)
+    gh.view_issue(7)
+    gh.upsert_issue_comment(7, f"q {NEEDS_INPUT_MARKER}", NEEDS_INPUT_MARKER)
+    gh.upsert_pr_comment(
+        "https://github.com/acme/widgets/pull/9",
+        f"q {NEEDS_INPUT_MARKER}",
+        NEEDS_INPUT_MARKER,
+    )
+
+    _assert_never_comments_with_json(r.calls)
+    assert all("--json" not in call for call in r.calls if call[1] == "api")
+    issue_patch = r.calls[3]
+    pr_patch = r.calls[5]
+    assert issue_patch[2:5] == ("-X", "PATCH", "repos/acme/widgets/issues/comments/3987079426")
+    assert pr_patch[2:5] == ("-X", "PATCH", "repos/acme/widgets/issues/comments/3987079426")
+
+
+def test_gh_contract_smoke_read_only():
+    repo = os.environ.get("CODER_BEE_GH_SMOKE_REPO")
+    if not repo:
+        pytest.skip("set CODER_BEE_GH_SMOKE_REPO to run the gh contract smoke test")
+    if shutil.which("gh") is None:
+        pytest.skip("gh is not installed")
+    if subprocess.run(["gh", "auth", "status"], capture_output=True).returncode != 0:
+        pytest.skip("gh is not authenticated")
+
+    number = int(os.environ.get("CODER_BEE_GH_SMOKE_ISSUE", "1"))
+    issue = GitHub(repo, SubprocessRunner()).view_issue(number)
+
+    assert issue.number == number
+    assert isinstance(issue.labels, tuple)
+    assert all(comment.created_at and comment.url for comment in issue.comments)
