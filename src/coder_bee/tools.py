@@ -7,8 +7,11 @@ or a remote repository are rejected outright.
 
 from __future__ import annotations
 
+import atexit
 import os
 import shlex
+import shutil
+import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -85,7 +88,9 @@ class CommandPolicy:
 @lru_cache(maxsize=1)
 def _gh_config_dir() -> str:
     """Return a process-wide, empty directory to keep ``gh`` from finding auth."""
-    return tempfile.mkdtemp(prefix="coder-bee-gh-")
+    path = tempfile.mkdtemp(prefix="coder-bee-gh-")
+    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    return path
 
 
 def sanitized_env(base: Mapping[str, str]) -> dict[str, str]:
@@ -99,6 +104,22 @@ def sanitized_env(base: Mapping[str, str]) -> dict[str, str]:
     env["GIT_SSH_COMMAND"] = "/bin/false"
     env["GIT_TERMINAL_PROMPT"] = "0"
     return env
+
+
+def _output_tail(text: str) -> str:
+    return text[-_OUTPUT_TAIL_CHARS:]
+
+
+def _partial_output(exc: subprocess.TimeoutExpired) -> str:
+    """Return any stdout/stderr captured before a command timed out."""
+    parts: list[str] = []
+    for stream in (exc.stdout, exc.stderr):
+        if stream is None:
+            continue
+        if isinstance(stream, bytes):
+            stream = stream.decode(errors="replace")
+        parts.append(stream)
+    return "".join(parts)
 
 
 class _CallableStructuredTool(StructuredTool):
@@ -128,23 +149,37 @@ def make_run_command_tool(
         Use this after changing code to run the repository's tests, lint, or
         build, and again after fixing review feedback. Pass a single plain
         command string such as ``uv run pytest -q``. Shell operators are not
-        supported, commands must start with an allowlisted prefix, and the
-        output is limited to the final 8,000 characters.
+        supported and commands must start with an allowlisted prefix.
+
+        Read the result string: it starts with ``exit_code=`` (``rejected``,
+        ``timeout``, or ``127`` when no process could start) and then carries
+        the final 8,000 characters of output, so failures never abort the run.
         """
         try:
-            argv = tuple(shlex.split(command))
-        except ValueError as exc:
-            raise CommandRejected(f"invalid command {command!r}: {exc}") from exc
+            try:
+                argv = tuple(shlex.split(command))
+            except ValueError as exc:
+                raise CommandRejected(
+                    f"invalid command {command!r}: {exc}"
+                ) from exc
 
-        policy.validate(argv)
-        result = runner.run(
-            argv,
-            cwd=worktree,
-            env=sanitized_env(os.environ),
-            timeout=policy.timeout_seconds,
-            check=False,
-        )
+            policy.validate(argv)
+            result = runner.run(
+                argv,
+                cwd=worktree,
+                env=sanitized_env(os.environ),
+                timeout=policy.timeout_seconds,
+                check=False,
+            )
+        except CommandRejected as exc:
+            return f"exit_code=rejected\n{exc}"
+        except subprocess.TimeoutExpired as exc:
+            return f"exit_code=timeout\n{_output_tail(_partial_output(exc))}"
+        except OSError as exc:
+            message = str(exc) or type(exc).__name__
+            return f"exit_code=127\n{message}"
+
         combined = result.stdout + result.stderr
-        return f"exit_code={result.returncode}\n{combined[-_OUTPUT_TAIL_CHARS:]}"
+        return f"exit_code={result.returncode}\n{_output_tail(combined)}"
 
     return _CallableStructuredTool(**run_command.model_dump())

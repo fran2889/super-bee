@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -75,6 +76,13 @@ def test_env_strips_github_token_and_sets_empty_gh_config_dir():
     assert list(gh_dir.iterdir()) == []
 
 
+def test_env_reuses_one_gh_config_dir():
+    first = sanitized_env({})["GH_CONFIG_DIR"]
+    second = sanitized_env({})["GH_CONFIG_DIR"]
+    assert first == second
+    assert Path(first).is_dir()
+
+
 def test_tool_runs_in_worktree(tmp_path):
     r = R(); tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), r)
     out = tool("pytest -q")
@@ -132,9 +140,41 @@ def test_tool_is_callable_langchain_tool(tmp_path):
     assert tool.invoke("pytest -q") == tool("pytest -q")
 
 
-def test_tool_rejects_before_running(tmp_path):
+def test_tool_returns_rejection_string_without_running(tmp_path):
     r = R()
     tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), r)
-    with pytest.raises(CommandRejected):
-        tool("git push")
+    out = tool("git push")
+    assert out.startswith("exit_code=rejected")
+    assert "git" in out
     assert r.kw is None
+
+
+def test_tool_returns_timeout_with_partial_output(tmp_path):
+    class TimeoutR:
+        def run(self, argv, **kw):
+            raise subprocess.TimeoutExpired(
+                tuple(argv),
+                kw["timeout"],
+                output="partial stdout",
+                stderr="partial stderr",
+            )
+
+    tool = make_run_command_tool(
+        tmp_path, CommandPolicy.from_commands(["pytest"]), TimeoutR()
+    )
+    out = tool("pytest -q")
+    assert out.startswith("exit_code=timeout")
+    assert "partial stdout" in out and "partial stderr" in out
+
+
+def test_tool_returns_127_for_missing_binary(tmp_path):
+    class MissingR:
+        def run(self, argv, **kw):
+            raise FileNotFoundError("no such binary: pytest")
+
+    tool = make_run_command_tool(
+        tmp_path, CommandPolicy.from_commands(["pytest"]), MissingR()
+    )
+    out = tool("pytest -q")
+    assert out.startswith("exit_code=127")
+    assert "no such binary: pytest" in out
