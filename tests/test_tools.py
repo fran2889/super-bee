@@ -1,0 +1,140 @@
+from pathlib import Path
+
+import pytest
+from langchain_core.tools import StructuredTool
+
+from coder_bee.commands import CommandResult
+from coder_bee.tools import (CommandPolicy, CommandRejected, sanitized_env,
+                             make_run_command_tool)
+
+
+class R:
+    def __init__(self): self.kw = None; self.argv = None
+    def run(self, argv, **kw):
+        self.argv = tuple(argv)
+        self.kw = kw
+        return CommandResult(tuple(argv), 0, "ok", "")
+
+
+def test_allows_prefix_and_rejects_git_anywhere():
+    p = CommandPolicy.from_commands(["uv run pytest"])
+    p.validate(["uv", "run", "pytest", "-q"])
+    with pytest.raises(CommandRejected):
+        p.validate(["git", "push"])
+    with pytest.raises(CommandRejected):
+        p.validate(["uv", "run", "git", "push"])
+    with pytest.raises(CommandRejected):
+        p.validate(["pytest", "&&", "rm"])
+
+
+def test_prefix_matching_is_by_token_not_substring():
+    p = CommandPolicy.from_commands(["uv run pytest"])
+    p.validate(["uv", "run", "pytest", "-q"])
+    for argv in (["uvx", "run", "pytest"], ["uv", "run", "pytestx"], ["uv"]):
+        with pytest.raises(CommandRejected):
+            p.validate(argv)
+
+
+@pytest.mark.parametrize("token", ["git", "gh", "ssh", "scp", "curl", "wget"])
+def test_rejects_denied_token_anywhere_in_argv(token):
+    p = CommandPolicy.from_commands(["pytest"])
+    with pytest.raises(CommandRejected):
+        p.validate(["pytest", token])
+
+
+def test_rejects_empty_and_shell_syntax():
+    p = CommandPolicy.from_commands(["pytest"])
+    with pytest.raises(CommandRejected):
+        p.validate([])
+    for argv in (["pytest", "&&", "rm"], ["pytest", ";", "rm"], ["pytest", "|", "rm"]):
+        with pytest.raises(CommandRejected):
+            p.validate(argv)
+
+
+def test_from_commands_rejects_empty_and_invalid_quoting():
+    with pytest.raises(CommandRejected):
+        CommandPolicy.from_commands([""])
+    with pytest.raises(CommandRejected):
+        CommandPolicy.from_commands(["python -c 'unterminated"])
+
+
+def test_env_is_sanitized():
+    env = sanitized_env({"GH_TOKEN": "x", "SSH_AUTH_SOCK": "y", "PATH": "/bin"})
+    assert "GH_TOKEN" not in env and "SSH_AUTH_SOCK" not in env
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_SSH_COMMAND"] == "/bin/false"
+
+
+def test_env_strips_github_token_and_sets_empty_gh_config_dir():
+    env = sanitized_env({"GITHUB_TOKEN": "x", "GH_CONFIG_DIR": "/bad", "PATH": "/bin"})
+    assert "GITHUB_TOKEN" not in env
+    assert env["PATH"] == "/bin"
+    assert env["GH_CONFIG_DIR"] != "/bad"
+    gh_dir = Path(env["GH_CONFIG_DIR"])
+    assert gh_dir.is_dir()
+    assert list(gh_dir.iterdir()) == []
+
+
+def test_tool_runs_in_worktree(tmp_path):
+    r = R(); tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), r)
+    out = tool("pytest -q")
+    assert "ok" in out and r.kw["cwd"] == tmp_path
+
+
+def test_tool_passes_sanitized_env_and_timeout(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "secret")
+    r = R()
+    tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), r)
+    tool("pytest -q")
+    assert r.argv == ("pytest", "-q")
+    assert r.kw["check"] is False
+    assert r.kw["timeout"] == 600
+    assert "GH_TOKEN" not in r.kw["env"]
+    assert r.kw["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_tool_uses_custom_timeout(tmp_path):
+    r = R()
+    policy = CommandPolicy((("pytest",),), timeout_seconds=5)
+    make_run_command_tool(tmp_path, policy, r)("pytest")
+    assert r.kw["timeout"] == 5
+
+
+def test_tool_returns_exit_code_and_combined_output(tmp_path):
+    class FailingR:
+        def run(self, argv, **kw):
+            return CommandResult(tuple(argv), 2, "stdout text", "stderr text")
+
+    tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), FailingR())
+    out = tool("pytest")
+    assert out.startswith("exit_code=2")
+    assert "stdout text" in out and "stderr text" in out
+
+
+def test_tool_truncates_output_to_last_8000_characters(tmp_path):
+    class LongR:
+        def run(self, argv, **kw):
+            return CommandResult(tuple(argv), 0, "a" * 9000 + "END", "")
+
+    tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), LongR())
+    _, _, output = tool("pytest").partition("\n")
+    assert len(output) == 8000
+    assert output.endswith("END")
+
+
+def test_tool_is_callable_langchain_tool(tmp_path):
+    tool = make_run_command_tool(
+        tmp_path, CommandPolicy.from_commands(["pytest"]), R()
+    )
+    assert isinstance(tool, StructuredTool)
+    assert tool.name == "run_command"
+    assert "test" in tool.description.lower()
+    assert tool.invoke("pytest -q") == tool("pytest -q")
+
+
+def test_tool_rejects_before_running(tmp_path):
+    r = R()
+    tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), r)
+    with pytest.raises(CommandRejected):
+        tool("git push")
+    assert r.kw is None
