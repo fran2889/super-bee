@@ -642,6 +642,22 @@ the user adds `verify_command` rather than the tool guessing wrong. The resolved
 came from (config, detection, or script) are printed before the run and included in the PR body.
 `allowed_commands` always gains the resolved command's prefix.
 
+#### TDD is not the verification gate
+
+The implementer already uses `test-driven-development`: write the failing test, run it, implement,
+run it again. That is how tests get written and how per-task progress is checked. It is not how the
+run decides whether the branch is done.
+
+The `verify` node is separate and graph-owned. It runs the resolved `verify_command`, captures the
+exit code and output tail, and that result alone routes to review or the fix loop. The agent never
+supplies the pass/fail claim for the final gate, and cannot substitute a narrower test it chose.
+`verification-before-completion` requires the full command to be run with fresh evidence; a
+model-selected subset does not satisfy that.
+
+This split is deliberate: TDD supplies the tests, detection or configuration supplies the command,
+and the graph supplies the verdict. Letting the model both choose and judge the gate would make the
+outcome non-reproducible and easy to game.
+
 Precedence applies per field where an override exists: CLI flag → environment variable → config
 file → default.
 
