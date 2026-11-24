@@ -1,0 +1,548 @@
+# coder-bee — design
+
+Date: 2026-11-24
+Status: awaiting approval
+
+## Intent
+
+A LangGraph application that turns GitHub issues into finished work. It accepts either **one issue**
+or **one repository**:
+
+- **Issue target:** process that issue, regardless of labels.
+- **Repository target:** process every open issue labeled ready for the agent.
+
+For each issue it runs the obra/superpowers development loop and ends in exactly one of two success
+states:
+
+1. **A ready-to-review pull request** — implementation, tests, and the superpowers design/plan
+   artifacts committed to a branch.
+2. **An issue comment with open questions** — only when brainstorming found a genuine question
+   with no clear best candidate. The issue is labeled `agent:needs-input` and removed from the
+   ready queue.
+
+Anything else is a failure and must be reported, never silently converted into a PR.
+
+When a repository is targeted, `--workers` limits how many issues are processed concurrently. Each
+issue still runs the full sequential superpowers loop. Issue comments are read along with the issue
+body, so answers to a previous needs-input comment are available on the next run.
+
+## Why
+
+The backlog already lives in GitHub Issues. The superpowers skills already encode a disciplined
+loop (brainstorm → design → plan → TDD → review). What is missing is a deterministic harness that
+applies that loop unattended, stops only for real ambiguity, and leaves reviewable evidence.
+
+## Goals
+
+- One positional target: an issue URL or a repository (`owner/name` or URL).
+- Repository mode processes every open issue carrying the configured `ready` label.
+- `--workers N` (default 1, max 8) limits concurrent issue processing; it has no effect on a single
+  issue, whose phases remain sequential.
+- Comments on the issue are part of the input, including answers to prior agent questions.
+- Deterministic routing for the two terminal outcomes (graph edges, not model judgment).
+- Every judgment call made without the user is recorded and surfaced on the PR.
+- Superpowers skills are used as installed skills, not reimplemented as prompts.
+- Idempotent enough to retry safely: no duplicate branches/PRs, no double-claiming.
+- Runs locally via `langgraph dev`, and on LangGraph Server with the target in config.
+
+## Non-goals
+
+- Merging PRs, deploying, or releasing.
+- A web UI or multi-tenant service.
+- Priority ordering or backlog grooming beyond the ready label.
+- Processing more than `--workers` issues at once.
+- Parallelizing phases within a single issue.
+- Reproducing GitHub permissions beyond what the authenticated `gh` CLI can do.
+- Replacing human review. The PR review is the human gate.
+
+## Anti-goals
+
+- Opening a PR that has failing tests, unresolved critical review findings, or no design artifact.
+- Guessing through an ambiguity that a maintainer should answer.
+- Making the run's outcome depend on the model "deciding to stop".
+- Silent partial success (e.g. PR opened but decisions comment failed without being reported).
+
+## Constraints
+
+- Python 3.12, `uv`, `langgraph-cli`, `deepagents`, `langgraph`, `langchain`.
+- GitHub access through the already-authenticated `gh` CLI (scopes: `repo`). No PAT storage.
+- Superpowers skills live in `~/.agents/skills`; selected skills are vendored into the repo at a
+  pinned commit for reproducibility.
+- `langgraph.json` contract verified against current docs: `dependencies` + `graphs` + `env` +
+  `python_version`.
+- Deep Agents supports native skill loading via `skills=[...]` with a filesystem backend. Test and
+  build commands run through a narrow custom tool, not `LocalShellBackend` (see Security).
+
+## Approaches considered
+
+1. **Hybrid deterministic graph (chosen).** LangGraph owns input validation, claiming, routing, git,
+   and publication. A Deep Agent owns the open-ended implementation work inside a worktree. Policy
+   is testable; coding benefits from the harness.
+2. **Single Deep Agent.** One prompt follows superpowers end-to-end. Least code, but stopping for
+   real ambiguity and guaranteeing a PR become model judgment, with no reliable branch to test.
+3. **Hand-wired phases with `create_agent`.** Maximum control, but reimplements planning,
+   filesystem, delegation, and review plumbing that Deep Agents already provides.
+
+Approach 1 was selected because the two terminal outcomes are policy decisions and must not be
+delegated to a prompt.
+
+## Deviation from superpowers (explicit)
+
+`brainstorming` hard-gates implementation on human approval of the design doc. This design
+**replaces that gate with deferred approval at PR review**. The design doc and plan are committed
+to the branch and linked from the PR body, so the reviewer approves them together with the code.
+The only early exit is the question-comment path defined below. This deviation is documented in
+the README and in each generated PR body.
+
+## Architecture
+
+```
+coder-bee/
+├── langgraph.json
+├── pyproject.toml
+├── .env.example
+├── README.md
+├── .coder-bee.example.yml
+├── skills/                     # vendored superpowers skills + SOURCE.md (pinned ref)
+├── scripts/
+│   └── sync_skills.py          # refresh vendored skills from obra/superpowers
+├── src/coder_bee/
+│   ├── cli.py                  # target parsing + repository batch orchestration
+│   ├── config.py               # RunConfig (pydantic), load + validate
+│   ├── state.py                # GraphState TypedDict
+│   ├── schemas.py              # BrainstormResult, ReviewResult
+│   ├── github.py               # gh wrapper (list ready, view with comments, comment, label, pr)
+│   ├── gitops.py               # clone/worktree/branch/commit/push
+│   ├── tools.py                # run_command allowlist tool with sanitized env
+│   ├── batch.py                # bounded concurrency across issues
+│   ├── agent.py                # build_planner(), build_implementer(), build_reviewer()
+│   ├── graph.py                # graph assembly + exported `make_graph`
+│   └── nodes/
+│       ├── resolve.py
+│       ├── claim.py
+│       ├── brainstorm.py
+│       ├── design.py
+│       ├── plan.py
+│       ├── implement.py
+│       ├── verify.py
+│       ├── review.py
+│       ├── publish.py
+│       └── needs_input.py
+└── tests/
+```
+
+`langgraph.json`:
+
+```json
+{
+  "dependencies": ["."],
+  "graphs": { "coder_bee": "./src/coder_bee/graph.py:make_graph" },
+  "env": ".env",
+  "python_version": "3.12"
+}
+```
+
+## Graph
+
+```
+START → resolve_issue ──(invalid/closed)──→ failed (END)
+             │
+             ▼
+           claim
+             │
+             ▼
+    prepare_worktree
+             │
+             ▼
+         brainstorm
+             │
+     ┌───────┴────────────────┐
+     │ genuine open question   │ no blocking question
+     ▼                         ▼
+ needs_input (END)           design
+                                │
+                                ▼
+                              plan
+                                │
+                                ▼
+                            implement
+                                │
+                                ▼
+                             verify ──(fail, rounds left)──┐
+                                │                          │
+                                │ pass                     │
+                                ▼                          │
+                             review ──(fixable findings)───┘
+                                │
+                                │ clean / only minor
+                                ▼
+                             publish
+                                │
+                                ▼
+                               END
+```
+
+- No mid-run interrupts. The graph is resumable via the checkpointer, but a run does not wait.
+- The worktree is provisioned before brainstorming so brainstorm, design, and plan can read the
+  real codebase; their artifacts are written directly into it.
+- `needs_input` and `failed` remove the worktree and local branch before ending, so a requeued
+  issue starts clean. Remote branches are never force-pushed or deleted by a failed run.
+- The review loop is bounded by `max_review_rounds` (default 2). Exhausting it with failing tests
+  or critical/major findings routes to `failed`.
+- `failed` posts an issue comment with the failing command, output tail, and run id, adds
+  `agent:failed`, and removes `agent:in-progress`. It never opens a PR. If resolution fails before
+  claiming, it exits non-zero without touching labels or comments.
+
+## State
+
+`GraphState` (TypedDict, checkpointed):
+`issue_url`, `repo` (`owner/name`), `repo_url`, `issue` (`number`, `title`, `body`, `url`,
+`state`, `labels`), `human_answers` (author, body, url, createdAt), `previous_questions`, `branch`,
+`worktree_path`, `worktree_base_sha`, `design_path`, `plan_path`, `brainstorm`
+(`BrainstormResult`), `test_evidence`, `review` (`ReviewResult`), `review_round`, `decisions`,
+`open_questions`, `pr_url`, `comment_url`, `outcome` (`pr` | `needs_input` | `failed` | `partial`),
+`error`.
+
+## Brainstorm contract
+
+The brainstorm node calls a Deep Agent with the vendored `brainstorming` skill. Its input is the
+issue body plus every comment, fetched with `gh issue view --comments`. Comments carrying
+`<!-- coder-bee:needs-input -->` are the agent's own questions and are excluded from that input;
+human replies after the most recent such marker become `human_answers`.
+
+The agent returns a structured `BrainstormResult`:
+
+```python
+class Decision(BaseModel):
+    topic: str
+    chosen: str
+    rationale: str
+    alternatives: list[str] = []
+    made_without_user_input: bool = True
+
+class Question(BaseModel):
+    question: str
+    context: str
+    options: list[str] = []
+    recommendation: str | None = None
+    has_clear_best_candidate: bool
+
+class BrainstormResult(BaseModel):
+    summary: str
+    approach: str
+    decisions: list[Decision]
+    open_questions: list[Question]
+```
+
+A human answer is authoritative: the agent must not re-ask an answered question, and the resulting
+decision is recorded with `made_without_user_input=False` so it is excluded from the PR decision
+log. If an answer leaves a new material ambiguity, that is a new `Question`.
+
+Routing rule:
+
+- If **any** `open_questions` entry has `has_clear_best_candidate == False`, route to
+  `needs_input`. Every such question is posted; questions with a clear best candidate and all
+  `decisions` are folded into the comment as context, not as blockers.
+- Otherwise, the best candidate is chosen for each question, converted into a `Decision`, and the
+  run continues.
+
+A question only counts as genuine when the options differ materially in what gets built. Style
+preferences, naming, and details a competent implementer can settle are not questions.
+
+## Review contract
+
+The reviewer is a fresh-context model call with no tools. It receives the design doc, the plan, the
+full `git diff <base>...HEAD`, and the recorded verification output. It does not re-run tests; a
+missing or irrelevant test is itself a finding.
+
+```python
+class Finding(BaseModel):
+    severity: Literal["critical", "major", "minor"]
+    title: str
+    file: str | None = None
+    line: int | None = None
+    detail: str
+    suggested_fix: str | None = None
+
+class ReviewResult(BaseModel):
+    verdict: Literal["approve", "changes_requested"]
+    summary: str
+    findings: list[Finding]
+```
+
+Routing is code, not judgment:
+
+- Any `critical` or `major` finding → back to `implement` for a fix round, until
+  `max_review_rounds` is exhausted, then `failed`.
+- `minor` findings only, or `approve` → `publish`. Minor findings are listed in the PR body under
+  "Non-blocking findings" so the human reviewer sees them.
+- The reviewer cannot block on style preferences; those are `minor` by definition.
+
+## Parallelism across issues
+
+Repository mode lists ready issues and runs one independent graph invocation per issue. `batch.py`
+bounds concurrency; the graph itself remains single-issue and sequential.
+
+- **Listing:** `gh issue list --state open --label <ready> --json number,title,url,labels,createdAt`,
+  oldest first. Each issue is re-fetched before claiming, because it may have changed since listing.
+- **`--workers N`:** `1..8`, default from `.coder-bee.yml` then `CODER_BEE_WORKERS` then `1`.
+  `0`, negative, or >8 is a CLI error.
+- **Isolation:** each issue gets its own worktree, branch, checkpoint thread, and outcome. The
+  cached clone is fetched once before the batch; worktrees are created per issue.
+- **Failures:** a failed issue does not cancel in-flight issues and does not stop the queue. The
+  batch continues, prints a per-issue summary, and exits `1` if any issue failed.
+- **Single-issue target:** `--workers` is accepted but has no effect; phases run sequentially.
+
+## Terminal outcomes
+
+### PR path
+
+Branch: `agent/issue-<number>-<slug>`. Worktree:
+`.../<owner>__<repo>/issue-<number>`.
+
+The agent phases work in the worktree with a `FilesystemBackend(root_dir=worktree)`, native skills
+from `skills/`, and one custom `run_command` tool limited to the configured verification/build
+commands. The design and plan nodes write:
+
+- `docs/superpowers/specs/YYYY-MM-DD-<slug>-design.md`
+- `docs/superpowers/plans/YYYY-MM-DD-<slug>-plan.md`
+
+Both are committed. The PR body contains: issue link (`Closes #N`), summary, approach, paths to
+the design/plan, the exact test command and its result, review outcome, and the deviation note.
+
+After the PR is opened, if any decision has `made_without_user_input=True`, a **PR comment** is
+posted with only those decisions:
+
+```
+## Decisions made without user input
+
+Brainstorming settled these without asking. Each was a judgment call with a defensible default;
+none blocked implementation.
+
+| Area | Decision | Rationale | Alternatives considered |
+|---|---|---|---|
+| ... | ... | ... | ... |
+```
+
+Decisions informed by a human answer are omitted: the answer already records the user's input.
+
+The comment URL is recorded. If the comment fails after retries, the outcome is `partial`: the PR
+exists and its URL is reported, but the process exits non-zero and the issue gets a short note that
+the decision log is missing.
+
+Label handling: remove `agent:in-progress` and `agent:ready`, add `agent:review`.
+
+### needs-input path
+
+Posted as a new issue comment, carrying the marker `<!-- coder-bee:needs-input -->`:
+
+```
+## Agent needs input
+
+I stopped before implementation because these questions have no clear best candidate.
+
+### 1. <question>
+<context>
+Options: ...
+Recommendation: none / <if one exists but is not clearly best>
+
+<details>Decisions already made: ...</details>
+```
+
+Then add `agent:needs-input` and remove `agent:in-progress` and `agent:ready`. The worktree and
+local branch are removed; no remote branch or PR exists.
+
+To resume, answer in a new comment on the issue and add the `ready` label. On the next run the
+comment is read as human input, the agent does not re-ask answered questions, and claiming removes
+`agent:needs-input`. A repeated needs-input run edits its previous marker comment instead of posting
+a duplicate.
+
+## Targets and validation
+
+```sh
+coder-bee <target> [--workers N] [--config PATH] [--dry-run]
+```
+
+A target is either an issue or a repository; there is no subcommand.
+
+- **Issue:** `https://github.com/<owner>/<repo>/issues/<number>`. Processed regardless of labels,
+  so an explicit issue can be retried without touching labels.
+- **Repository:** `owner/name`, `https://github.com/owner/name`, or
+  `git@github.com:owner/name.git`. Normalized to `owner/name` plus a canonical HTTPS clone URL.
+- Other hosts and malformed URLs exit 2.
+- Issue data is fetched with
+  `gh issue view <number> --repo <owner/name> --comments --json number,title,body,url,state,labels,comments`.
+  A closed issue exits 2 with a clear message and no label changes.
+- Repository mode lists
+  `gh issue list --state open --label <ready> --json number,title,url,labels,createdAt`, oldest
+  first, then re-fetches each issue before claiming. No ready issues exits 0.
+- Claiming adds `agent:in-progress`, removes `agent:ready`, `agent:needs-input`, and `agent:failed`,
+  and assigns the authenticated account. Two simultaneous runs on one issue are unsupported.
+
+The base checkout is `repo_path` when configured, otherwise a cached clone at
+`$XDG_DATA_HOME/coder-bee/workspaces/<owner>__<repo>/repo`. `repo_path` must be clean; the run
+refuses with an actionable error otherwise. The base branch is fetched once per invocation (or once
+per repository batch), then `git worktree add` creates `.../<owner>__<repo>/issue-<number>` on a new
+branch.
+
+## Git ownership and rerun semantics
+
+The graph is the only component that writes to git history or GitHub. The agent gets file tools and
+an allowlisted command runner; it has no `git`/`gh` command access.
+
+- After each agent phase the graph stages all changes and commits them (`design/plan` after `plan`,
+  `implement` after `implement` and after each fix round).
+- If the agent nevertheless moved `HEAD` (for example via a build script), the graph performs
+  `git reset --soft <expected>` before committing, preserving the work but keeping commit
+  granularity deterministic.
+- Push is `git push -u origin <branch>` only, never forced. PR creation uses `gh pr create`.
+- Existing **open PR** for the branch: do not push, do not open a second PR. Ensure the decisions
+  comment exists (idempotency marker `<!-- coder-bee:decisions -->`), then end `outcome=pr`
+  with the existing URL.
+- Remote branch **without** a PR: treat as `failed` with an actionable issue comment naming the
+  branch. Never delete or overwrite someone else's branch.
+- Retry after failure: rerun the target. An explicit issue ignores labels; in repository mode the
+  user re-adds `agent:ready`. Claiming removes `agent:failed`.
+- Needs-input comments carry `<!-- coder-bee:needs-input -->`; a second run edits the existing
+  comment instead of posting a duplicate.
+
+## Threads and checkpointer
+
+`graph.py` exports `make_graph(config: RunnableConfig)`, referenced from `langgraph.json` as a
+factory. This is the documented way to rebuild per run and lets persistence differ by host:
+
+- **LangGraph Server / `langgraph dev`**: the server owns persistence. `issue_url`, `repo_url`, and
+  `human_answers` arrive in `config["configurable"]`; the caller supplies `thread_id`.
+- **CLI**: builds with a SQLite checkpointer and `thread_id = "<owner/name>:<issue-number>"`. V1 does
+  not auto-resume; each invocation is a fresh thread. Repository mode creates one thread per issue.
+
+## Skills by node
+
+Vendored from obra/superpowers at a pinned commit (`skills/SOURCE.md`):
+
+| Node | Skills loaded |
+| --- | --- |
+| `brainstorm` / `design` | `brainstorming` |
+| `plan` | `writing-plans` |
+| `implement` | `executing-plans`, `test-driven-development` |
+| `verify` | `verification-before-completion` |
+| `review` | `requesting-code-review` |
+| fix round | `receiving-code-review` |
+| `prepare_worktree` / `publish` | `using-git-worktrees`, `finishing-a-development-branch` (procedural reference; implemented in code) |
+
+Vendored set: `brainstorming`, `writing-plans`, `executing-plans`, `test-driven-development`,
+`verification-before-completion`, `requesting-code-review`, `receiving-code-review`,
+`using-git-worktrees`, `finishing-a-development-branch`, plus each skill's supporting files.
+
+## Configuration
+
+Optional `.coder-bee.yml` at the target repo root, or a path passed with `--config`:
+
+```yaml
+base_branch: main
+model: anthropic:claude-sonnet-4-6        # required (or CODER_BEE_MODEL)
+review_model: anthropic:claude-sonnet-4-6 # optional, defaults to model
+repo_path: null            # optional existing checkout; otherwise cached clone
+verify_command: "uv run pytest -q"
+allowed_commands: ["uv run", "uv sync", "pytest", "python -m pytest", "npm test", "npm run", "make", "ruff", "mypy"]
+max_review_rounds: 2
+workers: 1
+labels:
+  ready: agent:ready
+  in_progress: agent:in-progress
+  needs_input: agent:needs-input
+  review: agent:review
+  failed: agent:failed
+instructions: |
+  Project-specific context the agent should know.
+```
+
+Precedence, highest first: CLI flag → environment variable → repo config → default.
+
+| Setting | Flag | Env | Default |
+| --- | --- | --- | --- |
+| workers | `--workers` | `CODER_BEE_WORKERS` | `1` |
+| model | — | `CODER_BEE_MODEL` | none (error if unset) |
+| config path | `--config` | `CODER_BEE_CONFIG` | `<repo>/.coder-bee.yml` |
+
+## CLI
+
+```sh
+coder-bee <target> [--workers N] [--config PATH] [--dry-run]
+```
+
+- `<target>` is an issue URL or a repository; there is no `run` subcommand.
+- Issue target: validates and processes that issue.
+- Repository target: lists open issues with the `ready` label, oldest first, and processes them with
+  at most `--workers` concurrent issue runs.
+- `--workers` accepts `1..8`; ignored for an issue target.
+- `--dry-run` prints what would be processed: the issue number, or the list of ready issues, plus
+  the resolved repository, base branch, worker count, and config path. No labels, clone, or
+  worktree.
+- Single-issue output: `outcome=pr url=...`, `outcome=needs_input url=...`, or
+  `outcome=failed reason=...`.
+- Repository output: one line per issue plus a summary (`processed=N pr=… needs_input=… failed=…`).
+- Exit codes: `0` when every processed issue succeeded, `1` if any failed, `2` for invalid input.
+
+Equivalent Server invocation: `POST /runs` with
+`config.configurable = {"issue_url": ...}`. Repository batching is a CLI concern; a Server caller
+that wants it lists ready issues and submits one run per issue.
+
+## Security and safety
+
+- No `LocalShellBackend`. The agent gets a `FilesystemBackend` rooted at the worktree plus one
+  `run_command` tool that only accepts an argv matching a configured prefix, executed without a
+  shell. Any command containing `git`, `gh`, `curl`, `wget`, `ssh`, or `scp` as a token is rejected
+  regardless of position. The tool runs with `cwd=worktree` and a timeout, and uses a sanitized
+  environment: `GH_TOKEN`, `GITHUB_TOKEN`, and `SSH_AUTH_SOCK` removed; `GH_CONFIG_DIR` pointed at
+  an empty temp directory; `GIT_SSH_COMMAND=/bin/false`; `GIT_TERMINAL_PROMPT=0`.
+- Residual risk: an allowed command such as `make` or `npm run test` can execute anything the
+  target repo's scripts contain. The target repository is therefore trusted code. For untrusted
+  repositories, run the whole app in a container or dedicated OS user.
+- The agent cannot push, label, or comment: those operations exist only in graph nodes that run
+  after the agent returns. A moved `HEAD` is normalized before the graph commits.
+- Secrets: `.env` is gitignored; README lists only provider keys and `GH_TOKEN` if `gh` is not
+  already authenticated. Model provider keys are available to the agent process by necessity.
+
+## Testing
+
+- Unit: config validation, target parsing (issue vs repo, malformed URLs), ready-label selection,
+  comment filtering and answer extraction, batch concurrency limit and failure isolation,
+  `run_command` allowlist and environment sanitization, routing for `BrainstormResult` and
+  `ReviewResult`, decision-comment and PR body rendering, label lifecycle, branch/PR collision
+  handling.
+- Integration: a fake `gh` executable on `PATH` records calls and returns fixtures; asserts no PR
+  on `needs_input`, exactly one decisions comment on the PR path, correct label lifecycle, stale
+  branch without PR becomes a failed run, and reruns do not duplicate comments.
+- Agent integration: a stub model returning canned structured output, so routing is tested without
+  network.
+- Git integration: temporary repo fixture verifies phase commits, soft-reset of unexpected agent
+  commits, clean worktree removal on `needs_input`, and no force-push path.
+- Opt-in end-to-end: `CODER_BEE_E2E_ISSUE_URL` plus `CODER_BEE_E2E_REPO` point at a scratch
+  repository; skipped by default.
+
+## How to use (target)
+
+```sh
+git clone <this repo> && cd coder-bee
+uv sync
+cp .env.example .env            # set the model provider key
+
+# One issue (labels do not matter)
+uv run coder-bee https://github.com/acme/widgets/issues/42
+
+# Every open issue labeled agent:ready, four at a time
+uv run coder-bee acme/widgets --workers 4
+```
+
+Expected: `outcome=pr url=...`, or `outcome=needs_input url=...` when brainstorming genuinely
+cannot choose. In the needs-input case, reply in a new comment, add the `ready` label, and run the
+same target again. `uv run langgraph dev` exposes the single-issue graph in Studio; pass `issue_url`,
+`repo_url`, and `human_answers` as configurable values.
+
+## Left to the builder
+
+- Exact Deep Agents prompt wording for brainstorm/implement/review.
+- Batch progress rendering and how per-issue logs are surfaced.
+- Test-command auto-detection beyond the configured `verify_command`.
+- Retry/backoff details for transient `gh`/network failures.
