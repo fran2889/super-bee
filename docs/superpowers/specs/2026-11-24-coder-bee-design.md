@@ -724,7 +724,8 @@ coder-bee <target> [--workers N] [--config PATH] [--global-config PATH] [--dry-r
 - `--workers` accepts `1..8`; ignored for an issue target.
 - `--dry-run` prints what would be processed: the issue number, or the list of ready issues, plus
   the resolved repository, agent profile, model, base branch, verify command and its source, worker
-  count, and both config paths. No labels, clone, or worktree.
+  count, and both config paths. No labels and no worktree; a read-only cached clone/fetch may occur
+  to read the repo config and detect the verify command.
 - Single-issue output: `outcome=pr url=...`, `outcome=needs_input url=...`, or
   `outcome=failed reason=...`.
 - Repository output: one line per issue plus a summary (`processed=N pr=… needs_input=… failed=…`).
