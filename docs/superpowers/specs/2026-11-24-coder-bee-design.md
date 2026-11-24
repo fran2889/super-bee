@@ -50,6 +50,7 @@ applies that loop unattended, stops only for real ambiguity, and leaves reviewab
 - Merging PRs, deploying, or releasing.
 - A web UI or multi-tenant service.
 - Priority ordering or backlog grooming beyond the ready label.
+- Resuming interrupted runs; rerunning the target is the recovery path.
 - Processing more than `--workers` issues at once.
 - Parallelizing phases within a single issue.
 - Reproducing GitHub permissions beyond what the authenticated `gh` CLI can do.
@@ -142,6 +143,20 @@ coder-bee/
 }
 ```
 
+### Skill loading
+
+"Vendored" means the selected obra/superpowers skill directories (`SKILL.md` plus supporting files)
+are **copied into this repository's `skills/` and committed**, not symlinked from `~/.agents/skills`
+and not cloned at runtime. `skills/SOURCE.md` records the upstream URL and commit SHA;
+`scripts/sync_skills.py` refreshes the copies deliberately. This makes runs reproducible offline
+and on Server/CI, and freezes behavior against upstream changes.
+
+Deep Agents resolves `skills=[...]` relative to its backend root, which is the issue worktree. The
+tool repo's `skills/` is therefore exposed with a `CompositeBackend`: default
+`FilesystemBackend(root_dir=worktree)`, plus a `/skills/` route to
+`FilesystemBackend(root_dir=<coder-bee>/skills)`. The agent reads `/skills/<name>/SKILL.md`; those
+files never appear in the target worktree, the diff, or the PR.
+
 ## Graph
 
 ```
@@ -182,7 +197,8 @@ START → resolve_issue ──(invalid/closed)──→ failed (END)
                                END
 ```
 
-- No mid-run interrupts. The graph is resumable via the checkpointer, but a run does not wait.
+- No mid-run interrupts. State is checkpointed per superstep, but coder-bee v1 does not expose
+  resume: a killed run restarts. See Threads and checkpointer.
 - The worktree is provisioned before brainstorming so brainstorm, design, and plan can read the
   real codebase; their artifacts are written directly into it.
 - `needs_input` and `failed` remove the worktree and local branch before ending, so a requeued
@@ -414,7 +430,19 @@ factory. This is the documented way to rebuild per run and lets persistence diff
 - **LangGraph Server / `langgraph dev`**: the server owns persistence. `issue_url`, `repo_url`, and
   `human_answers` arrive in `config["configurable"]`; the caller supplies `thread_id`.
 - **CLI**: builds with a SQLite checkpointer and `thread_id = "<owner/name>:<issue-number>"`. V1 does
-  not auto-resume; each invocation is a fresh thread. Repository mode creates one thread per issue.
+  not auto-resume; each invocation starts a fresh thread. Repository mode creates one thread per
+  issue.
+
+Checkpointing saves state after each superstep, but it does not resume by itself. Reusing a thread
+with new input starts at the entry node; continuing unfinished work requires `invoke(None, config)`
+(and `Command(resume=...)` for interrupts). Coder-bee v1 deliberately does not offer that: nodes
+have external side effects (labels, worktrees, commits), and a process kill can leave a dirty
+worktree or a claimed label. A rerun is the recovery path; stale `agent:in-progress` labels and
+worktrees are removed manually.
+
+Supporting resume later would require deterministic thread reuse via `--resume`/`--fresh`, a
+phase-base SHA recorded per node so an interrupted phase can reset the worktree before replay, and
+idempotent claim/publish steps. That is out of scope for v1.
 
 ## Skills by node
 
