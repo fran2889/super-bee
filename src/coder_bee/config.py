@@ -25,6 +25,23 @@ from pydantic import (
 PROFILE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _LABEL_MAX_LENGTH = 50
 
+DEFAULT_ALLOWED_COMMANDS = (
+    "uv run",
+    "uv sync",
+    "pytest",
+    "python -m pytest",
+    "npm test",
+    "npm run",
+    "pnpm",
+    "yarn",
+    "cargo test",
+    "go test",
+    "make",
+    "ruff",
+    "mypy",
+    "./scripts/verify.sh",
+)
+
 LabelKey = Literal["ready", "in_progress", "needs_input", "review", "failed"]
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -107,7 +124,7 @@ class GlobalConfig(BaseModel):
     agents: dict[str, AgentProfile] = Field(default_factory=dict)
     workers: int = Field(default=1, ge=1, le=8)
     max_review_rounds: int = Field(default=2, ge=1, le=5)
-    allowed_commands: tuple[CommandPrefix, ...] = ()
+    allowed_commands: tuple[CommandPrefix, ...] = DEFAULT_ALLOWED_COMMANDS
     labels: dict[LabelKey, LabelName] = Field(default_factory=dict)
     base_branch: NonEmptyString = "main"
 

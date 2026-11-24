@@ -58,6 +58,18 @@ def test_labels_merge_and_commands_replace():
     assert cfg.allowed_commands == ("npm",)
 
 
+def test_default_allowed_commands_come_from_tool_defaults():
+    cfg = resolve_config(global_config=g(), repo_config=RepoConfig(), env={})
+    assert "uv run" in cfg.allowed_commands
+    assert "pytest" in cfg.allowed_commands
+
+
+def test_explicit_empty_allowed_commands_overrides_default():
+    cfg = resolve_config(global_config=g(), repo_config=RepoConfig(allowed_commands=[]),
+                         env={})
+    assert cfg.allowed_commands == ()
+
+
 def test_instructions_concatenate_profile_and_repo():
     cfg = resolve_config(global_config=GlobalConfig(default_agent="go", agents={
         "go": AgentProfile(model="m", instructions="GLOBAL")}),
