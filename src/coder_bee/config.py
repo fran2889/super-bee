@@ -1,0 +1,305 @@
+"""Configuration models and global/repo/environment resolution.
+
+Two optional YAML files supply configuration: a global file with agent
+profiles and portable defaults, and a repo file with overrides. Values are
+resolved with the precedence ``CLI flag -> environment -> repo -> global ->
+built-in default``.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Annotated, Literal, Mapping, TypeVar
+
+import yaml
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
+
+PROFILE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_LABEL_MAX_LENGTH = 50
+
+LabelKey = Literal["ready", "in_progress", "needs_input", "review", "failed"]
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+class ConfigError(ValueError):
+    """Raised when configuration is unreadable, invalid, or under-specified."""
+
+
+def _validate_label(value: str) -> str:
+    if not value:
+        raise ValueError("label must not be empty")
+    if len(value) > _LABEL_MAX_LENGTH:
+        raise ValueError(f"label must be at most {_LABEL_MAX_LENGTH} characters")
+    if "\n" in value or "\r" in value:
+        raise ValueError("label must be a single line")
+    return value
+
+
+def _validate_command_prefix(value: str) -> str:
+    if not value.strip():
+        raise ValueError("command prefix must not be empty")
+    if "\n" in value or "\r" in value:
+        raise ValueError("command prefix must be a single line")
+    return value
+
+
+def _validate_non_empty(value: str) -> str:
+    if not value.strip():
+        raise ValueError("value must not be empty")
+    return value
+
+
+def _validate_profile_name(value: str) -> str:
+    if PROFILE_NAME_PATTERN.fullmatch(value) is None:
+        raise ValueError(
+            f"invalid agent profile name {value!r}: must match ^[a-z0-9][a-z0-9-]*$"
+        )
+    return value
+
+
+LabelName = Annotated[str, AfterValidator(_validate_label)]
+CommandPrefix = Annotated[str, AfterValidator(_validate_command_prefix)]
+NonEmptyString = Annotated[str, AfterValidator(_validate_non_empty)]
+ProfileName = Annotated[str, AfterValidator(_validate_profile_name)]
+
+
+class LabelSet(BaseModel):
+    """The GitHub labels coder-bee applies during a run."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ready: LabelName = "agent:ready"
+    in_progress: LabelName = "agent:in-progress"
+    needs_input: LabelName = "agent:needs-input"
+    review: LabelName = "agent:review"
+    failed: LabelName = "agent:failed"
+
+    def merged_with(self, overrides: dict[str, str]) -> LabelSet:
+        """Return a new label set with the given per-key overrides applied."""
+        return LabelSet.model_validate({**self.model_dump(), **overrides})
+
+
+class AgentProfile(BaseModel):
+    """A named model configuration from the global config."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: NonEmptyString
+    review_model: NonEmptyString | None = None
+    instructions: str = ""
+
+
+class GlobalConfig(BaseModel):
+    """The portable configuration file shared by every repository."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    default_agent: ProfileName | None = None
+    agents: dict[str, AgentProfile] = Field(default_factory=dict)
+    workers: int = Field(default=1, ge=1, le=8)
+    max_review_rounds: int = Field(default=2, ge=1, le=5)
+    allowed_commands: tuple[CommandPrefix, ...] = ()
+    labels: dict[LabelKey, LabelName] = Field(default_factory=dict)
+    base_branch: NonEmptyString = "main"
+
+    @field_validator("agents")
+    @classmethod
+    def _validate_agent_names(cls, agents: dict[str, AgentProfile]) -> dict[str, AgentProfile]:
+        for name in agents:
+            _validate_profile_name(name)
+        return agents
+
+
+class RepoConfig(BaseModel):
+    """A repository-local override file; every field is optional."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    agent: ProfileName | None = None
+    model: NonEmptyString | None = None
+    review_model: NonEmptyString | None = None
+    base_branch: NonEmptyString | None = None
+    repo_path: Path | None = None
+    verify_command: NonEmptyString | None = None
+    allowed_commands: tuple[CommandPrefix, ...] | None = None
+    max_review_rounds: int | None = Field(default=None, ge=1, le=5)
+    workers: int | None = Field(default=None, ge=1, le=8)
+    labels: dict[LabelKey, LabelName] = Field(default_factory=dict)
+    instructions: str = ""
+
+
+class ResolvedConfig(BaseModel):
+    """Configuration after merging global, repo, environment, and CLI values."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    agent_name: str | None = None
+    model: NonEmptyString
+    review_model: NonEmptyString
+    base_branch: NonEmptyString = "main"
+    repo_path: Path | None = None
+    verify_command: str | None = None
+    allowed_commands: tuple[CommandPrefix, ...] = ()
+    max_review_rounds: int = Field(default=2, ge=1, le=5)
+    workers: int = Field(default=1, ge=1, le=8)
+    labels: LabelSet = Field(default_factory=LabelSet)
+    instructions: str = ""
+    global_config_path: Path | None = None
+    repo_config_path: Path | None = None
+
+
+def _load_model(path: Path, model: type[ModelT]) -> ModelT:
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError(f"cannot read config file {path}: {exc}") from exc
+
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"invalid YAML in config file {path}: {exc}") from exc
+
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"config file {path} must contain a mapping of keys")
+
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigError(f"invalid config file {path}:\n{exc}") from exc
+
+
+def load_global(path: Path) -> GlobalConfig:
+    """Load and validate the global config file."""
+    return _load_model(path, GlobalConfig)
+
+
+def load_repo(path: Path) -> RepoConfig:
+    """Load and validate a repository config file."""
+    return _load_model(path, RepoConfig)
+
+
+def _env_value(env: Mapping[str, str], key: str) -> str | None:
+    value = env.get(key)
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
+def _env_int(env: Mapping[str, str], key: str) -> int | None:
+    value = _env_value(env, key)
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        raise ConfigError(f"{key} must be an integer, got {value!r}") from None
+
+
+def resolve_config(
+    *,
+    global_config: GlobalConfig,
+    repo_config: RepoConfig,
+    env: Mapping[str, str],
+    cli_workers: int | None = None,
+    global_config_path: Path | None = None,
+    repo_config_path: Path | None = None,
+) -> ResolvedConfig:
+    """Merge global, repo, environment, and CLI configuration.
+
+    Raises :class:`ConfigError` when no agent profile or model can be
+    selected, when the selected profile is unknown, or when an environment
+    override is malformed.
+    """
+    agent_name = (
+        _env_value(env, "CODER_BEE_AGENT")
+        or repo_config.agent
+        or global_config.default_agent
+    )
+
+    profile = None
+    if agent_name is not None:
+        profile = global_config.agents.get(agent_name)
+        if profile is None:
+            raise ConfigError(f"unknown agent profile: {agent_name!r}")
+
+    model = (
+        _env_value(env, "CODER_BEE_MODEL")
+        or repo_config.model
+        or (profile.model if profile is not None else None)
+    )
+    if model is None:
+        raise ConfigError(
+            "no agent profile or model configured: set default_agent, "
+            "agent/model in the repo config, or CODER_BEE_AGENT/CODER_BEE_MODEL"
+        )
+
+    review_model = (
+        repo_config.review_model
+        or (profile.review_model if profile is not None else None)
+        or model
+    )
+
+    workers = cli_workers
+    if workers is None:
+        workers = _env_int(env, "CODER_BEE_WORKERS")
+    if workers is None:
+        workers = repo_config.workers
+    if workers is None:
+        workers = global_config.workers
+
+    max_review_rounds = repo_config.max_review_rounds
+    if max_review_rounds is None:
+        max_review_rounds = global_config.max_review_rounds
+
+    allowed_commands = (
+        repo_config.allowed_commands
+        if repo_config.allowed_commands is not None
+        else global_config.allowed_commands
+    )
+
+    labels = (
+        LabelSet()
+        .merged_with(global_config.labels)
+        .merged_with(repo_config.labels)
+    )
+
+    instructions = "\n\n".join(
+        part.strip()
+        for part in (
+            profile.instructions if profile is not None else "",
+            repo_config.instructions,
+        )
+        if part.strip()
+    )
+
+    try:
+        return ResolvedConfig(
+            agent_name=agent_name,
+            model=model,
+            review_model=review_model,
+            base_branch=repo_config.base_branch or global_config.base_branch,
+            repo_path=repo_config.repo_path,
+            verify_command=repo_config.verify_command,
+            allowed_commands=allowed_commands,
+            max_review_rounds=max_review_rounds,
+            workers=workers,
+            labels=labels,
+            instructions=instructions,
+            global_config_path=global_config_path,
+            repo_config_path=repo_config_path,
+        )
+    except ValidationError as exc:
+        raise ConfigError(f"invalid resolved configuration:\n{exc}") from exc
