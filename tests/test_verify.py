@@ -1,0 +1,192 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from coder_bee.verify import VerifyCommand, VerifyError, resolve_verify_command
+
+
+def _write(path: Path, text: str = "") -> None:
+    path.write_text(text)
+
+
+def _uv_pytest_repo(root: Path) -> None:
+    _write(root / "uv.lock")
+    _write(root / "pyproject.toml", "[project]\nname='x'\n[tool.pytest.ini_options]\n")
+
+
+# --- brief tests -----------------------------------------------------------
+
+
+def test_explicit_wins(tmp_path):
+    _write(tmp_path / "pyproject.toml", "[tool.pytest.ini_options]\n")
+    cmd = resolve_verify_command("npm test -- --run", tmp_path)
+    assert cmd.argv == ("npm", "test", "--", "--run")
+    assert cmd.source == "config"
+
+
+def test_uv_pytest(tmp_path):
+    _write(tmp_path / "uv.lock")
+    _write(tmp_path / "pyproject.toml", "[project]\nname='x'\n[tool.pytest.ini_options]\n")
+    assert resolve_verify_command(None, tmp_path).command == "uv run pytest -q"
+
+
+def test_no_candidate_errors(tmp_path):
+    with pytest.raises(VerifyError):
+        resolve_verify_command(None, tmp_path)
+
+
+def test_ambiguous_candidates_error(tmp_path):
+    _write(tmp_path / "Cargo.toml", "[package]\n")
+    _write(tmp_path / "go.mod", "module x\n")
+    with pytest.raises(VerifyError):
+        resolve_verify_command(None, tmp_path)
+
+
+def test_rejects_shell_metacharacters(tmp_path):
+    with pytest.raises(VerifyError):
+        resolve_verify_command("pytest -q && rm -rf /", tmp_path)
+
+
+# --- explicit command handling ---------------------------------------------
+
+
+def test_explicit_command_is_parsed_and_detected_is_ignored(tmp_path):
+    _write(tmp_path / "Cargo.toml", "[package]\n")
+    _write(tmp_path / "go.mod", "module x\n")
+    cmd = resolve_verify_command("  uv run pytest -q  ", tmp_path)
+    assert cmd == VerifyCommand(
+        command="uv run pytest -q",
+        argv=("uv", "run", "pytest", "-q"),
+        source="config",
+    )
+
+
+def test_detected_command_reports_source_and_argv(tmp_path):
+    _write(tmp_path / "go.mod", "module x\n")
+    cmd = resolve_verify_command(None, tmp_path)
+    assert cmd == VerifyCommand(
+        command="go test ./...",
+        argv=("go", "test", "./..."),
+        source="detected",
+    )
+
+
+@pytest.mark.parametrize(
+    "configured",
+    ["", "   ", "pytest -q | tee out", "pytest > log", "pytest < in", "pytest ; true",
+     "pytest &", "pytest '-q\n'"],
+)
+def test_invalid_explicit_commands_are_rejected(tmp_path, configured):
+    with pytest.raises(VerifyError):
+        resolve_verify_command(configured, tmp_path)
+
+
+def test_unbalanced_quotes_are_rejected(tmp_path):
+    with pytest.raises(VerifyError):
+        resolve_verify_command("pytest -k 'unclosed", tmp_path)
+
+
+# --- detection table -------------------------------------------------------
+
+
+@pytest.mark.parametrize("marker", ["pytest.ini", "tox.ini", "conftest.py"])
+def test_pytest_marker_files_detect_pytest(tmp_path, marker):
+    _write(tmp_path / marker)
+    assert resolve_verify_command(None, tmp_path).command == "pytest -q"
+
+
+def test_pytest_marker_and_conftest_are_one_candidate(tmp_path):
+    _write(tmp_path / "pytest.ini")
+    _write(tmp_path / "conftest.py")
+    assert resolve_verify_command(None, tmp_path).command == "pytest -q"
+
+
+def test_uv_pytest_wins_over_conftest_without_ambiguity(tmp_path):
+    _uv_pytest_repo(tmp_path)
+    _write(tmp_path / "conftest.py")
+    assert resolve_verify_command(None, tmp_path).command == "uv run pytest -q"
+
+
+def test_pyproject_pytest_without_uv_lock_is_not_a_candidate(tmp_path):
+    _write(tmp_path / "pyproject.toml", "[tool.pytest.ini_options]\n")
+    with pytest.raises(VerifyError):
+        resolve_verify_command(None, tmp_path)
+
+
+def test_uv_lock_without_pytest_is_not_a_candidate(tmp_path):
+    _write(tmp_path / "uv.lock")
+    _write(tmp_path / "pyproject.toml", "[project]\nname='x'\n")
+    with pytest.raises(VerifyError):
+        resolve_verify_command(None, tmp_path)
+
+
+def test_package_json_test_script(tmp_path):
+    _write(
+        tmp_path / "package.json",
+        json.dumps({"scripts": {"test": "vitest run"}}),
+    )
+    assert resolve_verify_command(None, tmp_path).command == "npm test"
+
+
+@pytest.mark.parametrize(
+    "package",
+    [
+        "{",
+        "[]",
+        '{"scripts": {}}',
+        '{"scripts": {"test": "   "}}',
+        '{"scripts": {"build": "tsc"}}',
+        '{"scripts": "test"}',
+    ],
+)
+def test_package_json_without_usable_test_script_is_not_a_candidate(tmp_path, package):
+    _write(tmp_path / "package.json", package)
+    with pytest.raises(VerifyError):
+        resolve_verify_command(None, tmp_path)
+
+
+def test_cargo_project(tmp_path):
+    _write(tmp_path / "Cargo.toml", "[package]\n")
+    assert resolve_verify_command(None, tmp_path).command == "cargo test --quiet"
+
+
+def test_go_project(tmp_path):
+    _write(tmp_path / "go.mod", "module x\n")
+    assert resolve_verify_command(None, tmp_path).command == "go test ./..."
+
+
+def test_makefile_test_target(tmp_path):
+    _write(tmp_path / "Makefile", "build:\n\ttrue\n\ntest:\n\tpytest\n")
+    assert resolve_verify_command(None, tmp_path).command == "make test"
+
+
+@pytest.mark.parametrize(
+    "makefile",
+    ["build:\n\ttrue\n", "testing:\n\ttrue\n", "# test: not a target\n"],
+)
+def test_makefile_without_test_target_is_not_a_candidate(tmp_path, makefile):
+    _write(tmp_path / "Makefile", makefile)
+    with pytest.raises(VerifyError):
+        resolve_verify_command(None, tmp_path)
+
+
+# --- ambiguity reporting ---------------------------------------------------
+
+
+def test_ambiguous_error_lists_candidates(tmp_path):
+    _write(tmp_path / "pytest.ini")
+    _write(tmp_path / "Cargo.toml", "[package]\n")
+    with pytest.raises(VerifyError) as excinfo:
+        resolve_verify_command(None, tmp_path)
+    message = str(excinfo.value)
+    assert "pytest -q" in message
+    assert "cargo test --quiet" in message
+    assert excinfo.value.candidates == ("pytest -q", "cargo test --quiet")
+
+
+def test_no_candidate_error_names_the_repo(tmp_path):
+    with pytest.raises(VerifyError) as excinfo:
+        resolve_verify_command(None, tmp_path)
+    assert str(tmp_path) in str(excinfo.value)
+    assert excinfo.value.candidates == ()
