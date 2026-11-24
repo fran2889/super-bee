@@ -546,6 +546,46 @@ Validation rules:
 - For an issue or repo target, the file is read from the base-branch checkout after cloning;
   `--config` bypasses that and is read directly.
 
+### Model
+
+`model` is a LangChain `provider:model` string passed to `create_deep_agent` and the reviewer:
+
+```yaml
+model: anthropic:claude-sonnet-4-6        # requires langchain-anthropic + ANTHROPIC_API_KEY
+review_model: openai:<current-model-id>   # requires langchain-openai + OPENAI_API_KEY
+```
+
+Other forms: `google_genai:<model-id>` (`GOOGLE_API_KEY`), `ollama:<model-id>` (local Ollama, no
+key), `groq:<model-id>`, `bedrock:<model-id>` (AWS credentials). The provider's integration package
+must be installed. The model must support tool calling and structured output; without those, the
+brainstorm and review schemas cannot be produced.
+
+There is no default because a silent provider choice would hide cost and data-flow decisions.
+`CODER_BEE_MODEL` overrides `model`. `review_model` defaults to `model`.
+
+### verify_command
+
+The command that defines "done". It runs from the worktree root after implementation and after each
+fix round; exit `0` passes, anything else feeds the fix loop. It is split with `shlex` and executed
+**without a shell**, so it must be one command, not a pipeline or `&&` chain:
+
+```yaml
+verify_command: "uv run pytest -q"
+allowed_commands: ["uv run"]
+```
+
+Common choices: `pytest -q`, `uv run pytest -q`, `npm test -- --run`, `pnpm test -- --run`,
+`cargo test --quiet`, `go test ./...`, `make test`. For multiple steps, commit a script and call it:
+
+```yaml
+verify_command: "./scripts/verify.sh"
+allowed_commands: ["./scripts/verify.sh"]
+```
+
+It must be non-interactive and independent of credentials or network services the agent cannot
+reach; otherwise the run loops on a failure it can never fix. Output tail and exit code are recorded
+in the PR body or failure comment.
+
 Precedence applies per field where an override exists: CLI flag → environment variable → config
 file → default.
 
