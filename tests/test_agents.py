@@ -1,0 +1,283 @@
+import pytest
+from langchain_core.messages import AIMessage
+
+from coder_bee import agents
+from coder_bee.config import ResolvedConfig
+from coder_bee.github import Comment, Issue
+from coder_bee.schemas import BrainstormResult, Finding, ReviewResult
+
+
+def cfg(tmp_path) -> ResolvedConfig:
+    return ResolvedConfig(
+        model="test:main",
+        review_model="test:reviewer",
+        allowed_commands=("uv run pytest",),
+        instructions="repo instructions",
+    )
+
+
+def ctx(tmp_path) -> agents.AgentContext:
+    issue = Issue(
+        number=7,
+        title="Add widgets",
+        body="We need widgets.",
+        url="https://github.com/acme/widgets/issues/7",
+        state="OPEN",
+        labels=("agent:ready",),
+        comments=(),
+    )
+    return agents.AgentContext(
+        issue=issue,
+        human_answers=[
+            Comment(
+                author="octocat",
+                body="Use Postgres",
+                url="https://github.com/acme/widgets/issues/7#issuecomment-1",
+                created_at="2026-11-25T00:00:00Z",
+            )
+        ],
+        previous_questions="Which DB should we use?",
+        instructions="ctx instructions",
+        worktree=tmp_path,
+    )
+
+
+def brainstorm_result() -> BrainstormResult:
+    return BrainstormResult(summary="S", approach="A", decisions=[], open_questions=[])
+
+
+def patch_model(monkeypatch, model, seen=None):
+    def fake_build(spec, *, session_id):
+        if seen is not None:
+            seen["model_spec"] = spec
+            seen["session_id"] = session_id
+        return model
+
+    monkeypatch.setattr(agents, "build_chat_model", fake_build)
+
+
+class FakeRunner:
+    def run(self, argv, **kw):
+        raise AssertionError("the tool must not run during a composition test")
+
+
+def test_brainstorm_uses_structured_output_and_skill_route(monkeypatch, tmp_path):
+    seen = {}
+    result = brainstorm_result()
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"structured_response": result}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object(), seen)
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    out = backend.brainstorm(ctx(tmp_path))
+
+    assert out is result
+    assert seen["model_spec"] == "test:main"
+    assert seen["session_id"] == "s"
+    assert seen["response_format"].__name__ == "BrainstormResult"
+    assert seen["skills"] == ["/skills/"]
+    assert isinstance(seen["backend"], agents.CompositeBackend)
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "Which DB should we use?" in prompt
+    assert "Use Postgres" in prompt
+    assert "ctx instructions" in prompt
+
+
+def test_design_returns_last_message_over_worktree_and_skill_roots(
+    monkeypatch, tmp_path
+):
+    seen = {}
+    skills_dir = tmp_path / "skills"
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {
+                "messages": [AIMessage(content="draft"), AIMessage(content="# Design")]
+            }
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=skills_dir, runner=None, session_id="s"
+    )
+    out = backend.design(ctx(tmp_path), brainstorm_result())
+
+    assert out == "# Design"
+    assert seen["skills"] == ["/skills/"]
+    assert seen["backend"].default.cwd == tmp_path.resolve()
+    assert seen["backend"].routes["/skills/"].cwd == skills_dir.resolve()
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "# Design: Add widgets" in prompt
+
+
+def test_plan_returns_last_message_text(monkeypatch, tmp_path):
+    seen = {}
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"messages": [AIMessage(content="# Plan")]}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    out = backend.plan(ctx(tmp_path), brainstorm_result(), "# Design")
+
+    assert out == "# Plan"
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "writing-plans" in prompt
+    assert "# Design" in prompt
+
+
+def test_implement_adds_run_command_tool(monkeypatch, tmp_path):
+    seen = {}
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"messages": [AIMessage(content="implemented")]}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    out = backend.implement(ctx(tmp_path), design="# Design", plan="# Plan")
+
+    assert out == "implemented"
+    assert [tool.name for tool in seen["tools"]] == ["run_command"]
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "# Design" in prompt
+    assert "# Plan" in prompt
+
+
+def test_implement_uses_fix_prompt_for_review_findings(monkeypatch, tmp_path):
+    seen = {}
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"messages": [AIMessage(content="fixed")]}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    out = backend.implement(
+        ctx(tmp_path),
+        design="# Design",
+        plan="# Plan",
+        findings=[
+            Finding(
+                severity="major",
+                title="Missing regression test",
+                detail="The fix has no test.",
+            )
+        ],
+    )
+
+    assert out == "fixed"
+    assert "run_command" in [tool.name for tool in seen["tools"]]
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "Fix review findings" in prompt
+    assert "Missing regression test" in prompt
+    assert "receiving-code-review" in prompt
+
+
+def test_implement_requires_a_command_runner(monkeypatch, tmp_path):
+    def no_agent(**kw):
+        raise AssertionError("implement must not build an agent without a runner")
+
+    monkeypatch.setattr(agents, "create_deep_agent", no_agent)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    with pytest.raises(agents.AgentError):
+        backend.implement(ctx(tmp_path), design="# Design", plan="# Plan")
+
+
+def test_review_uses_plain_review_model_with_structured_output(monkeypatch, tmp_path):
+    seen = {}
+    result = ReviewResult(verdict="approve", summary="Looks good.", findings=[])
+
+    class Structured:
+        def invoke(self, prompt):
+            seen["prompt"] = prompt
+            return result
+
+    class FakeChat:
+        def with_structured_output(self, schema):
+            seen["schema"] = schema
+            return Structured()
+
+    def fake_build(spec, *, session_id):
+        seen["spec"] = spec
+        seen["session_id"] = session_id
+        return FakeChat()
+
+    def no_agent(**kw):
+        raise AssertionError("review must not build a Deep Agent")
+
+    monkeypatch.setattr(agents, "build_chat_model", fake_build)
+    monkeypatch.setattr(agents, "create_deep_agent", no_agent)
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    out = backend.review(
+        ctx(tmp_path),
+        design="# Design",
+        plan="# Plan",
+        diff="diff --git a/a.py b/a.py",
+        verification_output="exit_code=0",
+    )
+
+    assert out is result
+    assert seen["schema"] is ReviewResult
+    assert seen["spec"] == "test:reviewer"
+    assert seen["session_id"] == "s"
+    assert "diff --git a/a.py b/a.py" in seen["prompt"]
+    assert "exit_code=0" in seen["prompt"]
