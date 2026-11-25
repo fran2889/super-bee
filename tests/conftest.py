@@ -1,0 +1,411 @@
+"""Shared test doubles for the workflow graph.
+
+The fakes implement the small surface the nodes use and record every side
+effect so tests can assert what the graph did. The ``state`` fixture is a
+fully planned, happy-path state for issue 7; tests that exercise planning
+nodes directly can call them without first replaying the earlier nodes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from coder_bee.agents import AgentContext
+from coder_bee.claims import ClaimStore
+from coder_bee.commands import CommandError, CommandResult
+from coder_bee.config import LabelSet, ResolvedConfig
+from coder_bee.github import Comment, GitHubError, Issue
+from coder_bee.gitops import Worktree
+from coder_bee.schemas import (
+    BrainstormResult,
+    Decision,
+    Question,
+    ReviewResult,
+)
+from coder_bee.services import Services
+from coder_bee.state import GraphState, initial_state
+from coder_bee.verify import VerifyCommand
+
+REPO = "acme/widgets"
+ISSUE_NUMBER = 7
+ISSUE_TITLE = "Fix OAuth redirect / callback"
+ISSUE_SLUG = "fix-oauth-redirect-callback"
+ISSUE_URL = f"https://github.com/{REPO}/issues/{ISSUE_NUMBER}"
+QUESTION_BODY = "Which DB should the queue use?\n\n<!-- coder-bee:needs-input -->"
+ANSWER_BODY = "Use Postgres"
+BASE_SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+class FakeGitHub:
+    """A GitHub double for one issue, recording label and comment effects."""
+
+    def __init__(self) -> None:
+        self.repo = REPO
+        self.issue = Issue(
+            number=ISSUE_NUMBER,
+            title=ISSUE_TITLE,
+            body="Sessions are dropped when the OAuth provider redirects back.",
+            url=ISSUE_URL,
+            state="OPEN",
+            labels=("agent:ready",),
+            comments=(
+                Comment(
+                    author="coder-bee",
+                    body=QUESTION_BODY,
+                    url=f"{ISSUE_URL}#issuecomment-1",
+                    created_at="2026-11-01T00:00:00Z",
+                ),
+                Comment(
+                    author="alice",
+                    body=ANSWER_BODY,
+                    url=f"{ISSUE_URL}#issuecomment-2",
+                    created_at="2026-11-02T00:00:00Z",
+                ),
+            ),
+        )
+        self.claimed: list[int] = []
+        self.released: list[tuple[int, bool]] = []
+        self.reviewed: list[int] = []
+        self.needs_input: list[int] = []
+        self.failed: list[int] = []
+        self.issue_comments: list[Comment] = []
+        self.pr_comments: list[str] = []
+        self.pr_bodies: list[str] = []
+        self.created_prs: list[dict[str, str]] = []
+        self.pr_url: str | None = None
+        self.fail_pr_comment = False
+
+    def view_issue(self, number: int) -> Issue:
+        if number != self.issue.number:
+            raise AssertionError(f"unexpected issue number {number}")
+        return self.issue
+
+    def claim(self, number: int, labels: LabelSet) -> None:
+        self.claimed.append(number)
+
+    def release(self, number: int, labels: LabelSet, *, requeue: bool) -> None:
+        self.released.append((number, requeue))
+
+    def mark_review(self, number: int, labels: LabelSet) -> None:
+        self.reviewed.append(number)
+
+    def mark_needs_input(self, number: int, labels: LabelSet) -> None:
+        self.needs_input.append(number)
+
+    def mark_failed(self, number: int, labels: LabelSet) -> None:
+        self.failed.append(number)
+
+    def upsert_issue_comment(self, number: int, body: str, marker: str) -> str:
+        url = f"{ISSUE_URL}#issuecomment-fake-{len(self.issue_comments) + 1}"
+        self.issue_comments.append(
+            Comment(
+                author="coder-bee",
+                body=body,
+                url=url,
+                created_at="2026-11-03T00:00:00Z",
+            )
+        )
+        return url
+
+    def upsert_pr_comment(self, pr_url: str, body: str, marker: str) -> str:
+        if self.fail_pr_comment:
+            raise GitHubError("pull request comment failed")
+        self.pr_comments.append(body)
+        return f"{pr_url}#issuecomment-fake"
+
+    def pr_for_branch(self, branch: str) -> str | None:
+        return self.pr_url
+
+    def create_pr(self, *, title: str, body: str, branch: str, base: str) -> str:
+        self.created_prs.append({"title": title, "branch": branch, "base": base})
+        self.pr_bodies.append(body)
+        self.pr_url = f"https://github.com/{REPO}/pull/{len(self.created_prs) + 10}"
+        return self.pr_url
+
+
+class FakeGit:
+    """A git double that records commits and pushes and materializes worktrees."""
+
+    def __init__(self, repo_dir: Path) -> None:
+        self.repo_dir = repo_dir
+        self.commits: list[str] = []
+        self.pushes: list[str] = []
+        self.resets: list[str] = []
+        self.removed: list[Path] = []
+        self.heads: list[str] = []
+        self._worktree: Worktree | None = None
+
+    def head(self, rev: str = "HEAD") -> str:
+        self.heads.append(rev)
+        return BASE_SHA
+
+    def add_worktree(self, path: Path, branch: str, base_sha: str) -> Worktree:
+        path = Path(path)
+        path.mkdir(parents=True, exist_ok=True)
+        self._worktree = Worktree(path=path, branch=branch, base_sha=base_sha)
+        return self._worktree
+
+    def remove_worktree(self, path: Path) -> None:
+        self.removed.append(Path(path))
+        self._worktree = None
+
+    def prune(self) -> None:
+        pass
+
+    def list_worktrees(self):
+        return []
+
+    def branch_exists(self, branch: str) -> bool:
+        return False
+
+    def branches_with_prefix(self, prefix: str) -> list[str]:
+        return []
+
+    def delete_branch(self, branch: str) -> None:
+        pass
+
+    def reset_soft(self, sha: str) -> None:
+        self.resets.append(sha)
+
+    def commit_all(self, message: str) -> str | None:
+        self.commits.append(message)
+        return f"commit-{len(self.commits)}"
+
+    def diff(self, base_sha: str) -> str:
+        return "diff --git a/a.txt b/a.txt\n"
+
+    def push(self, branch: str) -> None:
+        self.pushes.append(branch)
+
+
+class FakeAgents:
+    """An AgentBackend double with a deterministic, blocking brainstorm."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.brainstorm_result = BrainstormResult(
+            summary="Sessions are dropped because the redirect state is lost.",
+            approach="Persist the OAuth state in Postgres and validate it on return.",
+            decisions=[
+                Decision(
+                    topic="Database",
+                    chosen="Postgres",
+                    rationale="The queue store already runs Postgres.",
+                    alternatives=["SQLite"],
+                    made_without_user_input=True,
+                )
+            ],
+            open_questions=[
+                Question(
+                    question="Which DB should the queue use?",
+                    context="The queue needs a durable store.",
+                    options=["Postgres", "SQLite"],
+                    recommendation=None,
+                    has_clear_best_candidate=False,
+                )
+            ],
+        )
+        self.design_document = (
+            "# Design\n\nPersist OAuth state in Postgres and validate the callback.\n"
+        )
+        self.plan_document = (
+            "# Plan\n\n1. Add the state table.\n2. Verify the callback.\n"
+        )
+        self.implemented: list[tuple] = []
+        self.review_result = ReviewResult(
+            verdict="approve", summary="The change is sound.", findings=[]
+        )
+
+    def brainstorm(self, ctx: AgentContext) -> BrainstormResult:
+        self.calls.append(("brainstorm", ctx))
+        return self.brainstorm_result
+
+    def design(self, ctx: AgentContext, brainstorm: BrainstormResult) -> str:
+        self.calls.append(("design", ctx, brainstorm))
+        return self.design_document
+
+    def plan(self, ctx: AgentContext, brainstorm: BrainstormResult, design: str) -> str:
+        self.calls.append(("plan", ctx, brainstorm, design))
+        return self.plan_document
+
+    def implement(
+        self,
+        ctx: AgentContext,
+        design: str,
+        plan: str,
+        findings=(),
+    ) -> str:
+        self.implemented.append((ctx, design, plan, tuple(findings)))
+        return "implemented"
+
+    def review(
+        self,
+        ctx: AgentContext,
+        design: str,
+        plan: str,
+        diff: str,
+        verification_output: str,
+    ) -> ReviewResult:
+        return self.review_result
+
+
+class FakeRunner:
+    """A CommandRunner double whose exit codes are queued by tests."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[tuple[str, ...], dict]] = []
+        self.returncodes: list[int] = []
+
+    def queue_returncodes(self, codes) -> None:
+        self.returncodes.extend(codes)
+
+    def run(
+        self,
+        argv,
+        *,
+        cwd=None,
+        env=None,
+        timeout=None,
+        input=None,
+        check=True,
+    ) -> CommandResult:
+        command = tuple(argv)
+        self.calls.append(
+            (
+                command,
+                {
+                    "cwd": cwd,
+                    "env": env,
+                    "timeout": timeout,
+                    "input": input,
+                    "check": check,
+                },
+            )
+        )
+        code = self.returncodes.pop(0) if self.returncodes else 0
+        result = CommandResult(
+            argv=command,
+            returncode=code,
+            stdout="" if code else "ok",
+            stderr="failed" if code else "",
+        )
+        if check and code != 0:
+            raise CommandError(result)
+        return result
+
+
+@dataclass
+class Fakes:
+    """The fake environment handed to node tests."""
+
+    services: Services
+    github: FakeGitHub
+    git: FakeGit
+    agents: FakeAgents
+    runner: FakeRunner
+    claims: ClaimStore
+
+
+@pytest.fixture
+def config() -> ResolvedConfig:
+    return ResolvedConfig(
+        model="test:model",
+        review_model="test:model",
+        base_branch="main",
+        verify_command="pytest -q",
+        allowed_commands=("pytest",),
+        labels=LabelSet(),
+        instructions="Prefer small, tested changes.",
+    )
+
+
+@pytest.fixture
+def fakes(tmp_path, config) -> Fakes:
+    github = FakeGitHub()
+    git = FakeGit(tmp_path / "repo")
+    agents = FakeAgents()
+    runner = FakeRunner()
+    claims = ClaimStore(tmp_path / "claims")
+    services = Services(
+        config=config,
+        github=github,
+        git=git,
+        agents=agents,
+        verify=VerifyCommand(
+            command="pytest -q", argv=("pytest", "-q"), source="config"
+        ),
+        worktree_root=tmp_path / "worktrees",
+        claim_store=claims,
+        runner=runner,
+    )
+    return Fakes(
+        services=services,
+        github=github,
+        git=git,
+        agents=agents,
+        runner=runner,
+        claims=claims,
+    )
+
+
+@pytest.fixture
+def state(fakes: Fakes) -> GraphState:
+    """A planned, settled state for issue 7.
+
+    The worktree and both documents exist, so execution and publication tests
+    can run the later nodes without replaying planning.
+    """
+    worktree = fakes.services.worktree_root / f"issue-{ISSUE_NUMBER}-{ISSUE_SLUG}"
+    specs = worktree / "docs" / "superpowers" / "specs"
+    plans = worktree / "docs" / "superpowers" / "plans"
+    specs.mkdir(parents=True)
+    plans.mkdir(parents=True)
+    day = datetime.now(UTC).date().isoformat()
+    design_path = specs / f"{day}-{ISSUE_SLUG}-design.md"
+    plan_path = plans / f"{day}-{ISSUE_SLUG}-plan.md"
+    design_path.write_text(fakes.agents.design_document, encoding="utf-8")
+    plan_path.write_text(fakes.agents.plan_document, encoding="utf-8")
+
+    settled = fakes.agents.brainstorm_result.model_copy(update={"open_questions": []})
+    planned = initial_state(ISSUE_URL, REPO, "queue")
+    planned.update(
+        {
+            "repo_url": f"https://github.com/{REPO}.git",
+            "issue": {
+                "number": ISSUE_NUMBER,
+                "title": ISSUE_TITLE,
+                "body": fakes.github.issue.body,
+                "url": ISSUE_URL,
+                "state": "OPEN",
+                "labels": ["agent:ready"],
+            },
+            "human_answers": [
+                {
+                    "author": "alice",
+                    "body": ANSWER_BODY,
+                    "url": f"{ISSUE_URL}#issuecomment-2",
+                    "created_at": "2026-11-02T00:00:00Z",
+                }
+            ],
+            "previous_questions": "Which DB should the queue use?",
+            "branch": f"agent/issue-{ISSUE_NUMBER}-{ISSUE_SLUG}",
+            "worktree_path": str(worktree),
+            "worktree_base_sha": BASE_SHA,
+            "design_path": str(design_path),
+            "plan_path": str(plan_path),
+            "brainstorm": settled.model_dump(),
+            "test_evidence": {
+                "command": "pytest -q",
+                "returncode": 0,
+                "output": "1 passed",
+            },
+            "review": fakes.agents.review_result.model_dump(),
+            "decisions": [decision.model_dump() for decision in settled.decisions],
+            "open_questions": [],
+        }
+    )
+    return planned
