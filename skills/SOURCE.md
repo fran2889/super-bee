@@ -5,7 +5,9 @@ Do not edit them by hand; regenerate them with the sync script.
 
 - Upstream: https://github.com/obra/superpowers
 - Ref: 22f0b463e7a5e579904dd6211a520321035526f7
-- Synced at: 2026-11-25T00:00:37Z
+- License: MIT
+- Copyright (c) 2025 Jesse Vincent
+- Synced at: 2026-11-25T00:06:09Z
 
 Regenerate with:
 

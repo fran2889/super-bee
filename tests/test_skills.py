@@ -1,4 +1,5 @@
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -13,9 +14,13 @@ NAMES = (
     "receiving-code-review",
     "using-git-worktrees",
     "finishing-a-development-branch",
+    "subagent-driven-development",
+    "using-superpowers",
 )
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sync_skills.py"
+
+_REFERENCE = re.compile(r"\.\./([A-Za-z0-9][A-Za-z0-9_.-]*)/")
 
 
 def test_skills_are_vendored():
@@ -25,6 +30,42 @@ def test_skills_are_vendored():
         assert text.startswith("---")
         assert "description:" in text
     assert "https://github.com/obra/superpowers" in (root / "SOURCE.md").read_text()
+    skill_dirs = sorted(path.name for path in root.iterdir() if path.is_dir())
+    assert skill_dirs == sorted(NAMES)
+    assert len(skill_dirs) == 11
+
+
+def test_skills_have_no_symlinks():
+    root = Path("skills")
+    assert [str(path) for path in root.rglob("*") if path.is_symlink()] == []
+
+
+def test_license_is_vendored():
+    root = Path("skills")
+    license_text = (root / "LICENSE").read_text()
+    assert license_text.startswith("MIT License")
+    assert "Copyright (c) 2025 Jesse Vincent" in license_text
+    source = (root / "SOURCE.md").read_text()
+    assert "- License: MIT" in source
+    assert "Jesse Vincent" in source
+
+
+def test_skill_references_resolve():
+    root = Path("skills")
+    files = [
+        root / name / "SKILL.md"
+        for name in NAMES
+        if (root / name / "SKILL.md").is_file()
+    ]
+    files += [path for path in root.glob("*/scripts/**/*") if path.is_file()]
+
+    missing = []
+    for path in files:
+        for name in _REFERENCE.findall(path.read_text(encoding="utf-8")):
+            if not (root / name).is_dir():
+                missing.append(f"{path}: ../{name}/")
+
+    assert missing == []
 
 
 @pytest.fixture(scope="module")
@@ -62,6 +103,7 @@ def test_sync_copies_trees_and_records_pin(tmp_path, sync_module):
     text = (dest / "SOURCE.md").read_text()
     assert "https://github.com/obra/superpowers" in text
     assert "abc123" in text
+    assert "- License: MIT" in text
 
 
 def test_sync_rejects_missing_skill_md(tmp_path, sync_module):

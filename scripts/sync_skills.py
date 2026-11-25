@@ -19,6 +19,8 @@ SKILL_NAMES = (
     "receiving-code-review",
     "using-git-worktrees",
     "finishing-a-development-branch",
+    "subagent-driven-development",
+    "using-superpowers",
 )
 
 
@@ -30,6 +32,8 @@ def _source_markdown(ref: str) -> str:
         "Do not edit them by hand; regenerate them with the sync script.\n\n"
         f"- Upstream: {UPSTREAM_URL}\n"
         f"- Ref: {ref}\n"
+        "- License: MIT\n"
+        "- Copyright (c) 2025 Jesse Vincent\n"
         f"- Synced at: {synced_at}\n\n"
         "Regenerate with:\n\n"
         "```bash\n"
