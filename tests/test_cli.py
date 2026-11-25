@@ -1,0 +1,382 @@
+"""Tests for the coder-bee command line and its orchestration."""
+
+from __future__ import annotations
+
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from coder_bee import cli
+from coder_bee.batch import IssueResult
+from coder_bee.commands import SubprocessRunner
+from coder_bee.config import ResolvedConfig
+from coder_bee.github import IssueSummary
+from coder_bee.gitops import Git
+from coder_bee.targets import IssueSpec, RepoSpec
+from coder_bee.verify import VerifyCommand
+
+REPO = "acme/widgets"
+ISSUE_URL = f"https://github.com/{REPO}/issues/7"
+
+
+def git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    )
+
+
+def make_repo(tmp_path: Path) -> Path:
+    """Create a clean git repository that detects ``uv run pytest -q``."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.name", "Test")
+    git(repo, "config", "user.email", "test@example.com")
+    (repo / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    (repo / "uv.lock").write_text("")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "init")
+    return repo
+
+
+def write_global_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "global.yml"
+    path.write_text("default_agent: go\nagents:\n  go:\n    model: test:model\n")
+    monkeypatch.setenv("CODER_BEE_GLOBAL_CONFIG", str(path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.delenv("CODER_BEE_CONFIG", raising=False)
+    monkeypatch.delenv("CODER_BEE_WORKERS", raising=False)
+    monkeypatch.delenv("CODER_BEE_AGENT", raising=False)
+    monkeypatch.delenv("CODER_BEE_MODEL", raising=False)
+    return path
+
+
+def write_repo_config(tmp_path: Path, repo: Path, extra: str = "") -> Path:
+    path = tmp_path / "repo.yml"
+    path.write_text(f"repo_path: {repo}\n{extra}")
+    return path
+
+
+class FakeGitHub:
+    def __init__(self, repo: str, runner) -> None:
+        self.repo = repo
+        self.runner = runner
+        self.in_progress: list[int] = []
+        self.ready: list[IssueSummary] = []
+        self.ensured: list[str] = []
+        self.listed_labels: list[str] = []
+
+    def list_in_progress(self, label: str) -> list[int]:
+        return list(self.in_progress)
+
+    def ensure_labels(self, labels) -> None:
+        self.ensured = list(dict.fromkeys(labels.model_dump().values()))
+
+    def list_ready(self, label: str) -> list[IssueSummary]:
+        self.listed_labels.append(label)
+        return list(self.ready)
+
+
+class FakeGraph:
+    def __init__(self, outcomes: dict[int, str] | None = None) -> None:
+        self.states = []
+        self.configs = []
+        self.outcomes = outcomes or {}
+
+    def invoke(self, state, config):
+        self.states.append(state)
+        self.configs.append(config)
+        number = int(state["issue_url"].rstrip("/").rsplit("/", 1)[-1])
+        outcome = self.outcomes.get(number, "pr")
+        return {
+            "outcome": outcome,
+            "pr_url": f"https://github.com/{REPO}/pull/{number}",
+            "comment_url": f"https://github.com/{REPO}/issues/{number}#c",
+            "error": None,
+        }
+
+
+@contextmanager
+def no_checkpointer(_data_root):
+    yield object()
+
+
+def patch_resolution(monkeypatch, repo: Path, *, github=None, graph=None) -> None:
+    monkeypatch.setattr(
+        cli,
+        "prepare_checkout",
+        lambda *args, **kwargs: Git(repo, SubprocessRunner()),
+    )
+    if github is not None:
+        monkeypatch.setattr(cli, "GitHub", lambda slug, runner: github)
+    if graph is not None:
+        monkeypatch.setattr(cli, "build_services", lambda *args, **kwargs: object())
+        monkeypatch.setattr(cli, "build_graph", lambda services, cp: graph)
+    monkeypatch.setattr(cli, "_checkpointer", no_checkpointer)
+
+
+# --- dry run and argument handling -------------------------------------------------
+
+
+def test_dry_run_issue_prints_resolution(capsys, monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    global_config = write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config), "--dry-run"])
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "acme/widgets#7" in out
+    assert "uv run pytest -q" in out
+    assert "agent=go" in out
+    assert "model=test:model" in out
+    assert f"global_config={global_config}" in out
+    assert f"repo_config={repo_config}" in out
+
+
+def test_dry_run_accepts_a_dirty_repo_path(tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(
+        ["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True
+    )
+    (repo / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    (repo / "uv.lock").write_text("")
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config), "--dry-run"])
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "acme/widgets#7" in out
+    assert "uv run pytest -q" in out
+
+
+def test_dry_run_reads_the_repo_config_from_the_base_checkout(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    (repo / ".coder-bee.yml").write_text("instructions: Use the repo guide.\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "config")
+    write_global_config(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "prepare_checkout",
+        lambda *args, **kwargs: Git(repo, SubprocessRunner()),
+    )
+
+    rc = cli.run([REPO, "--dry-run"])
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "target=acme/widgets" in out
+    assert f"repo_config={repo / '.coder-bee.yml'}" in out
+
+
+def test_dry_run_permits_a_custom_verify_command_by_its_prefix(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo, "verify_command: tox -e py312\n")
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config), "--dry-run"])
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "verify_command=tox -e py312 (config)" in out
+
+
+def test_dry_run_rejects_a_verify_command_the_policy_denies(capsys, monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(
+        tmp_path, repo, "verify_command: curl https://example.test\n"
+    )
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config), "--dry-run"])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "disallowed" in err
+
+
+def test_unknown_target_exits_two():
+    assert cli.run(["not a target"]) == 2
+
+
+def test_missing_target_exits_two():
+    assert cli.run([]) == 2
+
+
+def test_help_and_version(capsys):
+    assert cli.run(["--version"]) == 0
+    assert "0.1.0" in capsys.readouterr().out
+
+    assert cli.run(["--help"]) == 0
+    assert "usage:" in capsys.readouterr().out.lower()
+
+
+def test_invalid_worker_count_exits_two():
+    assert cli.run([REPO, "--workers", "9", "--dry-run"]) == 2
+
+
+def test_exit_code_mapping():
+    assert cli._exit_code([IssueResult(1, "pr", None, None)]) == 0
+    assert cli._exit_code([IssueResult(1, "needs_input", None, None)]) == 0
+    assert cli._exit_code([]) == 0
+    assert cli._exit_code([IssueResult(1, "failed", None, "boom")]) == 1
+    assert cli._exit_code([IssueResult(1, "partial", "u", None)]) == 1
+    assert cli._exit_code([IssueResult(1, "invalid", None, "closed")]) == 2
+
+
+# --- orchestration -----------------------------------------------------------------
+
+
+def test_issue_target_runs_one_explicit_graph_and_ignores_workers(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    github = FakeGitHub(REPO, None)
+    graph = FakeGraph()
+    patch_resolution(monkeypatch, repo, github=github, graph=graph)
+
+    rc = cli.run(
+        [ISSUE_URL, "--config", str(repo_config), "--workers", "4"]
+    )
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert len(graph.states) == 1
+    assert graph.states[0]["claim_source"] == "explicit"
+    assert graph.states[0]["issue_url"] == ISSUE_URL
+    assert graph.configs[0]["configurable"]["thread_id"] == f"{REPO}:7"
+    assert sorted(github.ensured) == [
+        "agent:failed",
+        "agent:in-progress",
+        "agent:needs-input",
+        "agent:ready",
+        "agent:review",
+    ]
+    assert "outcome=pr" in out
+
+
+def test_repository_target_runs_the_ready_queue_and_returns_one_on_failure(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    github = FakeGitHub(REPO, None)
+    github.ready = [
+        IssueSummary(3, "Third", f"https://github.com/{REPO}/issues/3", "2026-01-02"),
+        IssueSummary(2, "Second", f"https://github.com/{REPO}/issues/2", "2026-01-01"),
+    ]
+    graph = FakeGraph({3: "pr", 2: "failed"})
+    patch_resolution(monkeypatch, repo, github=github, graph=graph)
+
+    rc = cli.run([REPO, "--config", str(repo_config), "--workers", "2"])
+
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert github.listed_labels == ["agent:ready"]
+    assert [state["claim_source"] for state in graph.states] == ["queue", "queue"]
+    assert [state["issue_url"] for state in graph.states] == [
+        f"https://github.com/{REPO}/issues/3",
+        f"https://github.com/{REPO}/issues/2",
+    ]
+    assert "processed=2" in out
+    assert "pr=1" in out
+    assert "failed=1" in out
+
+
+def test_repository_target_with_no_ready_issues_exits_zero(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    github = FakeGitHub(REPO, None)
+    graph = FakeGraph()
+    patch_resolution(monkeypatch, repo, github=github, graph=graph)
+
+    rc = cli.run([REPO, "--config", str(repo_config)])
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert graph.states == []
+    assert "processed=0" in out
+
+
+def test_a_held_repository_lock_exits_two(capsys, monkeypatch, tmp_path):
+    from coder_bee.recovery import LockHeld
+
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    patch_resolution(monkeypatch, repo, github=FakeGitHub(REPO, None), graph=FakeGraph())
+
+    @contextmanager
+    def denied(lock_root, repo_slug):
+        raise LockHeld(repo_slug, Path(lock_root) / "acme__widgets.lock")
+        yield
+
+    monkeypatch.setattr(cli, "repo_lock", denied)
+
+    rc = cli.run([REPO, "--config", str(repo_config)])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "lock" in err.lower()
+
+
+# --- service construction ----------------------------------------------------------
+
+
+def test_build_services_builds_a_fresh_git_per_issue(tmp_path):
+    repo_spec = RepoSpec(
+        owner="acme",
+        name="widgets",
+        slug=REPO,
+        clone_url=f"https://github.com/{REPO}.git",
+    )
+    issue = IssueSpec(repo=repo_spec, number=7, url=ISSUE_URL)
+    config = ResolvedConfig(
+        model="test:model",
+        review_model="test:model",
+        allowed_commands=("pytest",),
+    )
+    verify = VerifyCommand("pytest -q", ("pytest", "-q"), "config")
+    repo_dir = tmp_path / "checkout"
+    repo_dir.mkdir()
+    data_root = tmp_path / "data"
+
+    first = cli.build_services(
+        issue,
+        config,
+        verify,
+        repo_dir=repo_dir,
+        runner=SubprocessRunner(),
+        data_root=data_root,
+    )
+    second = cli.build_services(
+        issue,
+        config,
+        verify,
+        repo_dir=repo_dir,
+        runner=SubprocessRunner(),
+        data_root=data_root,
+    )
+
+    assert first.git is not second.git
+    assert first.git.repo_dir == repo_dir
+    assert first.worktree_root == data_root / "workspaces" / "acme__widgets"
+    assert first.claim_store.root == data_root / "claims"
+    assert first.verify is verify

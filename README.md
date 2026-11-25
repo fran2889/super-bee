@@ -1,0 +1,284 @@
+# coder-bee
+
+coder-bee turns GitHub issues into reviewed pull requests with a local,
+deterministic LangGraph workflow. It accepts either one issue or one repository:
+
+- **Issue target:** process that issue, regardless of its labels.
+- **Repository target:** process every open issue carrying the ready label.
+
+Each issue runs the [obra/superpowers](https://github.com/obra/superpowers)
+development loop — brainstorm, design, plan, implement, verify, review — inside
+its own git worktree. Every run ends in exactly one terminal state:
+
+1. a ready-to-review pull request, or
+2. an issue comment with genuine open questions and the `agent:needs-input`
+   label.
+
+Anything else is a reported failure, never a silently converted PR.
+
+## Requirements
+
+- Python 3.12 and [`uv`](https://docs.astral.sh/uv/)
+- An authenticated [`gh`](https://cli.github.com/) CLI with the `repo` scope
+  (`gh auth login`); coder-bee never stores a token itself
+- A chat model that supports tool calling and structured output, plus that
+  provider's API key
+
+## Install
+
+```sh
+git clone <this repo>
+cd coder-bee
+uv sync
+cp .env.example .env          # set the provider key you use
+```
+
+The console script is `uv run coder-bee` (after `uv sync`) or `coder-bee` when
+the package is installed.
+
+## Configure
+
+Configuration is optional and merged from two YAML files:
+
+| File | Default | Override |
+| --- | --- | --- |
+| Global | `$XDG_CONFIG_HOME/coder-bee/config.yml` (`~/.config/coder-bee/config.yml`) | `--global-config`, `CODER_BEE_GLOBAL_CONFIG` |
+| Repo | `<repo>/.coder-bee.yml` on the base branch | `--config`, `CODER_BEE_CONFIG` |
+
+Precedence is **CLI flag → environment → repo config → global config → built-in
+default/detection**. Unknown keys are rejected.
+
+### Global example
+
+```yaml
+default_agent: go
+
+agents:
+  go:
+    model: opencode-go/kimi-k3
+    review_model: opencode-go/glm-5.3
+    instructions: |
+      Prefer small, reviewable commits.
+  claude:
+    model: anthropic:claude-sonnet-4-6
+
+workers: 2
+max_review_rounds: 2
+allowed_commands: ["uv run", "uv sync", "pytest", "npm test", "make", "ruff", "mypy"]
+labels:
+  ready: agent:ready
+  in_progress: agent:in-progress
+  needs_input: agent:needs-input
+  review: agent:review
+  failed: agent:failed
+```
+
+`workers` resolves as `--workers` → `CODER_BEE_WORKERS` → repo `workers` →
+global `workers` → `1`. Values outside `1..8` are an error.
+
+### Repo override example
+
+Copy `.coder-bee.example.yml` to the target repository and edit it:
+
+```yaml
+agent: claude
+base_branch: main
+verify_command: "uv run pytest -q"
+allowed_commands: ["uv run", "ruff", "mypy"]
+workers: 4
+instructions: |
+  This repo uses the packages/ layout; run tests from the repository root.
+```
+
+`verify_command` is repo-scope only. When it is omitted, coder-bee detects it
+from the base checkout and requires exactly one candidate:
+
+| Signal | Candidate |
+| --- | --- |
+| `uv.lock` + a `pyproject.toml` mentioning pytest | `uv run pytest -q` |
+| `pytest.ini`, `tox.ini`, or `conftest.py` | `pytest -q` |
+| `package.json` with a `test` script | `npm test` |
+| `Cargo.toml` | `cargo test --quiet` |
+| `go.mod` | `go test ./...` |
+| `Makefile` with a `test:` target | `make test` |
+
+Zero or several candidates is an error; set `verify_command`. The command is
+split with `shlex` and run **without a shell**, so it must be one command, not a
+pipeline or `&&` chain.
+
+The resolved verify command is always permitted: if no `allowed_commands`
+prefix already covers it, its first argv token is added to the policy and to
+the agent's allowlist for that run. Tokens such as `git`, `gh`, `curl`,
+`wget`, `ssh`, and `scp`, and all shell syntax, are still rejected.
+
+### OpenCode Go
+
+OpenCode Go is not a native LangChain provider, so coder-bee includes an
+adapter. Use either spelling:
+
+```yaml
+model: opencode-go/kimi-k3
+review_model: opencode-go/glm-5.3
+# model: opencode-go:kimi-k3
+```
+
+Set `OPENCODE_API_KEY` from the [Go console](https://opencode.ai/console/go).
+coder-bee sends `User-Agent: coder-bee/<version>` and a stable
+`x-opencode-session: <owner/repo>:<issue-number>` header, which Go requires for
+text models and uses for prompt caching. Go allowance is shared across models
+and includes review rounds. To list model ids:
+
+```sh
+curl -s https://opencode.ai/inference/go/v1/models \
+  -H "Authorization: Bearer $OPENCODE_API_KEY" | jq -r '.data[].id'
+
+# or, with OpenCode installed
+opencode models | grep '^opencode-go/'
+```
+
+## Use
+
+```sh
+# One issue; labels do not matter
+uv run coder-bee https://github.com/acme/widgets/issues/42
+
+# Every open issue labeled agent:ready, four at a time
+uv run coder-bee acme/widgets --workers 4
+
+# Resolve and print the run without locking, labeling, or creating worktrees
+uv run coder-bee acme/widgets --dry-run
+
+# Full usage
+uv run coder-bee --help
+```
+
+Repository targets accept `owner/name`, `https://github.com/owner/name`, or
+`git@github.com:owner/name.git`; they are normalized to `owner/name`. Other
+hosts and malformed targets exit 2. There is no `run` subcommand.
+
+`--workers` only affects repository mode; a single issue always runs its
+phases sequentially.
+
+`--dry-run` prints the issue or repository, resolved agent profile, model,
+base branch, verify command and its source, worker count, and both config
+paths. It may perform a read-only cached clone/fetch to read the repo config
+and detect the verify command, but it never locks, reconciles claims, writes
+labels, or creates worktrees.
+
+## Labels and the needs-input loop
+
+| Label | Meaning |
+| --- | --- |
+| `agent:ready` | Queued for repository mode. |
+| `agent:in-progress` | Claimed by a run; the issue is assigned to the authenticated account. |
+| `agent:needs-input` | Paused on a genuine question. Removed from the ready queue. |
+| `agent:review` | A pull request is open and waiting for human review. |
+| `agent:failed` | The run failed and needs attention. |
+
+Claiming removes `agent:ready`, `agent:needs-input`, and `agent:failed`, and
+adds `agent:in-progress`. A successful run ends on `agent:review`; the failure
+and needs-input paths remove the in-progress label. Missing labels are created
+with `gh label create` on the first mutating run.
+
+When brainstorming finds a question with no clear best candidate, coder-bee
+posts a comment ending in `<!-- coder-bee:needs-input -->` and adds
+`agent:needs-input`. To continue:
+
+1. Answer in a new comment on the issue.
+2. Re-add `agent:ready` (or target the issue URL explicitly).
+3. Run the same target again.
+
+The next run reads the comment as authoritative human input, does not re-ask
+the answered question, and edits its previous marker comment instead of posting
+a duplicate.
+
+## State and concurrency
+
+All state is local. Under `$XDG_DATA_HOME/coder-bee` (default
+`~/.local/share/coder-bee`):
+
+| Path | Contents |
+| --- | --- |
+| `workspaces/<owner>__<repo>/repo` | Cached clone (or the configured `repo_path`) and per-issue worktrees. |
+| `claims/<owner>__<repo>/<issue>.json` | Why an issue is in progress: queue or explicit. |
+| `locks/<owner>__<repo>.lock` | Repository `flock`; a second local invocation exits 2. |
+| `checkpoints.sqlite` | LangGraph checkpoints, one thread per issue. |
+
+Repository mode lists `agent:ready` issues oldest first and runs at most
+`--workers` independent graph invocations. Each issue gets its own worktree,
+branch, checkpoint thread, and outcome; the base checkout is shared read-only.
+A failure never cancels in-flight work or stops the queue.
+
+Every mutating invocation takes the repository lock, reconciles stale
+`agent:in-progress` claims left by a crashed process, then ensures labels.
+Cleanup removes only worktrees git has registered, deletes a local branch only
+when no open PR exists, and never deletes or force-pushes a remote branch. A
+second local process on the same repository exits 2 rather than racing.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Every processed issue succeeded (`pr` or `needs_input`), including an empty ready queue. |
+| `1` | At least one issue failed or was partial. |
+| `2` | Invalid input, invalid configuration, an unresolvable verify command, or the repository lock is held. |
+| `130` | Handled `SIGINT` (Ctrl-C); active workers were awaited and cleanup ran. |
+| `143` | Handled `SIGTERM`; active workers were awaited and cleanup ran. |
+
+Single-issue output is `outcome=pr url=...`, `outcome=needs_input url=...`, or
+`outcome=failed reason=...`. Repository mode prints one line per issue plus a
+summary (`processed=N pr=… needs_input=… failed=… partial=…`).
+
+## How it works
+
+The graph is deterministic; the model only does the open-ended work:
+
+```
+resolve -> claim -> prepare_worktree -> brainstorm
+  -> needs_input (END)            when a question has no clear best candidate
+  -> design -> plan -> implement -> verify
+       -> review -> publish (END)
+       -> implement          while fix rounds remain
+       -> failed (END)        when tests keep failing or review rounds are spent
+```
+
+The design and plan are committed as
+`docs/superpowers/specs/YYYY-MM-DD-<slug>-design.md` and
+`docs/superpowers/plans/YYYY-MM-DD-<slug>-plan.md` and linked from the PR body.
+The implementer gets a filesystem backend rooted at the worktree plus one
+allowlisted command tool; it has no `git` or `gh` access. All git history and
+GitHub writes belong to the graph.
+
+**Deviation from superpowers:** `brainstorming` normally gates implementation on
+human approval of the design. coder-bee replaces that gate with deferred
+approval at pull-request review, so the reviewer approves the design, plan, and
+code together. The only early stop is the needs-input path above.
+
+Every judgment call made without the user is recorded and listed in a PR
+comment; the PR body also lists non-blocking review findings and verification
+evidence. The branch is only ever pushed with `git push -u origin <branch>`;
+coder-bee never force-pushes or deletes a remote branch.
+
+Repo execution is local and in-process; no server, remote queue, or deployment
+is involved. `langgraph.json` points at `src/coder_bee/graph.py:make_graph`, so
+`uv run langgraph dev` remains available for inspecting the graph in Studio,
+but it is not part of the normal workflow. coder-bee v1 checkpoints every
+superstep yet does not resume; rerun the target to recover.
+
+## Safety
+
+The target repository is trusted code. An allowed command such as `make` can
+run whatever the repository's scripts contain. Commands run with a sanitized
+environment (`GH_TOKEN`, `GITHUB_TOKEN`, and `SSH_AUTH_SOCK` removed,
+`GH_CONFIG_DIR` pointed at an empty directory, `GIT_SSH_COMMAND=/bin/false`,
+`GIT_TERMINAL_PROMPT=0`) and a timeout. For untrusted repositories, run the
+whole app in a container or as a dedicated OS user.
+
+## Development
+
+```sh
+uv run pytest -v
+```
+
+Tests never reach the network: `gh`, git remotes, and model calls are injected
+or monkeypatched.

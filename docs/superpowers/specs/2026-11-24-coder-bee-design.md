@@ -225,7 +225,10 @@ START → resolve_issue ──(invalid/closed)──→ failed (END)
 ## Brainstorm contract
 
 The brainstorm node calls a Deep Agent with the vendored `brainstorming` skill. Its input is the
-issue body plus every comment, fetched with `gh issue view --comments`. Comments carrying
+issue body plus every comment. The issue is read with
+`gh issue view <n> --json number,title,body,url,state,labels`; comments come from
+`gh api repos/<owner>/<repo>/issues/<n>/comments --paginate --slurp`, because
+`gh issue view --json` cannot be combined with `--comments`. Comments carrying
 `<!-- coder-bee:needs-input -->` are the agent's own questions and are excluded from that input;
 human replies after the most recent such marker become `human_answers`.
 
@@ -304,8 +307,8 @@ bounds concurrency; the graph itself remains single-issue and sequential.
 
 - **Listing:** `gh issue list --state open --label <ready> --json number,title,url,labels,createdAt`,
   oldest first. Each issue is re-fetched before claiming, because it may have changed since listing.
-- **`--workers N`:** `1..8`, default from `.coder-bee.yml` then `CODER_BEE_WORKERS` then `1`.
-  `0`, negative, or >8 is a CLI error.
+- **`--workers N`:** `1..8`, default from `CODER_BEE_WORKERS`, then the repo `workers`, then the
+  global `workers`, then `1`. `0`, negative, or >8 is a CLI error.
 - **Isolation:** each issue gets its own worktree, branch, checkpoint thread, and outcome. The
   cached clone is fetched once before the batch; worktrees are created per issue.
 - **Failures:** a failed issue does not cancel in-flight issues and does not stop the queue. The
@@ -390,8 +393,10 @@ A target is either an issue or a repository; there is no subcommand.
   `git@github.com:owner/name.git`. Normalized to `owner/name` plus a canonical HTTPS clone URL.
 - Other hosts and malformed URLs exit 2.
 - Issue data is fetched with
-  `gh issue view <number> --repo <owner/name> --comments --json number,title,body,url,state,labels,comments`.
-  A closed issue exits 2 with a clear message and no label changes.
+  `gh issue view <number> --repo <owner/name> --json number,title,body,url,state,labels`.
+  Comments are read separately with
+  `gh api repos/<owner/name>/issues/<number>/comments --paginate --slurp`; `--comments` cannot be
+  combined with `--json`. A closed issue exits 2 with a clear message and no label changes.
 - Repository mode lists
   `gh issue list --state open --label <ready> --json number,title,url,labels,createdAt`, oldest
   first, then re-fetches each issue before claiming. No ready issues exits 0.
@@ -494,7 +499,8 @@ Vendored from obra/superpowers at a pinned commit (`skills/SOURCE.md`):
 
 Vendored set: `brainstorming`, `writing-plans`, `executing-plans`, `test-driven-development`,
 `verification-before-completion`, `requesting-code-review`, `receiving-code-review`,
-`using-git-worktrees`, `finishing-a-development-branch`, plus each skill's supporting files.
+`using-git-worktrees`, `finishing-a-development-branch`, `subagent-driven-development`,
+`using-superpowers`, plus each skill's supporting files.
 
 ## Configuration
 

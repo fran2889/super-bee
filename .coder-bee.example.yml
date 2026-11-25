@@ -1,0 +1,41 @@
+# Everything here is optional. Copy to <repo>/.coder-bee.yml to override the
+# global configuration for one repository.
+#
+# Precedence: CLI flag -> environment -> this file -> global config -> default.
+
+# Select a profile from the global config (default_agent is used otherwise).
+# agent: go
+
+# Direct model overrides, bypassing the selected profile.
+# model: opencode-go/kimi-k3
+# review_model: opencode-go/glm-5.3
+
+base_branch: main
+
+# Use an existing clean checkout instead of the cached clone at
+# $XDG_DATA_HOME/coder-bee/workspaces/<owner>__<repo>/repo.
+# repo_path: /home/me/src/widgets
+
+# Omit to auto-detect. Must be one command: it is split with shlex and run
+# without a shell. If no allowed_commands prefix covers it, its first argv
+# token is added to the policy automatically.
+# verify_command: "uv run pytest -q"
+
+# Replaces the global allowlist; never merges with it.
+# allowed_commands: ["uv run", "pytest", "ruff", "mypy"]
+
+# Fix rounds and repository-mode concurrency.
+# max_review_rounds: 2
+# workers: 4
+
+# Per-key label overrides; unset keys keep the global values.
+# labels:
+#   ready: agent:ready
+#   in_progress: agent:in-progress
+#   needs_input: agent:needs-input
+#   review: agent:review
+#   failed: agent:failed
+
+# Added after the selected profile's instructions.
+# instructions: |
+#   This repo uses the packages/ layout; run tests from the repository root.

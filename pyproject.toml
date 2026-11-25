@@ -13,6 +13,9 @@ dependencies = [
     "pyyaml",
 ]
 
+[project.scripts]
+coder-bee = "coder_bee.cli:main"
+
 [dependency-groups]
 dev = ["pytest"]
 
