@@ -22,6 +22,7 @@ from langchain_core.tools import StructuredTool, tool
 
 from coder_bee.commands import CommandRunner
 from coder_bee.errors import CoderBeeError
+from coder_bee.github import GitHub
 
 _OUTPUT_TAIL_CHARS = 8_000
 _DENIED_TOKENS = frozenset({"git", "gh", "ssh", "scp", "curl", "wget"})
@@ -175,3 +176,63 @@ def make_run_command_tool(
         return f"exit_code={result.returncode}\n{_output_tail(combined)}"
 
     return _CallableStructuredTool(**run_command.model_dump())
+
+
+def make_open_pull_request_tool(
+    github: GitHub,
+    *,
+    branch: str,
+    base: str,
+    labels: Sequence[str],
+) -> StructuredTool:
+    """Return a tool that opens the pull request for ``branch``.
+
+    The tool validates nothing about the title or body: those follow the
+    repository's guidance, which the agent reads.
+    """
+
+    @tool
+    def open_pull_request(title: str, body: str) -> str:
+        """Open the pull request for the current branch.
+
+        Pass the title and body you wrote from the repository's template and
+        guidance. Returns the pull request URL, or an ``error:`` string the
+        caller can correct and retry.
+        """
+        try:
+            return github.create_pr(
+                title=title,
+                body=body,
+                branch=branch,
+                base=base,
+                labels=labels,
+            )
+        except CoderBeeError as exc:
+            return f"error: {exc}"
+
+    return open_pull_request
+
+
+def make_recent_pull_requests_tool(
+    github: GitHub,
+    *,
+    exclude_labels: Sequence[str],
+) -> StructuredTool:
+    """Return a read-only tool with recent merged PRs as style examples."""
+
+    @tool
+    def recent_merged_pull_requests(limit: int = 3) -> str:
+        """Read recent merged pull requests to see the repository's style.
+
+        Returns up to five examples, excluding coder-bee's own pull requests.
+        """
+        pulls = github.recent_merged_pulls(
+            max(1, min(limit, 5)), exclude_labels=exclude_labels
+        )
+        if not pulls:
+            return "(no examples available)"
+        return "\n\n".join(
+            f"#{pull.number} {pull.title}\n\n{pull.body}" for pull in pulls
+        )
+
+    return recent_merged_pull_requests

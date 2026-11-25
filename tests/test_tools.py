@@ -5,9 +5,12 @@ import pytest
 from langchain_core.tools import StructuredTool
 
 from coder_bee.commands import CommandResult
+from coder_bee.github import GitHubError, PullRequestSummary
 from coder_bee.tools import (
     CommandPolicy,
     CommandRejected,
+    make_open_pull_request_tool,
+    make_recent_pull_requests_tool,
     make_run_command_tool,
     sanitized_env,
 )
@@ -188,3 +191,70 @@ def test_tool_returns_127_for_missing_binary(tmp_path):
     out = tool("pytest -q")
     assert out.startswith("exit_code=127")
     assert "no such binary: pytest" in out
+
+
+class StubGitHub:
+    def __init__(self):
+        self.created = []
+        self.pulls = []
+        self.recent_limit = None
+        self.excluded = ()
+
+    def create_pr(self, *, title, body, branch, base, labels=()):
+        self.created.append((title, body, branch, base, tuple(labels)))
+        return "https://x/pull/1"
+
+    def recent_merged_pulls(self, limit, *, exclude_labels=()):
+        self.recent_limit = limit
+        self.excluded = tuple(exclude_labels)
+        return self.pulls[:limit]
+
+
+def test_open_pull_request_passes_the_text_through(monkeypatch):
+    github = StubGitHub()
+    tool = make_open_pull_request_tool(
+        github, branch="fix/callback", base="main", labels=("agent:generated",)
+    )
+
+    url = tool.invoke({"title": "anything: at all", "body": "no template"})
+
+    assert url == "https://x/pull/1"
+    assert github.created == [
+        (
+            "anything: at all",
+            "no template",
+            "fix/callback",
+            "main",
+            ("agent:generated",),
+        )
+    ]
+
+
+def test_open_pull_request_returns_a_github_error_as_text(monkeypatch):
+    github = StubGitHub()
+
+    def boom(**kwargs):
+        raise GitHubError("label not found")
+
+    github.create_pr = boom
+    tool = make_open_pull_request_tool(
+        github, branch="fix/callback", base="main", labels=()
+    )
+
+    assert tool.invoke({"title": "t", "body": "b"}) == "error: label not found"
+
+
+def test_recent_pull_requests_formats_and_caps_the_examples(monkeypatch):
+    github = StubGitHub()
+    github.pulls = [
+        PullRequestSummary(number=8, title="test: tidy", body="Body 8"),
+        PullRequestSummary(number=7, title="docs: rules", body="Body 7"),
+    ]
+    tool = make_recent_pull_requests_tool(github, exclude_labels=("agent:generated",))
+
+    text = tool.invoke({"limit": 99})
+
+    assert "#8 test: tidy" in text
+    assert "Body 7" in text
+    assert github.recent_limit == 5
+    assert github.excluded == ("agent:generated",)
