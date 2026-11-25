@@ -123,7 +123,9 @@ class DeepAgentBackend:
         if self.runner is None:
             raise AgentError("implement requires a command runner")
         if findings:
-            prompt = prompts.fix_prompt(ctx.issue, findings, ctx.instructions)
+            prompt = _with_documents(
+                prompts.fix_prompt(ctx.issue, findings, ctx.instructions), design, plan
+            )
         else:
             prompt = prompts.implement_prompt(ctx.issue, design, plan, ctx.instructions)
         tool = make_run_command_tool(
@@ -185,6 +187,20 @@ class DeepAgentBackend:
     @staticmethod
     def _invoke(agent: Any, prompt: str) -> dict[str, Any]:
         return agent.invoke({"messages": [{"role": "user", "content": prompt}]})
+
+
+def _with_documents(prompt: str, design: str, plan: str) -> str:
+    """Append the settled design and plan to a fix-round prompt."""
+    return f"""{prompt.rstrip()}
+
+## Design document
+
+{design.strip() or "(none)"}
+
+## Implementation plan
+
+{plan.strip() or "(none)"}
+"""
 
 
 def _last_text(result: dict[str, Any]) -> str:

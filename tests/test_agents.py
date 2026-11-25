@@ -206,8 +206,8 @@ def test_implement_uses_fix_prompt_for_review_findings(monkeypatch, tmp_path):
     )
     out = backend.implement(
         ctx(tmp_path),
-        design="# Design",
-        plan="# Plan",
+        design="# Settled design\n\nUse Postgres.",
+        plan="# Settled plan\n\nWrite the failing test first.",
         findings=[
             Finding(
                 severity="major",
@@ -223,6 +223,10 @@ def test_implement_uses_fix_prompt_for_review_findings(monkeypatch, tmp_path):
     assert "Fix review findings" in prompt
     assert "Missing regression test" in prompt
     assert "receiving-code-review" in prompt
+    assert "# Settled design" in prompt
+    assert "Use Postgres." in prompt
+    assert "# Settled plan" in prompt
+    assert "Write the failing test first." in prompt
 
 
 def test_implement_requires_a_command_runner(monkeypatch, tmp_path):
