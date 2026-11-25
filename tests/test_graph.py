@@ -46,6 +46,7 @@ def test_happy_path_reaches_publish(fakes):
             "title": "Fix OAuth redirect / callback (#7)",
             "branch": BRANCH,
             "base": "main",
+            "labels": [],
         }
     ]
     assert fakes.git.pushes == [BRANCH]

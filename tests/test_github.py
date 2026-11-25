@@ -550,6 +550,57 @@ def test_create_pr_sends_body_and_returns_url():
     assert r.inputs[0] == "Closes #7"
 
 
+def test_create_pr_passes_labels():
+    r = FakeRunner(["https://github.com/acme/widgets/pull/12"])
+
+    url = GitHub("acme/widgets", r).create_pr(
+        title="fix: callback",
+        body="body",
+        branch="fix/callback",
+        base="main",
+        labels=("agent:generated",),
+    )
+
+    assert url == "https://github.com/acme/widgets/pull/12"
+    assert r.calls[0][-2:] == ("--label", "agent:generated")
+
+
+def test_recent_merged_pulls_excludes_generated_and_overfetches():
+    payload = json.dumps(
+        [
+            {
+                "number": 9,
+                "title": "own",
+                "body": "b",
+                "labels": [{"name": "agent:generated"}],
+            },
+            {"number": 8, "title": "human", "body": "b2", "labels": []},
+            {"number": 7, "title": "human 2", "body": "b3", "labels": []},
+        ]
+    )
+    r = FakeRunner([payload])
+
+    pulls = GitHub("acme/widgets", r).recent_merged_pulls(
+        2, exclude_labels=("agent:generated",)
+    )
+
+    assert [pull.number for pull in pulls] == [8, 7]
+    assert r.calls[0][:5] == ("gh", "pr", "list", "--repo", "acme/widgets")
+    assert "--state" in r.calls[0] and "merged" in r.calls[0]
+    assert "--limit" in r.calls[0]
+
+
+def test_recent_merged_pulls_degrades_to_empty_on_failure(monkeypatch):
+    r = FakeRunner([])
+
+    def boom(*args, **kwargs):
+        raise GitHubError("gh failed")
+
+    monkeypatch.setattr(GitHub, "_run", boom)
+
+    assert GitHub("acme/widgets", r).recent_merged_pulls(3) == []
+
+
 def test_upsert_pr_comment_creates_when_marker_absent():
     comments = _comments_page()
     created = "https://example.test/pr-comment"

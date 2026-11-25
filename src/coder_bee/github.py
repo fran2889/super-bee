@@ -73,6 +73,15 @@ class IssueSummary:
     created_at: str
 
 
+@dataclass(frozen=True, slots=True)
+class PullRequestSummary:
+    """One merged pull request used as a style example."""
+
+    number: int
+    title: str
+    body: str
+
+
 def human_answers(comments: Sequence[Comment]) -> list[Comment]:
     """Return human comments after the most recent needs-input question.
 
@@ -302,9 +311,17 @@ class GitHub:
             raise GitHubError(f"gh pr list returned no URL for branch {branch!r}")
         return url
 
-    def create_pr(self, *, title: str, body: str, branch: str, base: str) -> str:
+    def create_pr(
+        self,
+        *,
+        title: str,
+        body: str,
+        branch: str,
+        base: str,
+        labels: Sequence[str] = (),
+    ) -> str:
         """Open a pull request and return its URL."""
-        result = self._run(
+        args = [
             "pr",
             "create",
             "--repo",
@@ -317,9 +334,54 @@ class GitHub:
             title,
             "--body-file",
             "-",
-            input=body,
-        )
+        ]
+        for label in labels:
+            args += ["--label", label]
+        result = self._run(*args, input=body)
         return _printed_url(result, "pull request")
+
+    def recent_merged_pulls(
+        self, limit: int, *, exclude_labels: Sequence[str] = ()
+    ) -> list[PullRequestSummary]:
+        """Return up to ``limit`` merged PRs without the excluded labels.
+
+        The window is over-fetched and filtered locally so excluded PRs cannot
+        crowd out human ones. A ``gh`` failure yields no examples.
+        """
+        if limit < 1:
+            return []
+        window = min(limit * 4, 40)
+        try:
+            items = self._json_list(
+                "pr",
+                "list",
+                "--repo",
+                self.repo,
+                "--state",
+                "merged",
+                "--limit",
+                str(window),
+                "--json",
+                "number,title,body,labels",
+            )
+        except CoderBeeError:
+            return []
+        excluded = set(exclude_labels)
+        pulls: list[PullRequestSummary] = []
+        for item in items:
+            names = {_text(label.get("name")) for label in item.get("labels") or []}
+            if names & excluded:
+                continue
+            pulls.append(
+                PullRequestSummary(
+                    number=int(item["number"]),
+                    title=_text(item.get("title")),
+                    body=_text(item.get("body")),
+                )
+            )
+            if len(pulls) == limit:
+                break
+        return pulls
 
     def upsert_pr_comment(self, pr_url: str, body: str, marker: str) -> str:
         """Create or update the last pull-request comment carrying ``marker``.

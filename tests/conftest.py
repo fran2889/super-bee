@@ -19,7 +19,7 @@ from coder_bee.agents import AgentContext
 from coder_bee.claims import ClaimStore
 from coder_bee.commands import CommandError, CommandResult
 from coder_bee.config import LabelSet, ResolvedConfig
-from coder_bee.github import Comment, GitHubError, Issue
+from coder_bee.github import Comment, GitHubError, Issue, PullRequestSummary
 from coder_bee.gitops import Worktree, WorktreeRef
 from coder_bee.schemas import (
     BrainstormResult,
@@ -84,8 +84,9 @@ class FakeGitHub:
         self.pr_comments: list[str] = []
         self.pr_comment_attempts = 0
         self.pr_bodies: list[str] = []
-        self.created_prs: list[dict[str, str]] = []
+        self.created_prs: list[dict[str, object]] = []
         self.pr_url: str | None = None
+        self.recent_pulls: list[PullRequestSummary] = []
         self.fail_pr_comment = False
         self.pr_comment_failures = 0
         self.fail_issue_comment = False
@@ -142,11 +143,16 @@ class FakeGitHub:
     def pr_for_branch(self, branch: str) -> str | None:
         return self.pr_url
 
-    def create_pr(self, *, title: str, body: str, branch: str, base: str) -> str:
-        self.created_prs.append({"title": title, "branch": branch, "base": base})
+    def create_pr(self, *, title, body, branch, base, labels=()):
+        self.created_prs.append(
+            {"title": title, "branch": branch, "base": base, "labels": list(labels)}
+        )
         self.pr_bodies.append(body)
         self.pr_url = f"https://github.com/{REPO}/pull/{len(self.created_prs) + 10}"
         return self.pr_url
+
+    def recent_merged_pulls(self, limit, *, exclude_labels=()):
+        return [pull for pull in self.recent_pulls][:limit]
 
 
 class FakeGit:
