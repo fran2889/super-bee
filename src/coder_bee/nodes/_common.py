@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from coder_bee.agents import AgentContext
+from coder_bee.claims import ClaimError, ClaimRecord
 from coder_bee.github import Comment, Issue
 from coder_bee.gitops import slugify
-from coder_bee.schemas import BrainstormResult
+from coder_bee.recovery import cleanup_issue
+from coder_bee.schemas import BrainstormResult, Finding, ReviewResult
 from coder_bee.services import Services
 from coder_bee.state import GraphState
 
 DESIGN_DIRECTORY = Path("docs/superpowers/specs")
 PLAN_DIRECTORY = Path("docs/superpowers/plans")
+
+BLOCKING_SEVERITIES = frozenset({"critical", "major"})
 
 
 def issue_from_state(state: GraphState) -> Issue:
@@ -78,3 +83,72 @@ def write_document(path: Path, text: str) -> None:
     """Write an agent-produced Markdown document with one trailing newline."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.rstrip() + "\n", encoding="utf-8")
+
+
+def review_from_state(state: GraphState) -> ReviewResult | None:
+    """Revalidate the review result carried in ``state``, if any."""
+    review = state.get("review")
+    return ReviewResult.model_validate(review) if review else None
+
+
+def blocking_findings(review: ReviewResult | dict[str, Any] | None) -> list[Finding]:
+    """Return the critical and major findings in ``review``."""
+    if review is None:
+        return []
+    if not isinstance(review, ReviewResult):
+        review = ReviewResult.model_validate(review)
+    return [
+        finding
+        for finding in review.findings
+        if finding.severity in BLOCKING_SEVERITIES
+    ]
+
+
+def minor_findings(review: ReviewResult | dict[str, Any] | None) -> list[Finding]:
+    """Return the non-blocking findings in ``review``."""
+    if review is None:
+        return []
+    if not isinstance(review, ReviewResult):
+        review = ReviewResult.model_validate(review)
+    return [finding for finding in review.findings if finding.severity == "minor"]
+
+
+def commit_phase(services: Services, expected_head: str, message: str) -> None:
+    """Commit the worktree after discarding any commits the agent made."""
+    if services.git.head() != expected_head:
+        services.git.reset_soft(expected_head)
+    services.git.commit_all(message)
+
+
+def cleanup_worktree(services: Services, state: GraphState) -> None:
+    """Remove the issue's local worktree and branch, never requeueing it."""
+    number = state["issue"]["number"]
+    repo = services.github.repo
+    try:
+        claim = services.claim_store.read(repo, number)
+    except ClaimError:
+        claim = None
+
+    if claim is None:
+        claim = ClaimRecord(
+            issue=number,
+            source=state["claim_source"],
+            branch=state.get("branch", ""),
+            worktree=state.get("worktree_path", ""),
+        )
+    else:
+        claim = replace(
+            claim,
+            branch=claim.branch or state.get("branch", ""),
+            worktree=claim.worktree or state.get("worktree_path", ""),
+        )
+
+    cleanup_issue(
+        services.github,
+        services.git,
+        services.config.labels,
+        number,
+        claim,
+        requeue=False,
+    )
+    services.claim_store.remove(repo, number)

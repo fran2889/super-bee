@@ -8,6 +8,7 @@ nodes directly can call them without first replaying the earlier nodes.
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,7 +20,7 @@ from coder_bee.claims import ClaimStore
 from coder_bee.commands import CommandError, CommandResult
 from coder_bee.config import LabelSet, ResolvedConfig
 from coder_bee.github import Comment, GitHubError, Issue
-from coder_bee.gitops import Worktree
+from coder_bee.gitops import Worktree, WorktreeRef
 from coder_bee.schemas import (
     BrainstormResult,
     Decision,
@@ -81,10 +82,12 @@ class FakeGitHub:
         self.failed: list[int] = []
         self.issue_comments: list[Comment] = []
         self.pr_comments: list[str] = []
+        self.pr_comment_attempts = 0
         self.pr_bodies: list[str] = []
         self.created_prs: list[dict[str, str]] = []
         self.pr_url: str | None = None
         self.fail_pr_comment = False
+        self.pr_comment_failures = 0
 
     def view_issue(self, number: int) -> Issue:
         if number != self.issue.number:
@@ -119,7 +122,10 @@ class FakeGitHub:
         return url
 
     def upsert_pr_comment(self, pr_url: str, body: str, marker: str) -> str:
-        if self.fail_pr_comment:
+        self.pr_comment_attempts += 1
+        if self.fail_pr_comment or self.pr_comment_failures:
+            if self.pr_comment_failures:
+                self.pr_comment_failures -= 1
             raise GitHubError("pull request comment failed")
         self.pr_comments.append(body)
         return f"{pr_url}#issuecomment-fake"
@@ -144,36 +150,53 @@ class FakeGit:
         self.resets: list[str] = []
         self.removed: list[Path] = []
         self.heads: list[str] = []
+        self.diff_bases: list[str] = []
+        self.worktrees: list[WorktreeRef] = [WorktreeRef(Path(repo_dir), None)]
+        self.branches: set[str] = set()
+        self.remote_branches: set[str] = set()
+        self._queued_heads: list[str] = []
         self._worktree: Worktree | None = None
+
+    def queue_heads(self, values) -> None:
+        self._queued_heads.extend(values)
 
     def head(self, rev: str = "HEAD") -> str:
         self.heads.append(rev)
-        return BASE_SHA
+        return self._queued_heads.pop(0) if self._queued_heads else BASE_SHA
 
     def add_worktree(self, path: Path, branch: str, base_sha: str) -> Worktree:
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
         self._worktree = Worktree(path=path, branch=branch, base_sha=base_sha)
+        self.worktrees.append(WorktreeRef(path, branch))
+        self.branches.add(branch)
         return self._worktree
 
     def remove_worktree(self, path: Path) -> None:
-        self.removed.append(Path(path))
-        self._worktree = None
+        path = Path(path)
+        self.removed.append(path)
+        self.worktrees = [entry for entry in self.worktrees if entry.path != path]
+        if self._worktree is not None and self._worktree.path == path:
+            self._worktree = None
+        shutil.rmtree(path, ignore_errors=True)
 
     def prune(self) -> None:
         pass
 
     def list_worktrees(self):
-        return []
+        return list(self.worktrees)
 
     def branch_exists(self, branch: str) -> bool:
-        return False
+        return branch in self.branches
+
+    def remote_branch_exists(self, branch: str) -> bool:
+        return branch in self.remote_branches
 
     def branches_with_prefix(self, prefix: str) -> list[str]:
-        return []
+        return sorted(branch for branch in self.branches if branch.startswith(prefix))
 
     def delete_branch(self, branch: str) -> None:
-        pass
+        self.branches.discard(branch)
 
     def reset_soft(self, sha: str) -> None:
         self.resets.append(sha)
@@ -183,6 +206,7 @@ class FakeGit:
         return f"commit-{len(self.commits)}"
 
     def diff(self, base_sha: str) -> str:
+        self.diff_bases.append(base_sha)
         return "diff --git a/a.txt b/a.txt\n"
 
     def push(self, branch: str) -> None:
@@ -223,6 +247,9 @@ class FakeAgents:
             "# Plan\n\n1. Add the state table.\n2. Verify the callback.\n"
         )
         self.implemented: list[tuple] = []
+        self.implement_error: Exception | None = None
+        self.reviews: list[tuple] = []
+        self.review_error: Exception | None = None
         self.review_result = ReviewResult(
             verdict="approve", summary="The change is sound.", findings=[]
         )
@@ -246,6 +273,8 @@ class FakeAgents:
         plan: str,
         findings=(),
     ) -> str:
+        if self.implement_error is not None:
+            raise self.implement_error
         self.implemented.append((ctx, design, plan, tuple(findings)))
         return "implemented"
 
@@ -257,6 +286,9 @@ class FakeAgents:
         diff: str,
         verification_output: str,
     ) -> ReviewResult:
+        if self.review_error is not None:
+            raise self.review_error
+        self.reviews.append((ctx, design, plan, diff, verification_output))
         return self.review_result
 
 

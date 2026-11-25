@@ -308,8 +308,27 @@ def test_prepare_checkout_fetches_existing_clone(tmp_path):
     git(origin, "add", ".")
     git(origin, "commit", "-m", "second")
 
-    g = prepare_checkout(
-        REPO, cache_root=tmp_path / "cache", runner=SubprocessRunner()
-    )
+    g = prepare_checkout(REPO, cache_root=tmp_path / "cache", runner=SubprocessRunner())
     assert g.repo_dir == cached
     assert g.head("origin/main") == git(origin, "rev-parse", "HEAD")
+
+
+def test_remote_branch_exists_queries_origin(tmp_path):
+    runner = OutputRunner("abc123\trefs/heads/agent/issue-1-test\n")
+
+    assert Git(tmp_path, runner).remote_branch_exists("agent/issue-1-test")
+
+    argv, options = runner.calls[-1]
+    assert argv == (
+        "git",
+        "ls-remote",
+        "--heads",
+        "origin",
+        "refs/heads/agent/issue-1-test",
+    )
+    assert options["cwd"] == tmp_path
+    assert options["check"] is False
+
+
+def test_remote_branch_exists_is_false_when_absent(tmp_path):
+    assert not Git(tmp_path, OutputRunner("")).remote_branch_exists("agent/missing")

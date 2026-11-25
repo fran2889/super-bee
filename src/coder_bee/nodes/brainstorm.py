@@ -17,3 +17,15 @@ def brainstorm_issue(services: Services, state: GraphState) -> dict[str, Any]:
         "decisions": [decision.model_dump() for decision in result.decisions],
         "open_questions": [question.model_dump() for question in result.open_questions],
     }
+
+
+def route_after_brainstorm(state: GraphState) -> str:
+    """Continue to design unless a question genuinely needs a human."""
+    if state.get("error"):
+        return "failed"
+    if any(
+        not question.get("has_clear_best_candidate", False)
+        for question in state.get("open_questions", [])
+    ):
+        return "request_input"
+    return "design"

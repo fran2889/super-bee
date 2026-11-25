@@ -1,0 +1,175 @@
+"""Tests for graph assembly and deterministic routing."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from coder_bee.config import GlobalConfig
+from coder_bee.graph import build_graph, make_graph
+from coder_bee.schemas import Finding, ReviewResult
+from coder_bee.state import initial_state
+
+REPO = "acme/widgets"
+ISSUE_URL = f"https://github.com/{REPO}/issues/7"
+BRANCH = "agent/issue-7-fix-oauth-redirect-callback"
+
+
+def settled(fakes):
+    """Remove the blocking question so brainstorming continues to design."""
+    fakes.agents.brainstorm_result = fakes.agents.brainstorm_result.model_copy(
+        update={"open_questions": []}
+    )
+
+
+def run_graph(fakes):
+    graph = build_graph(fakes.services)
+    return graph.invoke(initial_state(ISSUE_URL, REPO, "queue"))
+
+
+def test_happy_path_reaches_publish(fakes):
+    settled(fakes)
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "pr"
+    assert result["pr_url"] == fakes.github.pr_url
+    assert result["branch"] == BRANCH
+    assert fakes.github.created_prs == [
+        {
+            "title": "Fix OAuth redirect / callback (#7)",
+            "branch": BRANCH,
+            "base": "main",
+        }
+    ]
+    assert fakes.git.pushes == [BRANCH]
+    assert fakes.github.reviewed == [7]
+    assert fakes.github.failed == []
+    assert Path(result["design_path"]).is_file()
+    assert Path(result["plan_path"]).is_file()
+    assert result["test_evidence"]["returncode"] == 0
+    assert fakes.claims.read(REPO, 7) is None
+
+
+def test_blocking_brainstorm_reaches_request_input(fakes):
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "needs_input"
+    assert fakes.github.created_prs == []
+    assert fakes.github.needs_input == [7]
+    assert fakes.github.released == [(7, False)]
+    assert fakes.github.issue_comments[-1].body.startswith("## Agent needs input")
+
+
+def test_an_exception_in_a_node_routes_to_fail_issue(fakes):
+    settled(fakes)
+    fakes.agents.implement_error = RuntimeError("boom")
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "failed"
+    assert "boom" in result["error"]
+    assert fakes.github.failed == [7]
+    assert fakes.github.created_prs == []
+    assert fakes.github.issue_comments[-1].body.startswith("## Agent failed")
+    assert fakes.git.removed == [Path(result["worktree_path"])]
+    assert fakes.claims.read(REPO, 7) is None
+
+
+def test_a_remote_branch_without_a_pr_routes_to_failed(fakes):
+    settled(fakes)
+    fakes.git.remote_branches.add(BRANCH)
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "failed"
+    assert "remote branch" in result["error"]
+    assert fakes.github.created_prs == []
+    assert fakes.git.pushes == []
+    assert fakes.github.failed == [7]
+
+
+def test_minor_review_findings_still_publish(fakes):
+    settled(fakes)
+    fakes.agents.review_result = ReviewResult(
+        verdict="approve",
+        summary="Only a style preference remains.",
+        findings=[
+            Finding(
+                severity="minor",
+                title="Style nit",
+                file="app/oauth.py",
+                line=4,
+                detail="Prefer a shorter variable name.",
+            )
+        ],
+    )
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "pr"
+    body = fakes.github.pr_bodies[-1]
+    assert "## Non-blocking findings" in body
+    assert "Style nit" in body
+    assert fakes.github.failed == []
+
+
+def test_blocking_findings_loop_until_the_round_limit(fakes):
+    settled(fakes)
+    fakes.agents.review_result = ReviewResult(
+        verdict="changes_requested",
+        summary="Still broken.",
+        findings=[Finding(severity="major", title="Bug", detail="Broken.")],
+    )
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "failed"
+    assert len(fakes.agents.reviews) == 2
+    assert len(fakes.agents.implemented) == 2
+    assert fakes.github.created_prs == []
+    assert fakes.github.failed == [7]
+
+
+def test_failing_verification_loops_until_the_round_limit(fakes):
+    settled(fakes)
+    fakes.runner.queue_returncodes([1, 1])
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "failed"
+    assert result["test_evidence"]["returncode"] == 1
+    assert len(fakes.agents.implemented) == 2
+    assert fakes.github.created_prs == []
+
+
+def test_make_graph_reads_the_configurable_inputs(fakes, monkeypatch):
+    import coder_bee.graph as graph_module
+
+    captured = {}
+
+    def fake_services(configurable):
+        captured.update(configurable)
+        return fakes.services
+
+    monkeypatch.setattr(graph_module, "_services_from_configurable", fake_services)
+    configurable = {
+        "issue_url": ISSUE_URL,
+        "repo": REPO,
+        "claim_source": "explicit",
+        "config": fakes.services.config,
+        "global_config": GlobalConfig(),
+    }
+
+    graph = make_graph({"configurable": configurable})
+
+    assert captured == configurable
+    assert graph is not None
+
+
+def test_make_graph_requires_every_documented_key():
+    import pytest
+
+    from coder_bee.errors import InputError
+
+    with pytest.raises(InputError, match="issue_url"):
+        make_graph({"configurable": {}})

@@ -1,0 +1,410 @@
+"""Tests for execution, review, and publication nodes."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from coder_bee.gitops import WorktreeRef
+from coder_bee.nodes.brainstorm import brainstorm_issue, route_after_brainstorm
+from coder_bee.nodes.fail import fail_issue
+from coder_bee.nodes.implement import implement_issue
+from coder_bee.nodes.needs_input import request_input
+from coder_bee.nodes.publish import publish_issue
+from coder_bee.nodes.review import (
+    blocking_findings,
+    minor_findings,
+    review_issue,
+    route_after_review,
+)
+from coder_bee.nodes.verify import (
+    VERIFY_TIMEOUT_SECONDS,
+    route_after_verify,
+    verify_issue,
+)
+from coder_bee.schemas import Finding, ReviewResult
+
+
+def register_worktree(fakes, state):
+    """Make the fixture's worktree and branch visible to the fake git."""
+    path = Path(state["worktree_path"])
+    fakes.git.worktrees.append(WorktreeRef(path, state["branch"]))
+    fakes.git.branches.add(state["branch"])
+
+
+def test_verify_failure_loops_then_fails(fakes, state):
+    fakes.runner.queue_returncodes([1, 1])
+    state["review_round"] = 0
+    assert route_after_verify(verify_issue(fakes.services, state)) == "implement"
+    state["review_round"] = 2
+    assert route_after_verify(verify_issue(fakes.services, state)) == "failed"
+
+
+def test_publish_opens_pr_and_decisions_comment(fakes, state):
+    out = publish_issue(fakes.services, state)
+    assert out["outcome"] == "pr"
+    body = fakes.github.pr_bodies[-1]
+    assert "Closes #7" in body and "design" in body and "verify_command" in body
+    assert fakes.github.pr_comments[-1].startswith(
+        "## Decisions made without user input"
+    )
+    assert "Postgres" in fakes.github.pr_comments[-1]
+    assert "SQLite" not in fakes.github.pr_comments[-1]
+
+
+def test_needs_input_posts_comment_without_requeue(fakes, state):
+    out = request_input(fakes.services, state)
+    assert out["outcome"] == "needs_input"
+    assert fakes.github.issue_comments[-1].body.startswith("## Agent needs input")
+    assert fakes.github.released == [(7, False)]
+
+
+def test_existing_pr_is_reused_not_recreated(fakes, state):
+    fakes.github.pr_url = "https://github.com/acme/widgets/pull/9"
+    out = publish_issue(fakes.services, state)
+    assert out["pr_url"].endswith("/9")
+    assert fakes.github.created_prs == []
+
+
+def test_decisions_comment_failure_is_partial(fakes, state):
+    fakes.github.fail_pr_comment = True
+    out = publish_issue(fakes.services, state)
+    assert out["outcome"] == "partial"
+    assert out["pr_url"]
+
+
+def test_verify_runs_the_exact_command_with_a_sanitized_env(fakes, state, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "secret")
+
+    out = verify_issue(fakes.services, state)
+
+    argv, options = fakes.runner.calls[-1]
+    assert argv == ("pytest", "-q")
+    assert options["cwd"] == Path(state["worktree_path"])
+    assert options["timeout"] == VERIFY_TIMEOUT_SECONDS
+    assert options["check"] is False
+    assert "GH_TOKEN" not in options["env"]
+    assert options["env"]["GIT_TERMINAL_PROMPT"] == "0"
+    assert out["test_evidence"] == {
+        "command": "pytest -q",
+        "returncode": 0,
+        "output": "ok",
+    }
+    assert out["review_round"] == 0
+    assert route_after_verify(out) == "review"
+
+
+def test_verify_failure_records_output_and_increments_the_round(fakes, state):
+    fakes.runner.queue_returncodes([1])
+
+    out = verify_issue(fakes.services, state)
+
+    assert out["test_evidence"]["command"] == "pytest -q"
+    assert out["test_evidence"]["returncode"] == 1
+    assert "failed" in out["test_evidence"]["output"]
+    assert out["review_round"] == 1
+
+
+def test_verify_records_a_timeout_as_a_failure(fakes, state, monkeypatch):
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="pytest", timeout=600, output="partial")
+
+    monkeypatch.setattr(fakes.runner, "run", timeout)
+
+    out = verify_issue(fakes.services, state)
+
+    assert out["test_evidence"]["returncode"] == 124
+    assert out["test_evidence"]["output"] == "partial"
+    assert out["review_round"] == 1
+    assert route_after_verify(out) == "implement"
+
+
+def test_verify_preserves_changes_from_a_moved_head(fakes, state):
+    fakes.git.queue_heads(["expected-sha", "moved-sha"])
+
+    verify_issue(fakes.services, state)
+
+    assert fakes.git.resets == ["expected-sha"]
+    assert fakes.git.commits == ["test: preserve changes from issue #7"]
+
+
+def test_implement_commits_and_passes_review_findings(fakes, state):
+    finding = Finding(
+        severity="major",
+        title="Missing redirect test",
+        file="app/oauth.py",
+        line=12,
+        detail="The callback has no regression test.",
+    )
+    state["review"] = ReviewResult(
+        verdict="changes_requested",
+        summary="One defect.",
+        findings=[finding],
+    ).model_dump()
+
+    implement_issue(fakes.services, state)
+
+    _, design, plan, findings = fakes.agents.implemented[-1]
+    assert design == Path(state["design_path"]).read_text(encoding="utf-8")
+    assert plan == Path(state["plan_path"]).read_text(encoding="utf-8")
+    assert findings == (finding,)
+    assert fakes.git.commits == ["fix: address review findings for issue #7"]
+    assert fakes.git.resets == []
+
+
+def test_implement_resets_a_moved_head_before_committing(fakes, state):
+    fakes.git.queue_heads(["expected-sha", "moved-sha"])
+
+    implement_issue(fakes.services, state)
+
+    assert fakes.git.resets == ["expected-sha"]
+    assert fakes.git.commits == ["feat: implement issue #7"]
+
+
+def test_implement_keeps_the_head_when_the_agent_did_not_move_it(fakes, state):
+    implement_issue(fakes.services, state)
+
+    assert fakes.git.resets == []
+    assert len(fakes.git.heads) == 2
+
+
+def test_review_forwards_the_diff_and_verification_evidence(fakes, state):
+    out = review_issue(fakes.services, state)
+
+    _, design, plan, diff, verification = fakes.agents.reviews[-1]
+    assert design == Path(state["design_path"]).read_text(encoding="utf-8")
+    assert plan == Path(state["plan_path"]).read_text(encoding="utf-8")
+    assert diff == "diff --git a/a.txt b/a.txt\n"
+    assert verification == "1 passed"
+    assert fakes.git.diff_bases == [state["worktree_base_sha"]]
+    assert out["review"]["verdict"] == "approve"
+    assert out["review_round"] == 0
+
+
+def test_review_increments_only_for_critical_or_major_findings(fakes, state):
+    minor = Finding(severity="minor", title="Style", detail="Prefer a shorter name.")
+    major = Finding(severity="major", title="Bug", detail="The state is not validated.")
+    fakes.agents.review_result = ReviewResult(
+        verdict="approve", summary="Mostly fine.", findings=[minor]
+    )
+
+    assert review_issue(fakes.services, state)["review_round"] == 0
+
+    fakes.agents.review_result = ReviewResult(
+        verdict="changes_requested", summary="Fix it.", findings=[minor, major]
+    )
+
+    out = review_issue(fakes.services, state)
+
+    assert out["review_round"] == 1
+    assert blocking_findings(out["review"]) == [major]
+    assert minor_findings(out["review"]) == [minor]
+
+
+def test_route_after_review_blocks_until_the_rounds_run_out(fakes, state):
+    major = Finding(severity="major", title="Bug", detail="Broken.")
+    state["review"] = ReviewResult(
+        verdict="changes_requested", summary="Fix it.", findings=[major]
+    ).model_dump()
+
+    state["review_round"] = 1
+    assert route_after_review(state) == "implement"
+    state["review_round"] = 2
+    assert route_after_review(state) == "failed"
+
+    state["review"] = ReviewResult(
+        verdict="approve", summary="Fine.", findings=[]
+    ).model_dump()
+    assert route_after_review(state) == "publish"
+
+
+def test_route_after_brainstorm_only_blocks_genuine_questions(fakes, state):
+    blocking = brainstorm_issue(fakes.services, state)
+    assert route_after_brainstorm(blocking) == "request_input"
+
+    settled = fakes.agents.brainstorm_result.model_copy(update={"open_questions": []})
+    state["open_questions"] = [
+        question.model_dump() for question in settled.open_questions
+    ]
+    assert route_after_brainstorm(state) == "design"
+
+
+def test_needs_input_comment_lists_questions_and_keeps_the_marker(fakes, state):
+    register_worktree(fakes, state)
+    state["open_questions"] = [
+        question.model_dump()
+        for question in fakes.agents.brainstorm_result.open_questions
+    ]
+
+    out = request_input(fakes.services, state)
+
+    body = fakes.github.issue_comments[-1].body
+    assert "Which DB should the queue use?" in body
+    assert "Options: Postgres, SQLite" in body
+    assert "Postgres" in body
+    assert "<!-- coder-bee:needs-input -->" in body
+    assert out["comment_url"] == fakes.github.issue_comments[-1].url
+    assert fakes.github.needs_input == [7]
+    assert fakes.github.released == [(7, False)]
+    assert fakes.git.removed == [Path(state["worktree_path"])]
+    assert fakes.claims.read("acme/widgets", 7) is None
+
+
+def test_fail_issue_comments_the_error_and_cleans_up(fakes, state):
+    register_worktree(fakes, state)
+    state["error"] = "RuntimeError: boom"
+
+    out = fail_issue(fakes.services, state)
+
+    body = fakes.github.issue_comments[-1].body
+    assert out["outcome"] == "failed"
+    assert body.startswith("## Agent failed")
+    assert "RuntimeError: boom" in body
+    assert "pytest -q" in body
+    assert fakes.github.failed == [7]
+    assert fakes.github.released == [(7, False)]
+    assert fakes.git.removed == [Path(state["worktree_path"])]
+    assert fakes.claims.read("acme/widgets", 7) is None
+
+
+def test_publish_body_carries_the_required_evidence(fakes, state):
+    out = publish_issue(fakes.services, state)
+
+    body = fakes.github.pr_bodies[-1]
+    assert "Closes #7" in body
+    assert "docs/superpowers/specs/" in body
+    assert "-design.md" in body
+    assert "docs/superpowers/plans/" in body
+    assert "-plan.md" in body
+    assert "`verify_command`: `pytest -q`" in body
+    assert "1 passed" in body
+    assert "deferred approval" in body
+    assert fakes.git.pushes == [state["branch"]]
+    assert fakes.github.reviewed == [7]
+    assert out["pr_url"] == fakes.github.pr_url
+    assert fakes.claims.read("acme/widgets", 7) is None
+
+
+def test_publish_lists_minor_findings_as_non_blocking(fakes, state):
+    minor = Finding(
+        severity="minor",
+        title="Style nit",
+        file="app/oauth.py",
+        line=4,
+        detail="Prefer a shorter variable name.",
+    )
+    state["review"] = ReviewResult(
+        verdict="approve", summary="Sound.", findings=[minor]
+    ).model_dump()
+
+    publish_issue(fakes.services, state)
+
+    body = fakes.github.pr_bodies[-1]
+    assert "## Non-blocking findings" in body
+    assert "Style nit" in body
+    assert "app/oauth.py:4" in body
+
+
+def test_publish_omits_non_blocking_section_without_minor_findings(fakes, state):
+    publish_issue(fakes.services, state)
+
+    assert "Non-blocking findings" not in fakes.github.pr_bodies[-1]
+
+
+def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
+    state["decisions"] = [
+        {
+            "topic": "Database",
+            "chosen": "Postgres",
+            "rationale": "The queue already uses it.",
+            "alternatives": ["SQLite"],
+            "made_without_user_input": True,
+        },
+        {
+            "topic": "Naming",
+            "chosen": "CallbackStore",
+            "rationale": "The user asked for it.",
+            "alternatives": [],
+            "made_without_user_input": False,
+        },
+    ]
+
+    publish_issue(fakes.services, state)
+
+    comment = fakes.github.pr_comments[-1]
+    assert "Postgres" in comment
+    assert "SQLite" not in comment
+    assert "CallbackStore" not in comment
+
+
+def test_publish_posts_no_decisions_comment_without_agent_decisions(fakes, state):
+    state["decisions"] = [
+        {
+            "topic": "Naming",
+            "chosen": "CallbackStore",
+            "rationale": "The user asked for it.",
+            "alternatives": [],
+            "made_without_user_input": False,
+        }
+    ]
+
+    out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "pr"
+    assert fakes.github.pr_comments == []
+
+
+def test_publish_retries_the_decisions_comment(fakes, state):
+    fakes.github.pr_comment_failures = 2
+
+    out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "pr"
+    assert fakes.github.pr_comment_attempts == 3
+    assert len(fakes.github.pr_comments) == 1
+
+
+def test_publish_notes_a_missing_decision_log(fakes, state):
+    fakes.github.fail_pr_comment = True
+
+    publish_issue(fakes.services, state)
+
+    assert fakes.github.pr_comment_attempts == 3
+    assert "decision log" in fakes.github.issue_comments[-1].body
+
+
+def test_publish_refuses_a_remote_branch_without_a_pr(fakes, state):
+    fakes.git.remote_branches.add(state["branch"])
+
+    out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "failed"
+    assert state["branch"] in out["error"]
+    assert "remote branch" in out["error"]
+    assert fakes.git.pushes == []
+    assert fakes.github.created_prs == []
+
+
+def test_existing_pr_does_not_push_or_create(fakes, state):
+    fakes.github.pr_url = "https://github.com/acme/widgets/pull/9"
+
+    out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "pr"
+    assert fakes.git.pushes == []
+    assert fakes.github.created_prs == []
+    assert fakes.github.reviewed == [7]
+    assert fakes.github.pr_comments[-1].startswith(
+        "## Decisions made without user input"
+    )
+
+
+def test_existing_pr_partial_comment_failure_keeps_the_url(fakes, state):
+    fakes.github.pr_url = "https://github.com/acme/widgets/pull/9"
+    fakes.github.fail_pr_comment = True
+
+    out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "partial"
+    assert out["pr_url"].endswith("/9")
+    assert fakes.git.pushes == []

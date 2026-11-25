@@ -164,6 +164,18 @@ class Git:
         )
         return result.returncode == 0
 
+    def remote_branch_exists(self, branch: str) -> bool:
+        """Return whether ``branch`` exists on ``origin``, without fetching."""
+        result = self._run(
+            "ls-remote",
+            "--heads",
+            "origin",
+            f"refs/heads/{branch}",
+            cwd=self.repo_dir,
+            check=False,
+        )
+        return bool(result.stdout.strip())
+
     def branches_with_prefix(self, prefix: str) -> list[str]:
         """Return local branch names starting with ``prefix``, sorted by git."""
         result = self._run(
