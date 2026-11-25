@@ -18,7 +18,7 @@ from coder_bee.state import initial_state
 
 REPO = "acme/widgets"
 ISSUE_URL = f"https://github.com/{REPO}/issues/7"
-BRANCH = "agent/issue-7-fix-oauth-redirect-callback"
+BRANCH = "fix/oauth-redirect-callback"
 
 
 def settled(fakes):
@@ -46,7 +46,7 @@ def test_happy_path_reaches_publish(fakes):
             "title": "Fix OAuth redirect / callback (#7)",
             "branch": BRANCH,
             "base": "main",
-            "labels": [],
+            "labels": ["agent:generated"],
         }
     ]
     assert fakes.git.pushes == [BRANCH]
@@ -56,7 +56,10 @@ def test_happy_path_reaches_publish(fakes):
     assert not Path(result["design_path"]).exists()
     assert not Path(result["plan_path"]).exists()
     assert result["test_evidence"]["returncode"] == 0
-    assert fakes.claims.read(REPO, 7) is None
+    record = fakes.claims.read(REPO, 7)
+    assert record is not None
+    assert record.branch == BRANCH
+    assert record.pr_url == fakes.github.pr_url
 
 
 def test_rerun_after_a_pr_reuses_it_without_implementing_or_failing(fakes):
@@ -76,6 +79,7 @@ def test_rerun_after_a_pr_reuses_it_without_implementing_or_failing(fakes):
     assert fakes.github.failed == []
     assert len(fakes.agents.implemented) == 1
     assert len(fakes.agents.reviews) == 1
+    assert fakes.agents.name_calls == [("", "")]
 
 
 def test_clear_best_questions_become_agent_decisions_on_the_pr(fakes):
@@ -148,7 +152,13 @@ def test_an_exception_in_a_node_routes_to_fail_issue(fakes):
 
 def test_a_remote_branch_without_a_pr_routes_to_failed(fakes):
     settled(fakes)
-    fakes.git.remote_branches.add(BRANCH)
+    create_branch = fakes.git.create_branch
+
+    def create_then_publish_remotely(branch):
+        create_branch(branch)
+        fakes.git.remote_branches.add(branch)
+
+    fakes.git.create_branch = create_then_publish_remotely
 
     result = run_graph(fakes)
 

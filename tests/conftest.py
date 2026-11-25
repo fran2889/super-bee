@@ -206,7 +206,9 @@ class FakeGit:
             )
 
     def branch_name_valid(self, branch: str) -> bool:
-        return bool(branch) and ".." not in branch
+        if not branch or ".." in branch:
+            return False
+        return not any(char in branch for char in " \t~^:")
 
     def remove_worktree(self, path: Path) -> None:
         path = Path(path)

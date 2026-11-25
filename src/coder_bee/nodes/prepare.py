@@ -3,83 +3,80 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from coder_bee.claims import ClaimError, ClaimRecord
 from coder_bee.gitops import slugify
 from coder_bee.services import Services
 from coder_bee.state import GraphState
 
 
 def prepare_worktree(services: Services, state: GraphState) -> dict[str, Any]:
-    """Create a fresh worktree, or reuse the branch of an existing open PR.
+    """Reuse a published PR, or start a detached worktree from the base commit.
 
-    Local branches and registered worktrees from an earlier run are leftovers:
-    when no PR exists they are removed and recreated from the current
-    ``origin/<base_branch>``. When a PR does exist, re-implementing would be
-    wrong, so the run skips straight to publication.
+    A sidecar with an open PR skips implementation. Anything else is a leftover
+    from an earlier run: it is removed and recreated, so a crash restarts clean.
     """
     issue = state["issue"]
     number = issue["number"]
-    slug = slugify(issue["title"])
-    branch = f"agent/issue-{number}-{slug}"
-    prefix = f"agent/issue-{number}-"
-    candidates = _candidate_branches(services, branch, prefix)
+    repo = services.github.repo
+    record = _record(services, repo, number)
 
-    existing_pr_url = None
-    existing_branch = branch
-    for candidate in candidates:
-        pr_url = services.github.pr_for_branch(candidate)
+    if record is not None and record.pr_url and record.branch:
+        pr_url = services.github.pr_for_branch(record.branch)
         if pr_url is not None:
-            existing_pr_url = pr_url
-            existing_branch = candidate
-            break
+            return {"branch": record.branch, "existing_pr_url": pr_url}
 
-    if existing_pr_url is not None:
-        _remove_registered_worktrees(services, prefix, existing_branch)
-        services.git.prune()
-        return {
-            "branch": existing_branch,
-            "existing_pr_url": existing_pr_url,
-        }
-
-    _remove_registered_worktrees(services, prefix, branch)
-    for stale in candidates:
-        services.git.delete_branch(stale)
+    _remove_recorded(services, record)
+    _remove_issue_worktrees(services, number)
     services.git.prune()
 
     base_sha = services.git.resolve_base(services.config.base_branch)
-    path = Path(services.worktree_root) / f"issue-{number}-{slug}"
-    worktree = services.git.add_worktree(path, branch, base_sha)
+    path = Path(services.worktree_root) / f"issue-{number}-{slugify(issue['title'])}"
+    worktree = services.git.add_worktree(path, None, base_sha)
     return {
-        "branch": worktree.branch,
+        "branch": "",
         "worktree_path": str(worktree.path),
         "worktree_base_sha": worktree.base_sha,
         "existing_pr_url": None,
     }
 
 
-def _candidate_branches(services: Services, branch: str, prefix: str) -> list[str]:
-    """Return the deterministic branch plus every local issue branch, unique."""
-    branches = [branch, *services.git.branches_with_prefix(prefix)]
-    for worktree in services.git.list_worktrees():
-        current = worktree.branch
-        if current and current.startswith(prefix):
-            branches.append(current)
-    return list(dict.fromkeys(branches))
+def _record(services: Services, repo: str, number: int) -> ClaimRecord | None:
+    try:
+        return services.claim_store.read(repo, number)
+    except ClaimError:
+        return None
 
 
-def _remove_registered_worktrees(services: Services, prefix: str, branch: str) -> None:
-    """Remove every registered worktree belonging to this issue."""
+def _remove_recorded(services: Services, record: ClaimRecord | None) -> None:
+    if record is None:
+        return
+    if record.worktree:
+        target = Path(record.worktree).resolve()
+        for worktree in services.git.list_worktrees():
+            if worktree.path.resolve() == services.git.repo_dir.resolve():
+                continue
+            if worktree.path.resolve() == target:
+                services.git.remove_worktree(worktree.path)
+                break
+    if record.branch:
+        services.git.delete_branch(record.branch)
+
+
+def _remove_issue_worktrees(services: Services, number: int) -> None:
+    prefix = f"issue-{number}-"
     for worktree in services.git.list_worktrees():
-        current = worktree.branch
-        if current == branch or (current and current.startswith(prefix)):
+        if worktree.path.resolve() == services.git.repo_dir.resolve():
+            continue
+        if worktree.path.name.startswith(prefix):
             services.git.remove_worktree(worktree.path)
 
 
-def route_after_prepare(state: GraphState) -> str:
-    """Skip implementation when an existing PR already contains the work."""
+def route_after_prepare(state: GraphState) -> Literal["publish", "name", "failed"]:
+    """Skip implementation when a published PR is still open; otherwise name it."""
     if state.get("error"):
         return "failed"
     if state.get("existing_pr_url"):
         return "publish"
-    return "brainstorm"
+    return "name"

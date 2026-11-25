@@ -411,7 +411,9 @@ def test_publish_body_carries_the_required_evidence(fakes, state):
     assert fakes.git.pushes == [state["branch"]]
     assert fakes.github.reviewed == [7]
     assert out["pr_url"] == fakes.github.pr_url
-    assert fakes.claims.read("acme/widgets", 7) is None
+    record = fakes.claims.read("acme/widgets", 7)
+    assert record is not None
+    assert record.pr_url == fakes.github.pr_url
 
 
 def test_publish_lists_minor_findings_as_non_blocking(fakes, state):

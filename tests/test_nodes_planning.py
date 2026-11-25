@@ -15,10 +15,16 @@ from coder_bee.nodes._common import issue_from_state
 from coder_bee.nodes.brainstorm import brainstorm_issue
 from coder_bee.nodes.claim import claim_issue
 from coder_bee.nodes.design import write_design
+from coder_bee.nodes.name import name_branch
 from coder_bee.nodes.plan import write_plan
-from coder_bee.nodes.prepare import prepare_worktree
+from coder_bee.nodes.prepare import prepare_worktree, route_after_prepare
 from coder_bee.nodes.resolve import resolve_issue
+from coder_bee.schemas import NameResult
 from coder_bee.state import initial_state
+
+REPO = "acme/widgets"
+ISSUE_NUMBER = 7
+ISSUE_SLUG = "fix-oauth-redirect-callback"
 
 
 def test_initial_state_sets_the_documented_defaults():
@@ -96,17 +102,16 @@ def test_claim_preserves_a_published_record(fakes, state):
     )
 
 
-def test_prepare_worktree_derives_branch_and_path_from_the_title(fakes, state):
-    out = prepare_worktree(fakes.services, state)
+def test_prepare_starts_a_detached_worktree(fakes, state):
+    result = prepare_worktree(fakes.services, state)
 
-    assert out["branch"] == "agent/issue-7-fix-oauth-redirect-callback"
-    assert Path(out["worktree_path"]).name == "issue-7-fix-oauth-redirect-callback"
-    assert Path(out["worktree_path"]).parent == fakes.services.worktree_root
-    assert Path(out["worktree_path"]).is_dir()
-    assert out["worktree_base_sha"] == "0123456789abcdef0123456789abcdef01234567"
+    assert result["branch"] == ""
+    assert result["worktree_path"].endswith(f"issue-{ISSUE_NUMBER}-{ISSUE_SLUG}")
+    assert fakes.git.worktrees[-1].branch is None
+    assert route_after_prepare(result) == "name"
 
 
-def test_prepare_worktree_resolves_the_base_from_origin(fakes, state):
+def test_prepare_resolves_the_base_from_origin(fakes, state):
     fakes.git.base_shas.append("fresh-sha")
 
     out = prepare_worktree(fakes.services, state)
@@ -116,29 +121,87 @@ def test_prepare_worktree_resolves_the_base_from_origin(fakes, state):
     assert fakes.git.heads == []
 
 
-def test_prepare_worktree_replaces_a_stale_worktree_and_branch(fakes, state):
-    path = Path(state["worktree_path"])
-    fakes.git.worktrees.append(WorktreeRef(path, state["branch"]))
-    fakes.git.branches.add(state["branch"])
+def test_prepare_reuses_a_published_record(fakes, state):
+    fakes.claims.write(
+        REPO,
+        ClaimRecord(ISSUE_NUMBER, "queue", "fix/callback", "", "https://x/pull/1"),
+    )
+    fakes.github.pr_url = "https://x/pull/1"
 
-    out = prepare_worktree(fakes.services, state)
+    result = prepare_worktree(fakes.services, state)
 
-    assert path in fakes.git.removed
-    assert out["branch"] == state["branch"]
-    assert Path(out["worktree_path"]).is_dir()
-    assert [entry.branch for entry in fakes.git.worktrees].count(state["branch"]) == 1
+    assert result == {"branch": "fix/callback", "existing_pr_url": "https://x/pull/1"}
 
 
-def test_prepare_worktree_reuses_an_existing_pr_without_touching_git(fakes, state):
-    pr_url = "https://github.com/acme/widgets/pull/9"
-    fakes.github.pr_url = pr_url
+def test_prepare_starts_fresh_when_the_recorded_pr_is_gone(fakes, state):
+    fakes.claims.write(
+        REPO,
+        ClaimRecord(ISSUE_NUMBER, "queue", "fix/callback", "", "https://x/pull/1"),
+    )
+    fakes.github.pr_url = None
 
-    out = prepare_worktree(fakes.services, state)
+    result = prepare_worktree(fakes.services, state)
 
-    assert out["existing_pr_url"] == pr_url
-    assert out["branch"] == state["branch"]
-    assert fakes.git.worktrees == [WorktreeRef(fakes.git.repo_dir, None)]
-    assert fakes.git.removed == []
+    assert result["branch"] == ""
+    assert result["existing_pr_url"] is None
+
+
+def test_prepare_removes_a_crashed_run_and_starts_detached(fakes, state):
+    stale = fakes.services.worktree_root / f"issue-{ISSUE_NUMBER}-old"
+    fakes.git.worktrees.append(WorktreeRef(stale, "fix/old"))
+    fakes.git.branches.add("fix/old")
+    fakes.claims.write(
+        REPO, ClaimRecord(ISSUE_NUMBER, "queue", "fix/old", str(stale), "")
+    )
+    fakes.github.pr_url = None
+
+    result = prepare_worktree(fakes.services, state)
+
+    assert stale in fakes.git.removed
+    assert "fix/old" not in fakes.git.branches
+    assert result["branch"] == ""
+
+
+def test_name_creates_the_agent_branch_and_records_it(fakes, state):
+    state["branch"] = ""
+    out = name_branch(fakes.services, state)
+
+    assert out == {"branch": "fix/oauth-redirect-callback"}
+    assert "fix/oauth-redirect-callback" in fakes.git.branches
+    record = fakes.claims.read(REPO, ISSUE_NUMBER)
+    assert record is not None
+    assert record.branch == "fix/oauth-redirect-callback"
+    assert record.worktree == state["worktree_path"]
+
+
+def test_name_retries_with_the_rejection_reason(fakes, state):
+    state["branch"] = ""
+    fakes.git.remote_branches.add("fix/taken")
+    fakes.agents.name_result = NameResult(branch="fix/taken", rationale="first")
+    calls = []
+
+    def name(ctx, previous="", reason=""):
+        calls.append((previous, reason))
+        if len(calls) == 1:
+            return NameResult(branch="fix/taken", rationale="first")
+        return NameResult(branch="fix/callback", rationale="second")
+
+    fakes.agents.name = name
+
+    out = name_branch(fakes.services, state)
+
+    assert out == {"branch": "fix/callback"}
+    assert calls[1][0] == "fix/taken"
+    assert "already exists" in calls[1][1]
+
+
+def test_name_falls_back_after_two_rejections(fakes, state):
+    state["branch"] = ""
+    fakes.agents.name_result = NameResult(branch="", rationale="bad")
+
+    out = name_branch(fakes.services, state)
+
+    assert out == {"branch": f"agent/issue-{ISSUE_NUMBER}-{ISSUE_SLUG}"}
 
 
 def test_blocking_question_routes_to_input(fakes, state):

@@ -31,6 +31,7 @@ from coder_bee.nodes.claim import claim_issue
 from coder_bee.nodes.design import write_design
 from coder_bee.nodes.fail import fail_issue
 from coder_bee.nodes.implement import implement_issue
+from coder_bee.nodes.name import name_branch
 from coder_bee.nodes.needs_input import request_input
 from coder_bee.nodes.plan import write_plan
 from coder_bee.nodes.prepare import prepare_worktree, route_after_prepare
@@ -102,6 +103,9 @@ def build_graph(
         _logged("prepare", _guard("prepare", partial(prepare_worktree, services))),
     )
     builder.add_node(
+        "name", _logged("name", _guard("name", partial(name_branch, services)))
+    )
+    builder.add_node(
         "brainstorm",
         _logged(
             "brainstorm", _guard("brainstorm", partial(brainstorm_issue, services))
@@ -143,8 +147,9 @@ def build_graph(
     builder.add_conditional_edges(
         "prepare",
         route_after_prepare,
-        {"publish": "publish", "brainstorm": "brainstorm", "failed": "failed"},
+        {"publish": "publish", "name": "name", "failed": "failed"},
     )
+    _forward(builder, "name", "brainstorm")
     builder.add_conditional_edges(
         "brainstorm",
         route_after_brainstorm,

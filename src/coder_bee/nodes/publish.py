@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from coder_bee.claims import ClaimRecord
 from coder_bee.errors import CoderBeeError
 from coder_bee.github import DECISIONS_MARKER, PARTIAL_MARKER
 from coder_bee.nodes._common import minor_findings, review_from_state
@@ -41,6 +42,7 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
             body=_pr_body(services, state),
             branch=branch,
             base=services.config.base_branch,
+            labels=(services.config.labels.generated,),
         )
 
     services.github.mark_review(number, services.config.labels)
@@ -50,12 +52,31 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
         comment_url = _post_decisions(services, state, pr_url, decisions)
         if comment_url is None:
             _remove_published_worktree(services, state)
-            services.claim_store.remove(services.github.repo, number)
+            _record_pr(services, state, pr_url)
             return {"outcome": "partial", "pr_url": pr_url, "comment_url": None}
 
     _remove_published_worktree(services, state)
-    services.claim_store.remove(services.github.repo, number)
+    _record_pr(services, state, pr_url)
     return {"outcome": "pr", "pr_url": pr_url, "comment_url": comment_url}
+
+
+def _record_pr(services: Services, state: GraphState, pr_url: str) -> None:
+    number = state["issue"]["number"]
+    repo = services.github.repo
+    try:
+        existing = services.claim_store.read(repo, number)
+    except CoderBeeError:
+        existing = None
+    services.claim_store.write(
+        repo,
+        ClaimRecord(
+            issue=number,
+            source=existing.source if existing else state["claim_source"],
+            branch=state.get("branch", ""),
+            worktree=state.get("worktree_path", ""),
+            pr_url=pr_url,
+        ),
+    )
 
 
 def _remove_published_worktree(services: Services, state: GraphState) -> None:
