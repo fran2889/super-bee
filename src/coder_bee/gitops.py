@@ -29,6 +29,14 @@ class GitError(CoderBeeError):
     """Raised when a base checkout cannot be used."""
 
 
+class RepoPathError(GitError):
+    """Raised when the configured ``repo_path`` is unusable.
+
+    These failures describe invalid input, so the CLI reports them like any
+    other configuration error instead of as a runtime failure.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class Worktree:
     """An issue worktree checked out on a new branch."""
@@ -77,21 +85,21 @@ def prepare_checkout(
     if repo_path is not None:
         repo_dir = Path(repo_path).expanduser()
         if not repo_dir.exists():
-            raise GitError(f"repo_path {repo_dir} does not exist")
+            raise RepoPathError(f"repo_path {repo_dir} does not exist")
         if not repo_dir.is_dir():
-            raise GitError(f"repo_path {repo_dir} is not a directory")
+            raise RepoPathError(f"repo_path {repo_dir} is not a directory")
         status = runner.run(("git", "status", "--porcelain"), cwd=repo_dir, check=False)
         if status.returncode != 0:
-            raise GitError(f"repo_path {repo_dir} is not a git repository")
+            raise RepoPathError(f"repo_path {repo_dir} is not a git repository")
         if status.stdout.strip():
-            raise GitError(
+            raise RepoPathError(
                 f"repo_path {repo_dir} is not clean; commit or stash changes first"
             )
         checkout = Git(repo_dir, runner)
         origin = checkout.origin_url()
         slug = _remote_slug(origin)
         if slug is None or slug.lower() != spec.slug.lower():
-            raise GitError(
+            raise RepoPathError(
                 f"repo_path {repo_dir} has origin {origin!r}, expected {spec.slug}"
             )
         checkout.fetch()
@@ -139,7 +147,7 @@ class Git:
         )
         url = result.stdout.strip()
         if result.returncode != 0 or not url:
-            raise GitError(
+            raise RepoPathError(
                 f"{self.repo_dir} has no usable origin remote; "
                 "point repo_path at a clone of the target repository"
             )

@@ -17,7 +17,8 @@ from coder_bee.batch import IssueResult
 from coder_bee.claims import ClaimRecord, ClaimStore
 from coder_bee.commands import SubprocessRunner
 from coder_bee.config import ResolvedConfig
-from coder_bee.github import IssueSummary
+from coder_bee.errors import CoderBeeError
+from coder_bee.github import GitHub, IssueSummary
 from coder_bee.gitops import Git
 from coder_bee.recovery import repo_lock
 from coder_bee.targets import IssueSpec, RepoSpec
@@ -240,6 +241,165 @@ def test_missing_repo_path_is_a_clear_exit_two(capsys, monkeypatch, tmp_path):
     assert rc == 2
     assert "does not exist" in err
     assert "Traceback" not in err
+
+
+# --- invalid input on mutating runs ---------------------------------------------
+
+
+def test_mutating_run_with_invalid_global_config_exits_two(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    global_config = tmp_path / "bad-global.yml"
+    global_config.write_text("default_agent: [\n")
+    repo_config = write_repo_config(tmp_path, repo)
+
+    rc = cli.run(
+        [
+            ISSUE_URL,
+            "--config",
+            str(repo_config),
+            "--global-config",
+            str(global_config),
+        ]
+    )
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "invalid YAML" in err
+    assert "Traceback" not in err
+
+
+def test_mutating_run_with_unreadable_global_config_exits_two(
+    capsys, monkeypatch, tmp_path
+):
+    write_global_config(tmp_path, monkeypatch)
+    missing = tmp_path / "missing-global.yml"
+
+    rc = cli.run([ISSUE_URL, "--global-config", str(missing)])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "cannot read config file" in err
+    assert "Traceback" not in err
+
+
+def test_mutating_run_without_a_verify_candidate_exits_two(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    (repo / "pyproject.toml").unlink()
+    (repo / "uv.lock").unlink()
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "no test signal")
+    git(repo, "push", "origin", "main")
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    monkeypatch.setattr(
+        cli,
+        "prepare_checkout",
+        lambda *args, **kwargs: Git(repo, SubprocessRunner()),
+    )
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config)])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "no verify command detected" in err
+    assert "Traceback" not in err
+
+
+def test_mutating_run_with_an_ambiguous_verify_command_exits_two(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    (repo / "package.json").write_text('{"scripts": {"test": "node test.js"}}')
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "second verify signal")
+    git(repo, "push", "origin", "main")
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    monkeypatch.setattr(
+        cli,
+        "prepare_checkout",
+        lambda *args, **kwargs: Git(repo, SubprocessRunner()),
+    )
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config)])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "ambiguous verify command" in err
+    assert "Traceback" not in err
+
+
+def test_mutating_run_with_a_missing_repo_path_exits_two(capsys, monkeypatch, tmp_path):
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = tmp_path / "repo.yml"
+    repo_config.write_text(f"repo_path: {tmp_path / 'missing'}\n")
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config)])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "does not exist" in err
+    assert "Traceback" not in err
+
+
+def test_mutating_run_with_a_mismatched_origin_exits_two(capsys, monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    git(repo, "remote", "set-url", "origin", "https://github.com/other/project.git")
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config)])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "expected acme/widgets" in err
+    assert "Traceback" not in err
+
+
+def test_a_runtime_failure_on_a_mutating_run_exits_one(capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(cli, "_resolve", lambda args, target: resolution_for(tmp_path))
+
+    def fail(_resolution, _stop):
+        raise CoderBeeError("runtime boom")
+
+    monkeypatch.setattr(cli, "_run", fail)
+
+    rc = cli.run([REPO])
+
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "runtime boom" in err
+
+
+def test_repository_dry_run_reports_a_missing_gh(capsys, monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "prepare_checkout",
+        lambda *args, **kwargs: Git(repo, SubprocessRunner()),
+    )
+
+    class MissingGhRunner:
+        def run(self, argv, **kwargs):
+            raise FileNotFoundError("gh")
+
+    monkeypatch.setattr(
+        cli, "GitHub", lambda slug, runner: GitHub(slug, MissingGhRunner())
+    )
+
+    rc = cli.run([REPO, "--dry-run"])
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "ready_issues=unavailable reason=" in out
+    assert "gh" in out
 
 
 def test_dry_run_permits_a_custom_verify_command_by_its_prefix(

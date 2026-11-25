@@ -29,6 +29,7 @@ from coder_bee.batch import IssueResult, run_batch
 from coder_bee.claims import ClaimError, ClaimSource, ClaimStore
 from coder_bee.commands import CommandRunner, SubprocessRunner
 from coder_bee.config import (
+    ConfigError,
     GlobalConfig,
     RepoConfig,
     ResolvedConfig,
@@ -39,14 +40,14 @@ from coder_bee.config import (
 )
 from coder_bee.errors import CoderBeeError, InputError
 from coder_bee.github import GitHub, IssueSummary
-from coder_bee.gitops import Git, GitError, prepare_checkout
+from coder_bee.gitops import Git, RepoPathError, prepare_checkout
 from coder_bee.graph import build_graph
 from coder_bee.recovery import LockHeld, cleanup_issue, reconcile, repo_lock
 from coder_bee.services import Services
 from coder_bee.state import initial_state
 from coder_bee.targets import IssueSpec, RepoSpec, Target, parse_target
 from coder_bee.tools import CommandPolicy
-from coder_bee.verify import VerifyCommand, resolve_verify_command
+from coder_bee.verify import VerifyCommand, VerifyError, resolve_verify_command
 
 _CODER_BEE_DIR = "coder-bee"
 _DETECTION_FILES = (
@@ -79,8 +80,9 @@ def run(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code.
 
     Exit codes: ``0`` for success, ``1`` when any issue failed or was partial,
-    ``2`` for invalid input or a held repository lock, and ``130``/``143``
-    after a handled SIGINT/SIGTERM.
+    ``2`` for invalid input or configuration (including an unresolvable verify
+    command or unusable ``repo_path``) or a held repository lock, and
+    ``130``/``143`` after a handled SIGINT/SIGTERM.
     """
     _load_environment()
     parser = _parser()
@@ -125,6 +127,9 @@ def run(argv: Sequence[str] | None = None) -> int:
             with _signal_handlers() as (stop, received):
                 code = _run(resolution, stop)
     except LockHeld as exc:
+        _report(exc)
+        return 2
+    except (InputError, ConfigError, VerifyError, RepoPathError) as exc:
         _report(exc)
         return 2
     except (ValueError, CoderBeeError) as exc:
@@ -361,9 +366,9 @@ def _base_checkout(
     if allow_dirty and repo_path is not None:
         repo_dir = Path(repo_path).expanduser()
         if not repo_dir.exists():
-            raise GitError(f"repo_path {repo_dir} does not exist")
+            raise RepoPathError(f"repo_path {repo_dir} does not exist")
         if not (repo_dir / ".git").exists():
-            raise GitError(f"repo_path {repo_dir} is not a git repository")
+            raise RepoPathError(f"repo_path {repo_dir} is not a git repository")
         return Git(repo_dir, runner)
     return prepare_checkout(
         repo,
@@ -612,7 +617,7 @@ def _print_dry_run_ready(resolution: _Resolution) -> None:
     github = GitHub(resolution.repo.slug, resolution.runner)
     try:
         summaries = github.list_ready(resolution.config.labels.ready)
-    except CoderBeeError as exc:
+    except (CoderBeeError, OSError) as exc:
         print(f"ready_issues=unavailable reason={exc}")
         return
     for summary in summaries:

@@ -238,9 +238,10 @@ Claiming clears `agent:ready`, `agent:needs-input`, `agent:failed`, and
 
 Rerunning an issue whose open PR already exists is safe: coder-bee does not
 brainstorm or implement again, does not push, and does not open a second PR. It
-reuses the PR, ensures the decisions comment, removes the worktree, keeps the
-branch, and ends `outcome=pr`. A stale local worktree or branch with no PR is
-removed and recreated from the current `origin/<base_branch>`.
+reuses the PR, removes the worktree, keeps the branch, and ends `outcome=pr`.
+The decision log is not regenerated on this path, so a prior `partial` decision
+log is not repaired. A stale local worktree or branch with no PR is removed and
+recreated from the current `origin/<base_branch>`.
 
 Cleanup removes only worktrees git has registered, deletes a local branch only
 when no open PR exists, and never deletes or force-pushes a remote branch. After
