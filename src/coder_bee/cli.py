@@ -43,7 +43,13 @@ from coder_bee.errors import CoderBeeError, InputError
 from coder_bee.github import GitHub, IssueSummary
 from coder_bee.gitops import Git, RepoPathError, prepare_checkout
 from coder_bee.graph import build_graph
-from coder_bee.recovery import LockHeld, cleanup_issue, reconcile, repo_lock
+from coder_bee.recovery import (
+    LockHeld,
+    cleanup_issue,
+    reconcile,
+    repo_lock,
+    sidecar_is_published,
+)
 from coder_bee.services import Services
 from coder_bee.state import initial_state
 from coder_bee.targets import IssueSpec, RepoSpec, Target, parse_target
@@ -565,6 +571,8 @@ def _cleanup_remaining(
                 claim,
                 requeue=claim.source == "queue",
             )
+            if sidecar_is_published(github, claim):
+                continue
             claims.remove(resolution.repo.slug, number)
         except CoderBeeError:
             continue

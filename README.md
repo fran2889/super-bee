@@ -83,6 +83,7 @@ labels:
   needs_input: agent:needs-input
   review: agent:review
   failed: agent:failed
+  generated: agent:generated
 ```
 
 `workers` resolves as `--workers` → `CODER_BEE_WORKERS` → repo `workers` →
@@ -241,7 +242,7 @@ All state is local. Under `$XDG_DATA_HOME/coder-bee` (default
 | Path | Contents |
 | --- | --- |
 | `workspaces/<owner>__<repo>/repo` | Cached clone (or the configured `repo_path`) and per-issue worktrees. |
-| `claims/<owner>__<repo>/<issue>.json` | Why an issue is in progress: queue or explicit. |
+| `claims/<owner>__<repo>/<issue>.json` | The run record: claim source, branch, worktree, and PR URL. It persists after a successful publication. |
 | `locks/<owner>__<repo>.lock` | Repository `flock`; a second local invocation exits 2. |
 | `checkpoints.sqlite` | LangGraph checkpoints, one thread per issue. |
 
@@ -267,7 +268,8 @@ branch with no PR is removed and recreated from the current
 Cleanup removes only worktrees git has registered, deletes a local branch only
 when no open PR exists, and never deletes or force-pushes a remote branch. After
 a successful or partial publication the worktree is removed and the branch is
-kept.
+kept. The claim sidecar becomes the run record and persists, with the branch and
+PR URL, until the issue is closed.
 
 Ctrl-C and SIGTERM are handled by **not cancelling in-flight work**. coder-bee
 stops submitting new issues, waits for active model calls and subprocesses to

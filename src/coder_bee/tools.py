@@ -184,11 +184,14 @@ def make_open_pull_request_tool(
     branch: str,
     base: str,
     labels: Sequence[str],
+    on_created: Callable[[str], None] | None = None,
 ) -> StructuredTool:
     """Return a tool that opens the pull request for ``branch``.
 
     The tool validates nothing about the title or body: those follow the
-    repository's guidance, which the agent reads.
+    repository's guidance, which the agent reads. ``on_created`` receives the
+    URL as soon as creation succeeds, so the harness can record it before any
+    later step can fail.
     """
 
     @tool
@@ -200,7 +203,7 @@ def make_open_pull_request_tool(
         caller can correct and retry.
         """
         try:
-            return github.create_pr(
+            url = github.create_pr(
                 title=title,
                 body=body,
                 branch=branch,
@@ -209,6 +212,9 @@ def make_open_pull_request_tool(
             )
         except CoderBeeError as exc:
             return f"error: {exc}"
+        if on_created is not None:
+            on_created(url)
+        return url
 
     return open_pull_request
 

@@ -336,15 +336,30 @@ unfinished.
 """
 
 
-def publish_prompt(issue: Issue, instructions: str = "") -> str:
+def publish_prompt(
+    issue: Issue,
+    instructions: str = "",
+    *,
+    branch: str,
+    base: str,
+) -> str:
     """Build the prompt for the publication phase."""
     return f"""# Open the pull request: {issue.title}
 
 You are the coder-bee publication agent. Follow
 `/skills/finishing-a-development-branch/SKILL.md`, Option 2. The harness has
-already completed the skill's earlier steps: the tests passed, the base branch
-is known, and the environment is detected. The human partner has chosen
+already completed the skill's earlier steps: the tests passed, the branch and
+base are known, and the environment is detected. The human partner has chosen
 Option 2. Do not ask; open the pull request.
+
+## Branch and base
+
+- Branch: `{branch}`
+- Base branch: `{base}`
+
+Match the title's type to the branch: when the repository uses typed branch
+names, the title should describe the same kind of change as the branch's
+prefix.
 
 Before writing, read the repository's own guidance in the worktree: `AGENTS.md`,
 `CONTRIBUTING.md`, and the pull request template under `.github/`. Follow what
@@ -358,6 +373,9 @@ style helps. Do not copy a plan, design, or review into the body.
 
 - Write the title and body yourself; the harness adds no text and validates
   nothing.
+- Reference issue #{issue.number} in the body with the closing keyword the
+  repository's template or conventions use, so merging the pull request closes
+  it.
 - Call `open_pull_request(title, body)` when they are ready. If it returns an
   `error:`, correct the cause and call it again.
 - Do not merge, do not delete the branch, do not remove the worktree, and do

@@ -22,7 +22,7 @@ def prepare_worktree(services: Services, state: GraphState) -> dict[str, Any]:
     repo = services.github.repo
     record = _record(services, repo, number)
 
-    if record is not None and record.pr_url and record.branch:
+    if record is not None and record.branch:
         pr_url = services.github.pr_for_branch(record.branch)
         if pr_url is not None:
             return {"branch": record.branch, "existing_pr_url": pr_url}

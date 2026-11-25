@@ -21,8 +21,10 @@ _COMMENT_ATTEMPTS = 3
 def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
     """Push the branch, let the agent open the PR, then post the evidence.
 
-    An existing PR is reused. The claim record keeps the PR URL so a re-run
-    finds it without a deterministic branch name.
+    An existing PR is reused. A remote branch without an open pull request is
+    refused rather than overwritten. The claim record keeps the PR URL as soon
+    as creation succeeds, so a re-run finds it without a deterministic branch
+    name.
     """
     number = state["issue"]["number"]
     branch = state["branch"]
@@ -45,12 +47,18 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
                 branch=branch,
                 base=services.config.base_branch,
                 labels=(labels.generated,),
+                on_created=lambda url: _record_pr(services, state, url),
             ),
             make_recent_pull_requests_tool(
                 services.github, exclude_labels=(labels.generated,)
             ),
         ]
-        final = services.agents.publish(agent_context(services, state), tools)
+        final = services.agents.publish(
+            agent_context(services, state),
+            tools,
+            branch=branch,
+            base=services.config.base_branch,
+        )
         pr_url = services.github.pr_for_branch(branch)
         if pr_url is None:
             return {
@@ -61,6 +69,7 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
                 ),
             }
 
+    _record_pr(services, state, pr_url)
     services.github.mark_review(number, services.config.labels)
     body = _evidence_comment(state)
     comment_url = None
@@ -78,7 +87,6 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
         if not posted:
             _note_missing_evidence(services, state)
 
-    _record_pr(services, state, pr_url)
     _remove_published_worktree(services, state)
     return {
         "outcome": "partial" if body is not None and not posted else "pr",
@@ -96,8 +104,10 @@ def _evidence_comment(state: GraphState) -> str | None:
             "## Verification",
             "",
             f"- `verify_command`: `{evidence.get('command', '')}`",
-            f"- Result: {'passed' if evidence.get('returncode') == 0 else 'failed'} "
-            f"(exit code {evidence.get('returncode', '')})",
+            (
+                f"- Result: {'passed' if evidence.get('returncode') == 0 else 'failed'} "
+                f"(exit code {evidence.get('returncode', '')})"
+            ),
         ]
         if output:
             block += ["", _fenced(output)]
@@ -139,7 +149,7 @@ def _record_pr(services: Services, state: GraphState, pr_url: str) -> None:
             issue=number,
             source=existing.source if existing else state["claim_source"],
             branch=state.get("branch", ""),
-            worktree=state.get("worktree_path", ""),
+            worktree="",
             pr_url=pr_url,
         ),
     )

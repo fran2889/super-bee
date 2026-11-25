@@ -128,6 +128,8 @@ def test_create_branch_starts_at_the_worktree_head(tmp_path):
 
     assert g.head() == base
     assert g.branch_exists("fix/callback")
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert git(tmp_path / "wt", "rev-parse", "--abbrev-ref", "HEAD") == "fix/callback"
 
 
 def test_branch_name_valid_rejects_bad_refs(tmp_path):

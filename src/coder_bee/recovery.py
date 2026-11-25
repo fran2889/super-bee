@@ -94,6 +94,21 @@ def cleanup_issue(
     github.release(issue, labels, requeue=requeue)
 
 
+def sidecar_is_published(github: GitHub, claim: ClaimRecord | None) -> bool:
+    """Return whether a sidecar already owns a pull request.
+
+    The recorded URL is authoritative; otherwise the branch is probed so a
+    crash between creation and recording still keeps the link.
+    """
+    if claim is None:
+        return False
+    if claim.pr_url:
+        return True
+    if claim.branch:
+        return github.pr_for_branch(claim.branch) is not None
+    return False
+
+
 def reconcile(
     *,
     github: GitHub,
@@ -121,7 +136,8 @@ def reconcile(
             claim,
             requeue=claim is not None and claim.source == "queue",
         )
-        claims.remove(github.repo, issue)
+        if not sidecar_is_published(github, claim):
+            claims.remove(github.repo, issue)
         reconciled.append(issue)
     return reconciled
 

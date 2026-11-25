@@ -88,6 +88,7 @@ class FakeGitHub:
         self.created_prs: list[dict[str, object]] = []
         self.pr_url: str | None = None
         self.recent_pulls: list[PullRequestSummary] = []
+        self.recent_pull_labels: dict[int, tuple[str, ...]] = {}
         self.fail_pr_comment = False
         self.pr_comment_failures = 0
         self.fail_issue_comment = False
@@ -153,7 +154,16 @@ class FakeGitHub:
         return self.pr_url
 
     def recent_merged_pulls(self, limit, *, exclude_labels=()):
-        return [pull for pull in self.recent_pulls][:limit]
+        excluded = set(exclude_labels)
+        pulls = []
+        for pull in self.recent_pulls:
+            labels = self.recent_pull_labels.get(pull.number, ())
+            if excluded.intersection(labels):
+                continue
+            pulls.append(pull)
+            if len(pulls) == limit:
+                break
+        return pulls
 
 
 class FakeGit:
@@ -202,7 +212,9 @@ class FakeGit:
         self.branches.add(branch)
         if self._worktree is not None:
             self._worktree = Worktree(
-                path=self._worktree.path, branch=branch, base_sha=self._worktree.base_sha
+                path=self._worktree.path,
+                branch=branch,
+                base_sha=self._worktree.base_sha,
             )
 
     def branch_name_valid(self, branch: str) -> bool:
@@ -307,7 +319,7 @@ class FakeAgents:
         self.name_calls.append((previous, reason))
         return self.name_result
 
-    def publish(self, ctx, tools):
+    def publish(self, ctx, tools, *, branch, base):
         self.calls.append(("publish", ctx))
         self.publish_tools = list(tools)
         if self.publish_opens_pr:

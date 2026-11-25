@@ -248,13 +248,33 @@ def test_publish_prompt_pre_answers_the_skill_and_forbids_cleanup():
         comments=(),
     )
 
-    prompt = prompts.publish_prompt(issue)
+    prompt = prompts.publish_prompt(issue, branch="fix/oauth-callback", base="main")
 
     assert "finishing-a-development-branch" in prompt
     assert "Option 2" in prompt
     assert "do not merge" in prompt.lower()
     assert "do not delete the branch" in prompt.lower()
     assert "open_pull_request" in prompt
+
+
+def test_publish_prompt_names_the_branch_and_base_and_closes_the_issue():
+    issue = Issue(
+        number=7,
+        title="Fix OAuth redirect",
+        body="Sessions drop on return.",
+        url="https://github.com/acme/widgets/issues/7",
+        state="OPEN",
+        labels=("bug",),
+        comments=(),
+    )
+
+    prompt = prompts.publish_prompt(issue, branch="fix/oauth-callback", base="develop")
+
+    assert "`fix/oauth-callback`" in prompt
+    assert "`develop`" in prompt
+    assert "match the title's type to the branch" in prompt.lower()
+    assert "closing keyword" in prompt
+    assert "#7" in prompt
 
 
 def test_name_prompt_points_at_repository_guidance_and_carries_a_rejection():

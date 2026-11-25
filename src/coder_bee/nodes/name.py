@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from coder_bee.claims import ClaimError, ClaimRecord
+from coder_bee.errors import CoderBeeError
 from coder_bee.gitops import slugify
 from coder_bee.nodes._common import agent_context
 from coder_bee.services import Services
@@ -38,14 +39,28 @@ def name_branch(services: Services, state: GraphState) -> dict[str, Any]:
             return {"branch": branch}
         previous = branch
 
-    fallback = f"agent/issue-{number}-{slugify(state['issue']['title'])}"
-    services.git.delete_branch(fallback)
+    fallback = _fallback_branch(services, number, slugify(state["issue"]["title"]))
     services.git.create_branch(fallback)
     _record(services, state, fallback)
     logger.warning(
         "issue=%s naming fell back to %s after two rejections", number, fallback
     )
     return {"branch": fallback}
+
+
+def _fallback_branch(services: Services, number: int, slug: str) -> str:
+    """Return a free branch in coder-bee's namespace, or fail clearly."""
+    base = f"agent/issue-{number}-{slug}"
+    for candidate in [base, *(f"{base}-{suffix}" for suffix in range(2, 10))]:
+        if services.git.branch_exists(candidate):
+            continue
+        if services.git.remote_branch_exists(candidate):
+            continue
+        return candidate
+    raise CoderBeeError(
+        f"naming fell back to {base}, but that name and its -2 through -9 "
+        "suffixes already exist locally or on origin"
+    )
 
 
 def _rejection(services: Services, branch: str) -> str | None:

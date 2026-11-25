@@ -590,6 +590,21 @@ def test_recent_merged_pulls_excludes_generated_and_overfetches():
     assert "--limit" in r.calls[0]
 
 
+def test_recent_merged_pulls_skips_malformed_items_and_truncates_bodies():
+    payload = json.dumps(
+        [
+            {"number": "9", "title": "bad number", "body": "", "labels": []},
+            {"number": 8, "title": "bad labels", "body": "", "labels": "oops"},
+            {"number": 7, "title": "long", "body": "x" * 4001, "labels": []},
+        ]
+    )
+
+    pulls = GitHub("acme/widgets", FakeRunner([payload])).recent_merged_pulls(5)
+
+    assert [pull.number for pull in pulls] == [7]
+    assert len(pulls[0].body) == 4000
+
+
 def test_recent_merged_pulls_degrades_to_empty_on_failure(monkeypatch):
     r = FakeRunner([])
 

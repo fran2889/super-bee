@@ -93,6 +93,9 @@ class FakeGitHub:
         self.listed_labels.append(label)
         return list(self.ready)
 
+    def pr_for_branch(self, branch: str) -> str | None:
+        return None
+
 
 class FakeGraph:
     def __init__(self, outcomes: dict[int, str] | None = None) -> None:
@@ -792,6 +795,49 @@ def test_an_interrupted_repository_run_cleans_surviving_claims(
     assert "processed=0" in out
     assert claims.read(REPO, 1) is None
     assert claims.read(REPO, 2) is None
+
+
+def test_cleanup_remaining_keeps_a_published_sidecar(tmp_path, monkeypatch):
+    resolution = resolution_for(tmp_path)
+    claims = ClaimStore(tmp_path / "claims")
+    claims.write(REPO, ClaimRecord(1, "queue", "fix/callback", "", "https://x/pull/1"))
+    monkeypatch.setattr(cli, "cleanup_issue", lambda *args, **kwargs: None)
+
+    cli._cleanup_remaining(resolution, object(), claims, [1])
+
+    record = claims.read(REPO, 1)
+    assert record is not None
+    assert record.pr_url == "https://x/pull/1"
+
+
+def test_cleanup_remaining_keeps_a_sidecar_with_an_open_pr(tmp_path, monkeypatch):
+    class Published:
+        def pr_for_branch(self, branch):
+            return "https://x/pull/1"
+
+    resolution = resolution_for(tmp_path)
+    claims = ClaimStore(tmp_path / "claims")
+    claims.write(REPO, ClaimRecord(1, "queue", "fix/callback", "", ""))
+    monkeypatch.setattr(cli, "cleanup_issue", lambda *args, **kwargs: None)
+
+    cli._cleanup_remaining(resolution, Published(), claims, [1])
+
+    assert claims.read(REPO, 1) is not None
+
+
+def test_cleanup_remaining_removes_an_unpublished_sidecar(tmp_path, monkeypatch):
+    class Unpublished:
+        def pr_for_branch(self, branch):
+            return None
+
+    resolution = resolution_for(tmp_path)
+    claims = ClaimStore(tmp_path / "claims")
+    claims.write(REPO, ClaimRecord(1, "queue", "fix/callback", "", ""))
+    monkeypatch.setattr(cli, "cleanup_issue", lambda *args, **kwargs: None)
+
+    cli._cleanup_remaining(resolution, Unpublished(), claims, [1])
+
+    assert claims.read(REPO, 1) is None
 
 
 # --- service construction ----------------------------------------------------------

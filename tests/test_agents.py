@@ -354,11 +354,16 @@ def test_publish_passes_tools_and_returns_the_final_message(monkeypatch, tmp_pat
     backend = agents.DeepAgentBackend(
         cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
     )
-    out = backend.publish(ctx(tmp_path), [tool])
+    out = backend.publish(ctx(tmp_path), [tool], branch="fix/callback", base="main")
 
     assert out == "opened"
     assert seen["tools"] == [tool]
-    denied = {(p.mode, tuple(p.operations), tuple(p.paths)) for p in seen["permissions"]}
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "`fix/callback`" in prompt
+    assert "`main`" in prompt
+    denied = {
+        (p.mode, tuple(p.operations), tuple(p.paths)) for p in seen["permissions"]
+    }
     assert ("deny", ("write",), ("/**",)) in denied
 
 

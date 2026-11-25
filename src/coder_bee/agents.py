@@ -84,7 +84,14 @@ class AgentBackend(Protocol):
         verification_output: str,
     ) -> ReviewResult: ...
 
-    def publish(self, ctx: AgentContext, tools: Sequence[Any]) -> str: ...
+    def publish(
+        self,
+        ctx: AgentContext,
+        tools: Sequence[Any],
+        *,
+        branch: str,
+        base: str,
+    ) -> str: ...
 
 
 class DeepAgentBackend:
@@ -106,9 +113,7 @@ class DeepAgentBackend:
     def name(
         self, ctx: AgentContext, previous: str = "", reason: str = ""
     ) -> NameResult:
-        prompt = prompts.name_prompt(
-            ctx.issue, ctx.instructions, previous, reason
-        )
+        prompt = prompts.name_prompt(ctx.issue, ctx.instructions, previous, reason)
         agent = self._agent(
             ctx,
             response_format=NameResult,
@@ -183,8 +188,17 @@ class DeepAgentBackend:
             raise AgentError("review model returned an unexpected result")
         return result
 
-    def publish(self, ctx: AgentContext, tools: Sequence[Any]) -> str:
-        prompt = prompts.publish_prompt(ctx.issue, ctx.instructions)
+    def publish(
+        self,
+        ctx: AgentContext,
+        tools: Sequence[Any],
+        *,
+        branch: str,
+        base: str,
+    ) -> str:
+        prompt = prompts.publish_prompt(
+            ctx.issue, ctx.instructions, branch=branch, base=base
+        )
         agent = self._agent(ctx, tools=tools, read_only_worktree=True)
         return _last_text(self._invoke(agent, prompt))
 
@@ -199,9 +213,7 @@ class DeepAgentBackend:
         permissions = list(SKILLS_READ_ONLY)
         if read_only_worktree:
             permissions.append(
-                FilesystemPermission(
-                    operations=["write"], paths=["/**"], mode="deny"
-                )
+                FilesystemPermission(operations=["write"], paths=["/**"], mode="deny")
             )
         kwargs: dict[str, Any] = {
             "model": self._chat_model(self.config.model),

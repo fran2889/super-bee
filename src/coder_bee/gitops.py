@@ -188,9 +188,7 @@ class Git:
             return None
         return result.stdout
 
-    def add_worktree(
-        self, path: Path, branch: str | None, base_sha: str
-    ) -> Worktree:
+    def add_worktree(self, path: Path, branch: str | None, base_sha: str) -> Worktree:
         """Create a worktree at ``path`` from ``base_sha``.
 
         With ``branch=None`` the checkout is detached, so a name can be chosen

@@ -133,6 +133,28 @@ def test_prepare_reuses_a_published_record(fakes, state):
     assert result == {"branch": "fix/callback", "existing_pr_url": "https://x/pull/1"}
 
 
+def test_prepare_reuses_a_recorded_branch_with_an_open_pr(fakes, state):
+    fakes.claims.write(REPO, ClaimRecord(ISSUE_NUMBER, "queue", "fix/callback", "", ""))
+    fakes.github.pr_url = "https://x/pull/1"
+
+    result = prepare_worktree(fakes.services, state)
+
+    assert result == {"branch": "fix/callback", "existing_pr_url": "https://x/pull/1"}
+
+
+def test_prepare_never_removes_the_registered_main_checkout(fakes, state):
+    main = fakes.services.git.repo_dir
+    main.mkdir(parents=True, exist_ok=True)
+    link = fakes.services.worktree_root.parent / f"issue-{ISSUE_NUMBER}-main"
+    link.symlink_to(main)
+    fakes.git.worktrees.append(WorktreeRef(link, "main"))
+
+    prepare_worktree(fakes.services, state)
+
+    assert link not in fakes.git.removed
+    assert link.exists()
+
+
 def test_prepare_starts_fresh_when_the_recorded_pr_is_gone(fakes, state):
     fakes.claims.write(
         REPO,
@@ -202,6 +224,17 @@ def test_name_falls_back_after_two_rejections(fakes, state):
     out = name_branch(fakes.services, state)
 
     assert out == {"branch": f"agent/issue-{ISSUE_NUMBER}-{ISSUE_SLUG}"}
+
+
+def test_name_falls_back_past_a_remote_collision(fakes, state):
+    state["branch"] = ""
+    fakes.agents.name_result = NameResult(branch="", rationale="bad")
+    fakes.git.remote_branches.add(f"agent/issue-{ISSUE_NUMBER}-{ISSUE_SLUG}")
+
+    out = name_branch(fakes.services, state)
+
+    assert out == {"branch": f"agent/issue-{ISSUE_NUMBER}-{ISSUE_SLUG}-2"}
+    assert out["branch"] in fakes.git.branches
 
 
 def test_blocking_question_routes_to_input(fakes, state):

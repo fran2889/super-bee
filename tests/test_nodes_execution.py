@@ -6,6 +6,8 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
+from coder_bee.claims import ClaimRecord
+from coder_bee.github import PullRequestSummary
 from coder_bee.gitops import WorktreeRef
 from coder_bee.nodes.brainstorm import brainstorm_issue, route_after_brainstorm
 from coder_bee.nodes.fail import fail_issue
@@ -81,7 +83,7 @@ def test_publish_pushes_before_the_agent_runs(fakes, state):
     register_worktree(fakes, state)
     seen = {}
 
-    def publish(ctx, tools):
+    def publish(ctx, tools, *, branch, base):
         seen["pushes"] = list(fakes.git.pushes)
         fakes.github.pr_url = "https://x/pull/1"
         return "opened"
@@ -119,6 +121,42 @@ def test_publish_posts_evidence_and_keeps_the_record(fakes, state):
     record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
     assert record is not None
     assert record.pr_url == fakes.github.pr_url
+
+
+def test_publish_records_an_empty_worktree(fakes, state):
+    register_worktree(fakes, state)
+
+    publish_issue(fakes.services, state)
+
+    record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
+    assert record is not None
+    assert record.worktree == ""
+    assert record.branch == state["branch"]
+    assert record.pr_url == fakes.github.pr_url
+
+
+def test_publish_style_examples_skip_generated_pulls(fakes, state):
+    register_worktree(fakes, state)
+    fakes.github.recent_pulls = [
+        PullRequestSummary(9, "own: generated", "generated body"),
+        PullRequestSummary(8, "fix: human", "human body"),
+    ]
+    fakes.github.recent_pull_labels[9] = ("agent:generated",)
+    seen = {}
+
+    def publish(ctx, tools, *, branch, base):
+        for tool in tools:
+            if getattr(tool, "name", "") == "recent_merged_pull_requests":
+                seen["examples"] = tool.invoke({"limit": 5})
+        fakes.github.pr_url = "https://x/pull/1"
+        return "opened"
+
+    fakes.agents.publish = publish
+
+    publish_issue(fakes.services, state)
+
+    assert "human body" in seen["examples"]
+    assert "generated body" not in seen["examples"]
 
 
 def test_publish_skips_empty_evidence_on_reuse(fakes, state):
@@ -360,6 +398,27 @@ def test_fail_issue_comments_the_error_and_cleans_up(fakes, state):
     assert fakes.github.released == [(7, False)]
     assert fakes.git.removed == [Path(state["worktree_path"])]
     assert fakes.claims.read("acme/widgets", 7) is None
+
+
+def test_fail_issue_keeps_a_published_record(fakes, state):
+    register_worktree(fakes, state)
+    fakes.claims.write(
+        fakes.github.repo,
+        ClaimRecord(
+            state["issue"]["number"],
+            "queue",
+            state["branch"],
+            state["worktree_path"],
+            "https://x/pull/1",
+        ),
+    )
+    state["error"] = "RuntimeError: boom"
+
+    fail_issue(fakes.services, state)
+
+    record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
+    assert record is not None
+    assert record.pr_url == "https://x/pull/1"
 
 
 def test_fail_issue_cleans_up_when_the_comment_fails(fakes, state):

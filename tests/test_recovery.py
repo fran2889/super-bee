@@ -225,7 +225,8 @@ def test_cleanup_removes_a_linked_worktree_outside_the_cached_root(
 
 
 def test_cleanup_never_removes_an_unregistered_directory(git, labels):
-    unrelated = worktree_path(git)
+    unrelated = git.repo_dir.parent / "issue-7-unregistered"
+    unrelated.mkdir()
     github = FakeGitHub()
 
     cleanup_issue(github, git, labels, 7, None, requeue=False)
@@ -321,7 +322,25 @@ def test_reconcile_open_pr_keeps_branch(git, labels):
     assert github.released == []
     assert git.deleted_branches == []
     assert git.removed_worktrees == [git.repo_dir.parent / "issue-7"]
-    assert store.read("acme/widgets", 7) is None
+    record = store.read("acme/widgets", 7)
+    assert record is not None
+    assert record.branch == branch
+
+
+def test_reconcile_keeps_a_sidecar_with_a_recorded_pr_url(git, labels):
+    claim = claim_for(git)
+    github = FakeGitHub(in_progress=[7])
+    store = ClaimStore(git.repo_dir.parents[1] / "claims")
+    store.write(
+        "acme/widgets",
+        ClaimRecord(7, "queue", claim.branch, claim.worktree, "https://x/pull/1"),
+    )
+
+    assert reconcile(github=github, git=git, claims=store, labels=labels) == [7]
+
+    record = store.read("acme/widgets", 7)
+    assert record is not None
+    assert record.pr_url == "https://x/pull/1"
 
 
 def test_reconcile_requeues_a_queue_claim_without_a_pr(git, labels):

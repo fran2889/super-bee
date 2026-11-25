@@ -198,4 +198,5 @@ def cleanup_worktree(services: Services, state: GraphState) -> None:
             requeue=False,
         )
     finally:
-        services.claim_store.remove(repo, number)
+        if not claim.pr_url:
+            services.claim_store.remove(repo, number)

@@ -230,6 +230,22 @@ def test_open_pull_request_passes_the_text_through(monkeypatch):
     ]
 
 
+def test_open_pull_request_reports_the_created_url(monkeypatch):
+    github = StubGitHub()
+    seen = []
+    tool = make_open_pull_request_tool(
+        github,
+        branch="fix/callback",
+        base="main",
+        labels=(),
+        on_created=seen.append,
+    )
+
+    url = tool.invoke({"title": "t", "body": "b"})
+
+    assert seen == [url]
+
+
 def test_open_pull_request_returns_a_github_error_as_text(monkeypatch):
     github = StubGitHub()
 

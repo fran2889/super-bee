@@ -369,14 +369,24 @@ class GitHub:
         excluded = set(exclude_labels)
         pulls: list[PullRequestSummary] = []
         for item in items:
-            names = {_text(label.get("name")) for label in item.get("labels") or []}
+            number = item.get("number")
+            labels = item.get("labels")
+            if (
+                not isinstance(number, int)
+                or isinstance(number, bool)
+                or not isinstance(labels, list)
+            ):
+                continue
+            names = {
+                _text(label.get("name")) for label in labels if isinstance(label, dict)
+            }
             if names & excluded:
                 continue
             pulls.append(
                 PullRequestSummary(
-                    number=int(item["number"]),
+                    number=number,
                     title=_text(item.get("title")),
-                    body=_text(item.get("body")),
+                    body=_text(item.get("body"))[:4000],
                 )
             )
             if len(pulls) == limit:
