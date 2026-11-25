@@ -4,21 +4,32 @@ from __future__ import annotations
 
 from typing import Any
 
-from coder_bee.claims import ClaimRecord
+from coder_bee.claims import ClaimError, ClaimRecord
 from coder_bee.services import Services
 from coder_bee.state import GraphState
 
 
 def claim_issue(services: Services, state: GraphState) -> dict[str, Any]:
-    """Label the issue in progress and write its claim sidecar.
+    """Label the issue in progress and keep any existing run record.
 
-    The sidecar is written before the worktree exists, so it carries an empty
-    branch and worktree; recovery finds the real ones through git.
+    The branch, worktree, and PR URL survive a re-run so a published issue can
+    be recognised without a deterministic branch name.
     """
     number = state["issue"]["number"]
+    repo = services.github.repo
+    try:
+        existing = services.claim_store.read(repo, number)
+    except ClaimError:
+        existing = None
     services.github.claim(number, services.config.labels)
     services.claim_store.write(
-        services.github.repo,
-        ClaimRecord(issue=number, source=state["claim_source"], branch="", worktree=""),
+        repo,
+        ClaimRecord(
+            issue=number,
+            source=state["claim_source"],
+            branch=existing.branch if existing else "",
+            worktree=existing.worktree if existing else "",
+            pr_url=existing.pr_url if existing else "",
+        ),
     )
     return {}

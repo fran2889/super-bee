@@ -25,7 +25,21 @@ def test_claim_is_stored_as_json_under_the_repo_slug(tmp_path):
         "source": "queue",
         "branch": "agent/issue-7-fix",
         "worktree": "/w/issue-7",
+        "pr_url": "",
     }
+
+
+def test_claim_record_round_trips_the_pr_url(tmp_path):
+    store = ClaimStore(tmp_path)
+    store.write(
+        "acme/widgets",
+        ClaimRecord(7, "explicit", "fix/callback", "/w/issue-7", "https://x/pull/1"),
+    )
+
+    record = store.read("acme/widgets", 7)
+
+    assert record is not None
+    assert record.pr_url == "https://x/pull/1"
 
 
 def test_claim_round_trips_every_field(tmp_path):
@@ -96,6 +110,19 @@ def test_claim_read_rejects_non_utf8_sidecars(tmp_path):
     (path / "7.json").write_bytes(b"\xff\xfe{\x00}\x00")
     with pytest.raises(ClaimError, match="cannot read claim sidecar"):
         ClaimStore(tmp_path).read("acme/widgets", 7)
+
+
+def test_claim_reads_a_sidecar_written_before_the_pr_url(tmp_path):
+    path = tmp_path / "acme__widgets"
+    path.mkdir()
+    (path / "7.json").write_text(
+        json.dumps({"issue": 7, "source": "queue", "branch": "b", "worktree": "/w"})
+    )
+
+    record = ClaimStore(tmp_path).read("acme/widgets", 7)
+
+    assert record is not None
+    assert record.pr_url == ""
 
 
 def test_claim_read_rejects_unknown_sources(tmp_path):

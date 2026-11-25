@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from coder_bee.claims import ClaimRecord
 from coder_bee.errors import InputError
 from coder_bee.gitops import WorktreeRef
 from coder_bee.nodes._common import issue_from_state
@@ -76,6 +77,23 @@ def test_claim_honors_an_explicit_source(fakes, state):
     claim_issue(fakes.services, state)
 
     assert fakes.claims.read("acme/widgets", 7).source == "explicit"
+
+
+def test_claim_preserves_a_published_record(fakes, state):
+    fakes.claims.write(
+        "acme/widgets",
+        ClaimRecord(7, "queue", "fix/callback", "/w/issue-7", "https://x/pull/1"),
+    )
+
+    claim_issue(fakes.services, state)
+
+    record = fakes.claims.read("acme/widgets", 7)
+    assert record is not None
+    assert (record.branch, record.worktree, record.pr_url) == (
+        "fix/callback",
+        "/w/issue-7",
+        "https://x/pull/1",
+    )
 
 
 def test_prepare_worktree_derives_branch_and_path_from_the_title(fakes, state):

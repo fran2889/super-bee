@@ -33,6 +33,7 @@ class ClaimRecord:
     source: ClaimSource
     branch: str
     worktree: str
+    pr_url: str = ""
 
 
 class ClaimStore:
@@ -56,6 +57,7 @@ class ClaimStore:
             "source": record.source,
             "branch": record.branch,
             "worktree": str(record.worktree),
+            "pr_url": record.pr_url,
         }
         descriptor, temporary = tempfile.mkstemp(
             dir=directory, prefix=f".{record.issue}.", suffix=".tmp"
@@ -109,12 +111,14 @@ def _record(path: Path, data: object) -> ClaimRecord:
     source = data.get("source")
     branch = data.get("branch")
     worktree = data.get("worktree")
+    pr_url = data.get("pr_url", "")
     if (
         not isinstance(issue, int)
         or isinstance(issue, bool)
         or not isinstance(source, str)
         or not isinstance(branch, str)
         or not isinstance(worktree, str)
+        or not isinstance(pr_url, str)
         or source not in ("queue", "explicit")
     ):
         raise ClaimError(f"invalid claim sidecar {path}: missing or invalid fields")
@@ -123,4 +127,5 @@ def _record(path: Path, data: object) -> ClaimRecord:
         source=source,
         branch=branch,
         worktree=worktree,
+        pr_url=pr_url,
     )
