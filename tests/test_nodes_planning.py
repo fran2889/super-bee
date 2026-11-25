@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from coder_bee.errors import InputError
+from coder_bee.nodes._common import issue_from_state
 from coder_bee.nodes.brainstorm import brainstorm_issue
 from coder_bee.nodes.claim import claim_issue
 from coder_bee.nodes.design import write_design
@@ -114,6 +115,20 @@ def test_brainstorm_forwards_context_and_records_the_model_dump(fakes, state):
     assert ctx.previous_questions.startswith("Which DB")
     assert ctx.instructions == fakes.services.config.instructions
     assert ctx.worktree == Path(state["worktree_path"])
+
+
+def test_brainstorm_forwards_issue_discussion_comments(fakes, state):
+    state.update(resolve_issue(fakes.services, state))
+
+    bodies = [comment.body for comment in issue_from_state(state).comments]
+    assert "The callback fails only in production." in bodies
+    assert any("<!-- coder-bee:needs-input -->" in body for body in bodies)
+    assert "Use Postgres" in bodies
+
+    brainstorm_issue(fakes.services, state)
+
+    _, ctx = fakes.agents.calls[-1]
+    assert [comment.body for comment in ctx.issue.comments] == bodies
 
 
 def test_design_and_plan_write_and_commit(fakes, state):

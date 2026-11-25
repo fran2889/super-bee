@@ -37,6 +37,7 @@ ISSUE_SLUG = "fix-oauth-redirect-callback"
 ISSUE_URL = f"https://github.com/{REPO}/issues/{ISSUE_NUMBER}"
 QUESTION_BODY = "Which DB should the queue use?\n\n<!-- coder-bee:needs-input -->"
 ANSWER_BODY = "Use Postgres"
+DISCUSSION_BODY = "The callback fails only in production."
 BASE_SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
@@ -53,6 +54,12 @@ class FakeGitHub:
             state="OPEN",
             labels=("agent:ready",),
             comments=(
+                Comment(
+                    author="bob",
+                    body=DISCUSSION_BODY,
+                    url=f"{ISSUE_URL}#issuecomment-0",
+                    created_at="2026-10-31T00:00:00Z",
+                ),
                 Comment(
                     author="coder-bee",
                     body=QUESTION_BODY,
@@ -382,6 +389,15 @@ def state(fakes: Fakes) -> GraphState:
                 "url": ISSUE_URL,
                 "state": "OPEN",
                 "labels": ["agent:ready"],
+                "comments": [
+                    {
+                        "author": comment.author,
+                        "body": comment.body,
+                        "url": comment.url,
+                        "created_at": comment.created_at,
+                    }
+                    for comment in fakes.github.issue.comments
+                ],
             },
             "human_answers": [
                 {

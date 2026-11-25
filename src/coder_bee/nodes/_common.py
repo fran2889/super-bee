@@ -20,8 +20,9 @@ PLAN_DIRECTORY = Path("docs/superpowers/plans")
 def issue_from_state(state: GraphState) -> Issue:
     """Rebuild the issue record carried in ``state``.
 
-    Only the fields the prompts need are checkpointed, so ``comments`` is
-    empty; human answers travel separately in ``human_answers``.
+    The checkpointed payload keeps every comment, including the agent's own
+    marker questions; the prompt builder filters those out. Human answers are
+    also tracked separately in ``human_answers``.
     """
     data = state["issue"]
     return Issue(
@@ -31,7 +32,7 @@ def issue_from_state(state: GraphState) -> Issue:
         url=data["url"],
         state=data["state"],
         labels=tuple(data["labels"]),
-        comments=(),
+        comments=tuple(comment_from_state(item) for item in data.get("comments", ())),
     )
 
 

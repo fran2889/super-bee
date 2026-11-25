@@ -46,6 +46,7 @@ def _issue_payload(issue: Issue) -> dict[str, Any]:
         "url": issue.url,
         "state": issue.state,
         "labels": list(issue.labels),
+        "comments": [_comment_payload(comment) for comment in issue.comments],
     }
 
 
