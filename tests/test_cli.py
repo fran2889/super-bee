@@ -525,6 +525,7 @@ def test_issue_target_runs_one_explicit_graph_and_ignores_workers(
     assert graph.configs[0]["configurable"]["thread_id"] == f"{REPO}:7"
     assert sorted(github.ensured) == [
         "agent:failed",
+        "agent:generated",
         "agent:in-progress",
         "agent:needs-input",
         "agent:ready",

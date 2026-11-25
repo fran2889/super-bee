@@ -43,7 +43,9 @@ DEFAULT_ALLOWED_COMMANDS = (
     "./scripts/verify.sh",
 )
 
-LabelKey = Literal["ready", "in_progress", "needs_input", "review", "failed"]
+LabelKey = Literal[
+    "ready", "in_progress", "needs_input", "review", "failed", "generated"
+]
 
 
 class ConfigError(ValueError):
@@ -98,6 +100,7 @@ class LabelSet(BaseModel):
     needs_input: LabelName = "agent:needs-input"
     review: LabelName = "agent:review"
     failed: LabelName = "agent:failed"
+    generated: LabelName = "agent:generated"
 
     def merged_with(self, overrides: dict[str, str]) -> LabelSet:
         """Return a new label set with the given per-key overrides applied."""

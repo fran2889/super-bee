@@ -274,7 +274,7 @@ def test_list_in_progress_returns_numbers():
 
 
 def test_ensure_labels_creates_only_missing_labels():
-    r = FakeRunner([json.dumps([{"name": "agent:ready"}])] + [""] * 4)
+    r = FakeRunner([json.dumps([{"name": "agent:ready"}])] + [""] * 5)
     GitHub("acme/widgets", r).ensure_labels(LabelSet())
 
     assert r.calls[0] == (
@@ -293,6 +293,7 @@ def test_ensure_labels_creates_only_missing_labels():
         "agent:needs-input",
         "agent:review",
         "agent:failed",
+        "agent:generated",
     ]
     for call in r.calls[1:]:
         assert call[:3] == ("gh", "label", "create")
@@ -306,6 +307,7 @@ def test_ensure_labels_creates_nothing_when_all_exist():
         {"name": "agent:needs-input"},
         {"name": "agent:review"},
         {"name": "agent:failed"},
+        {"name": "agent:generated"},
     ]
     r = FakeRunner([json.dumps(names)])
     GitHub("acme/widgets", r).ensure_labels(LabelSet())
@@ -313,13 +315,14 @@ def test_ensure_labels_creates_nothing_when_all_exist():
 
 
 def test_ensure_labels_deduplicates_repeated_label_values():
-    r = FakeRunner([json.dumps([])] + [""] * 5)
+    r = FakeRunner([json.dumps([])] + [""] * 6)
     labels = LabelSet(
         ready="agent:todo",
         in_progress="agent:todo",
         needs_input="agent:todo",
         review="agent:todo",
         failed="agent:todo",
+        generated="agent:todo",
     )
     GitHub("acme/widgets", r).ensure_labels(labels)
     assert len(r.calls) == 2

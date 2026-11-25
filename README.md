@@ -202,6 +202,7 @@ or creates worktrees.
 | `agent:needs-input` | Paused on a genuine question. Removed from the ready queue. |
 | `agent:review` | A pull request is open and waiting for human review. |
 | `agent:failed` | The run failed and needs attention. |
+| `agent:generated` | Applied to pull requests coder-bee creates; excluded from style examples. |
 
 Claiming removes `agent:ready`, `agent:needs-input`, and `agent:failed`, and
 adds `agent:in-progress`. A successful run ends on `agent:review`; the failure

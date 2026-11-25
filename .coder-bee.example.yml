@@ -40,6 +40,7 @@ base_branch: main
 #   needs_input: agent:needs-input
 #   review: agent:review
 #   failed: agent:failed
+#   generated: agent:generated
 
 # Added after the selected profile's instructions.
 # instructions: |

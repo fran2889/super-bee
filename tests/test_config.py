@@ -132,6 +132,11 @@ def test_default_labels():
     )
 
 
+def test_generated_label_defaults_and_can_be_overridden():
+    assert LabelSet().generated == "agent:generated"
+    assert LabelSet().merged_with({"generated": "bot:made"}).generated == "bot:made"
+
+
 def test_label_set_merged_with():
     labels = LabelSet().merged_with({"in_progress": "doing", "failed": "broken"})
     assert labels.in_progress == "doing"
