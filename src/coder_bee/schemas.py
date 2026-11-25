@@ -1,8 +1,9 @@
-"""Structured results returned by the planner and reviewer agents.
+"""Structured results returned by the naming, brainstorming, and review agents.
 
-The brainstorm and review phases run as model calls with structured output.
-These models are the contract: graph routing reads ``has_clear_best_candidate``
-and ``severity`` rather than parsing prose.
+The naming and review phases run as model calls with structured output, and
+brainstorming returns a structured result. These models are the contract: graph
+routing reads ``has_clear_best_candidate`` and ``severity`` rather than parsing
+prose.
 """
 
 from __future__ import annotations
@@ -69,6 +70,13 @@ class BrainstormResult(BaseModel):
     open_questions: list[Question] = Field(
         description="Questions that remain genuinely unresolved."
     )
+
+
+class NameResult(BaseModel):
+    """The branch name a repository's conventions call for."""
+
+    branch: str = Field(description="Branch name, in the repository's convention.")
+    rationale: str = Field(description="Why this name fits the repository.")
 
 
 class Finding(BaseModel):

@@ -19,6 +19,36 @@ from coder_bee.schemas import BrainstormResult, Decision, Finding, Question
 NOTHING = "(none)"
 
 
+def name_prompt(
+    issue: Issue,
+    instructions: str = "",
+    previous: str = "",
+    reason: str = "",
+) -> str:
+    """Build the prompt for the branch-naming phase."""
+    rejection = ""
+    if previous:
+        rejection = f"""## Rejected name
+
+`{previous}` was rejected: {reason}. Choose a different name.
+"""
+    return f"""# Choose the branch name: {issue.title}
+
+You are the coder-bee naming agent. The repository is mounted read-only at your
+workspace root. Choose the branch name this repository's own guidance calls for.
+Start with `AGENTS.md` and `CONTRIBUTING.md`; follow their branch, type, and
+naming rules. Do not invent a convention the repository does not state.
+
+{_issue_section(issue)}
+
+{rejection}{_instructions_section(instructions)}
+
+## What to return
+
+Return one `NameResult` with the branch and a one-line rationale.
+"""
+
+
 def brainstorm_prompt(
     issue: Issue,
     human_answers: Sequence[Comment],

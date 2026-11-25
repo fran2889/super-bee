@@ -4,6 +4,7 @@ from coder_bee.prompts import (
     design_prompt,
     fix_prompt,
     implement_prompt,
+    name_prompt,
     plan_prompt,
     review_prompt,
 )
@@ -233,3 +234,23 @@ def test_fix_prompt_includes_findings():
     assert "Add a test that exercises the new branch." in prompt
     assert "PROJECT RULES" in prompt
     assert "/skills/receiving-code-review/SKILL.md" in prompt
+
+
+def test_name_prompt_points_at_repository_guidance_and_carries_a_rejection():
+    issue = Issue(
+        number=7,
+        title="Fix OAuth redirect",
+        body="Sessions drop on return.",
+        url="https://github.com/acme/widgets/issues/7",
+        state="OPEN",
+        labels=("bug",),
+        comments=(),
+    )
+
+    prompt = name_prompt(issue, "repo instructions", "agent/issue-7-x", "not valid")
+
+    assert "AGENTS.md" in prompt
+    assert "CONTRIBUTING.md" in prompt
+    assert "agent/issue-7-x" in prompt
+    assert "not valid" in prompt
+    assert "fix/" not in prompt

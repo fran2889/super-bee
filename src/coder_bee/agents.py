@@ -28,7 +28,7 @@ from coder_bee.config import ResolvedConfig
 from coder_bee.errors import CoderBeeError
 from coder_bee.github import Comment, Issue
 from coder_bee.models import build_chat_model
-from coder_bee.schemas import BrainstormResult, Finding, ReviewResult
+from coder_bee.schemas import BrainstormResult, Finding, NameResult, ReviewResult
 from coder_bee.tools import CommandPolicy, make_run_command_tool
 
 SKILLS_PATH = "/skills/"
@@ -54,6 +54,10 @@ class AgentContext:
 
 class AgentBackend(Protocol):
     """The agent operations the workflow graph calls."""
+
+    def name(
+        self, ctx: AgentContext, previous: str = "", reason: str = ""
+    ) -> NameResult: ...
 
     def brainstorm(self, ctx: AgentContext) -> BrainstormResult: ...
 
@@ -96,6 +100,23 @@ class DeepAgentBackend:
         self.skills_dir = Path(skills_dir)
         self.runner = runner
         self.session_id = session_id
+
+    def name(
+        self, ctx: AgentContext, previous: str = "", reason: str = ""
+    ) -> NameResult:
+        prompt = prompts.name_prompt(
+            ctx.issue, ctx.instructions, previous, reason
+        )
+        agent = self._agent(
+            ctx,
+            response_format=NameResult,
+            read_only_worktree=True,
+        )
+        result = self._invoke(agent, prompt)
+        structured = result.get("structured_response")
+        if not isinstance(structured, NameResult):
+            raise AgentError("naming agent returned no structured response")
+        return structured
 
     def brainstorm(self, ctx: AgentContext) -> BrainstormResult:
         prompt = prompts.brainstorm_prompt(
@@ -166,12 +187,20 @@ class DeepAgentBackend:
         *,
         response_format: type[Any] | None = None,
         tools: Sequence[Any] | None = None,
+        read_only_worktree: bool = False,
     ) -> Any:
+        permissions = list(SKILLS_READ_ONLY)
+        if read_only_worktree:
+            permissions.append(
+                FilesystemPermission(
+                    operations=["write"], paths=["/**"], mode="deny"
+                )
+            )
         kwargs: dict[str, Any] = {
             "model": self._chat_model(self.config.model),
             "backend": self._backend(ctx.worktree),
             "skills": [SKILLS_PATH],
-            "permissions": list(SKILLS_READ_ONLY),
+            "permissions": permissions,
         }
         if response_format is not None:
             kwargs["response_format"] = response_format

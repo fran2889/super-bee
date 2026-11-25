@@ -9,7 +9,7 @@ from langgraph.prebuilt.tool_node import ToolRuntime
 from coder_bee import agents
 from coder_bee.config import ResolvedConfig
 from coder_bee.github import Comment, Issue
-from coder_bee.schemas import BrainstormResult, Finding, ReviewResult
+from coder_bee.schemas import BrainstormResult, Finding, NameResult, ReviewResult
 
 
 def cfg(tmp_path) -> ResolvedConfig:
@@ -97,6 +97,38 @@ def test_brainstorm_uses_structured_output_and_skill_route(monkeypatch, tmp_path
     assert "Which DB should we use?" in prompt
     assert "Use Postgres" in prompt
     assert "ctx instructions" in prompt
+
+
+def test_name_uses_structured_output_and_denies_writes(monkeypatch, tmp_path):
+    seen = {}
+    result = NameResult(branch="fix/callback", rationale="Matches the repo.")
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"structured_response": result}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    out = backend.name(ctx(tmp_path), "agent/issue-7-x", "already exists")
+
+    assert out is result
+    assert seen["response_format"].__name__ == "NameResult"
+    denied = {
+        (p.mode, tuple(p.operations), tuple(p.paths)) for p in seen["permissions"]
+    }
+    assert ("deny", ("write",), ("/**",)) in denied
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "agent/issue-7-x" in prompt
+    assert "already exists" in prompt
 
 
 def test_design_returns_last_message_over_worktree_and_skill_roots(

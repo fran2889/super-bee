@@ -24,6 +24,7 @@ from coder_bee.gitops import Worktree, WorktreeRef
 from coder_bee.schemas import (
     BrainstormResult,
     Decision,
+    NameResult,
     Question,
     ReviewResult,
 )
@@ -294,6 +295,15 @@ class FakeAgents:
         self.review_result = ReviewResult(
             verdict="approve", summary="The change is sound.", findings=[]
         )
+        self.name_result = NameResult(
+            branch="fix/oauth-redirect-callback", rationale="Repo style."
+        )
+        self.name_calls: list[tuple[str, str]] = []
+
+    def name(self, ctx, previous="", reason=""):
+        self.calls.append(("name", ctx))
+        self.name_calls.append((previous, reason))
+        return self.name_result
 
     def brainstorm(self, ctx: AgentContext) -> BrainstormResult:
         self.calls.append(("brainstorm", ctx))
