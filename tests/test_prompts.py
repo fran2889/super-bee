@@ -1,0 +1,185 @@
+from coder_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
+from coder_bee.prompts import (
+    brainstorm_prompt,
+    design_prompt,
+    fix_prompt,
+    implement_prompt,
+    plan_prompt,
+    review_prompt,
+)
+from coder_bee.schemas import BrainstormResult, Decision, Finding, Question
+
+
+def _issue() -> Issue:
+    return Issue(
+        number=7,
+        title="Add Postgres support",
+        body="We need a database backend.",
+        url="https://example.test/issues/7",
+        state="OPEN",
+        labels=("agent:ready",),
+        comments=(),
+    )
+
+
+def _brainstorm() -> BrainstormResult:
+    return BrainstormResult(
+        summary="Store widgets durably.",
+        approach="Add a repository layer over Postgres.",
+        decisions=[
+            Decision(
+                topic="database",
+                chosen="Postgres",
+                rationale="the maintainer asked for it",
+                made_without_user_input=False,
+            )
+        ],
+        open_questions=[],
+    )
+
+
+def test_prompt_includes_issue_and_answers_but_not_agent_comment():
+    issue = Issue(1, "Title", "Body", "u", "OPEN", (), ())
+    answers = [Comment("a", "Use Postgres", "c", "t")]
+    prompt = brainstorm_prompt(issue, answers, "old question", "PROJECT RULES")
+    assert "Title" in prompt and "Body" in prompt
+    assert "Use Postgres" in prompt and "PROJECT RULES" in prompt
+    assert NEEDS_INPUT_MARKER not in prompt
+
+
+def test_brainstorm_prompt_excludes_agent_marker_comments():
+    agent_comment = Comment(
+        "coder-bee",
+        f"{NEEDS_INPUT_MARKER}\n## Agent needs input\nWhich database?",
+        "c1",
+        "t1",
+    )
+    human_answer = Comment("maintainer", "Use Postgres", "c2", "t2")
+    prompt = brainstorm_prompt(_issue(), [agent_comment, human_answer], "", "")
+    assert "Agent needs input" not in prompt
+    assert "Which database?" not in prompt
+    assert NEEDS_INPUT_MARKER not in prompt
+    assert "Use Postgres" in prompt
+
+
+def test_brainstorm_prompt_strips_marker_from_previous_questions():
+    prompt = brainstorm_prompt(
+        _issue(), [], f"{NEEDS_INPUT_MARKER}\nWhich database?", ""
+    )
+    assert "Which database?" in prompt
+    assert NEEDS_INPUT_MARKER not in prompt
+
+
+def test_brainstorm_prompt_states_question_and_answer_rules():
+    prompt = brainstorm_prompt(_issue(), [], "", "").lower()
+    assert "authoritative" in prompt
+    assert "must not re-ask" in prompt
+    assert "options change what gets built" in prompt
+    assert "made_without_user_input=false" in prompt
+    assert "return one `brainstormresult`" in prompt
+
+
+def test_brainstorm_prompt_includes_previous_questions_and_issue_metadata():
+    prompt = brainstorm_prompt(
+        _issue(),
+        [Comment("maintainer", "Use Postgres", "c", "t")],
+        "Should it support SQLite?",
+        "PROJECT RULES",
+    )
+    assert "Should it support SQLite?" in prompt
+    assert "https://example.test/issues/7" in prompt
+    assert "agent:ready" in prompt
+    assert "#7" in prompt
+
+
+def test_prompts_render_empty_sections():
+    brainstorm = brainstorm_prompt(_issue(), [], "", "")
+    assert "(none)" in brainstorm
+    assert "(none provided)" in brainstorm
+
+
+def test_design_prompt_includes_issue_and_brainstorm():
+    prompt = design_prompt(_issue(), _brainstorm(), "PROJECT RULES")
+    assert "Add Postgres support" in prompt
+    assert "Store widgets durably." in prompt
+    assert "Add a repository layer over Postgres." in prompt
+    assert "Postgres" in prompt
+    assert "PROJECT RULES" in prompt
+    assert "/skills/brainstorming/SKILL.md" in prompt
+    assert "Return only the complete design document" in prompt
+
+
+def test_design_prompt_lists_open_questions_as_settled_by_recommendation():
+    brainstorm = _brainstorm().model_copy(
+        update={
+            "open_questions": [
+                Question(
+                    question="Which ORM?",
+                    context="Either works.",
+                    options=["SQLAlchemy", "asyncpg"],
+                    recommendation="SQLAlchemy",
+                    has_clear_best_candidate=True,
+                )
+            ]
+        }
+    )
+    prompt = design_prompt(_issue(), brainstorm, "")
+    assert "Which ORM?" in prompt
+    assert "SQLAlchemy" in prompt
+
+
+def test_plan_prompt_includes_design_document():
+    prompt = plan_prompt(_issue(), _brainstorm(), "DESIGN BODY", "PROJECT RULES")
+    assert "DESIGN BODY" in prompt
+    assert "Store widgets durably." in prompt
+    assert "PROJECT RULES" in prompt
+    assert "/skills/writing-plans/SKILL.md" in prompt
+    assert "Return only the complete plan document" in prompt
+
+
+def test_implement_prompt_includes_design_plan_and_rules():
+    prompt = implement_prompt(_issue(), "DESIGN BODY", "PLAN BODY", "PROJECT RULES")
+    assert "DESIGN BODY" in prompt and "PLAN BODY" in prompt
+    assert "PROJECT RULES" in prompt
+    assert "/skills/executing-plans/SKILL.md" in prompt
+    assert "/skills/test-driven-development/SKILL.md" in prompt
+    assert "run_command" in prompt
+    assert "Do not commit" in prompt
+    assert "failing test first" in prompt.lower()
+
+
+def test_review_prompt_includes_evidence_and_severities():
+    prompt = review_prompt(
+        _issue(),
+        "DESIGN BODY",
+        "PLAN BODY",
+        "--- a/x.py\n+++ b/x.py\n+print('hi')",
+        "42 passed in 1.2s",
+        "PROJECT RULES",
+    )
+    assert "DESIGN BODY" in prompt and "PLAN BODY" in prompt
+    assert "+print('hi')" in prompt
+    assert "42 passed in 1.2s" in prompt
+    assert "PROJECT RULES" in prompt
+    for severity in ("critical", "major", "minor"):
+        assert severity in prompt
+    assert "ReviewResult" in prompt
+    assert "no tools" in prompt.lower()
+
+
+def test_fix_prompt_includes_findings():
+    finding = Finding(
+        severity="major",
+        title="Missing test for the new branch",
+        detail="The new code path has no test.",
+        file="src/x.py",
+        line=3,
+        suggested_fix="Add a test that exercises the new branch.",
+    )
+    prompt = fix_prompt(_issue(), [finding], "PROJECT RULES")
+    assert "Missing test for the new branch" in prompt
+    assert "The new code path has no test." in prompt
+    assert "src/x.py:3" in prompt
+    assert "Add a test that exercises the new branch." in prompt
+    assert "PROJECT RULES" in prompt
+    assert "/skills/receiving-code-review/SKILL.md" in prompt

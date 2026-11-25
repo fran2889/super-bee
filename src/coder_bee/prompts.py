@@ -1,0 +1,414 @@
+"""Prompt builders for the coder-bee agent phases.
+
+Every builder is a pure function returning a self-contained prompt string. The
+Deep Agent backend mounts the vendored skills and calls these; the graph nodes
+never assemble prompt text themselves.
+
+Agent-generated comments carrying :data:`~coder_bee.github.NEEDS_INPUT_MARKER`
+are never presented as human input, even if a caller passes them by mistake.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from coder_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
+from coder_bee.schemas import BrainstormResult, Decision, Finding, Question
+
+NOTHING = "(none)"
+
+
+def brainstorm_prompt(
+    issue: Issue,
+    human_answers: Sequence[Comment],
+    previous_questions: str,
+    instructions: str = "",
+) -> str:
+    """Build the prompt for the brainstorming phase."""
+    return f"""# Brainstorm: {issue.title}
+
+You are the coder-bee brainstorming agent. Follow the installed
+`/skills/brainstorming/SKILL.md` skill, and read the worktree before deciding
+anything.
+
+{_issue_section(issue)}
+
+{_answers_section(human_answers)}
+
+{_previous_questions_section(previous_questions)}
+
+{_instructions_section(instructions)}
+
+## Rules
+
+Human answers are authoritative; each one records the user's decision.
+You must not re-ask a question that has already been answered.
+Record the resulting choice as a `Decision` with
+`made_without_user_input=False`. If an answer leaves a new material ambiguity,
+ask a new `Question` about it.
+
+A question is genuine only when its options change what gets built. Style,
+naming, file layout, and details a competent implementer can settle are not
+questions: settle them yourself and record a `Decision` with
+`made_without_user_input=True`.
+
+Ask only what truly blocks implementation, and prefer deciding.
+
+## What to return
+
+Return one `BrainstormResult` object:
+- `summary`: what the issue asks for and the constraints that shape it.
+- `approach`: the implementation approach the design should follow.
+- `decisions`: every judgment call, with its rationale and the alternatives
+  considered.
+- `open_questions`: only genuinely unresolved questions. Set
+  `has_clear_best_candidate` to `False` only when a human must choose;
+  otherwise the run continues with the recommendation or the best option.
+"""
+
+
+def design_prompt(
+    issue: Issue,
+    brainstorm: BrainstormResult,
+    instructions: str = "",
+) -> str:
+    """Build the prompt for the design phase."""
+    return f"""# Design: {issue.title}
+
+You are the coder-bee design agent. Follow `/skills/brainstorming/SKILL.md` and
+read the worktree so the design is grounded in the real code.
+
+{_issue_section(issue)}
+
+## Brainstorm result
+
+### Summary
+
+{brainstorm.summary}
+
+### Approach
+
+{brainstorm.approach}
+
+### Decisions
+
+{_decisions_section(brainstorm.decisions)}
+
+### Open questions
+
+{_questions_section(brainstorm.open_questions)}
+
+## Rules
+
+There is no human approval gate in this run: the pull request reviewer approves
+the design together with the code. Do not implement the change; produce the
+design document only.
+
+Follow the decisions above. If the code contradicts a decision, say so in the
+document instead of silently changing direction. A question with a clear best
+candidate is settled: design for the recommended option and record it as a
+decision.
+
+{_instructions_section(instructions)}
+
+## What to return
+
+Return only the complete design document in Markdown as your final message. Do
+not write files. Start with a level-one heading and cover the problem, the
+constraints, the chosen approach, the decisions, the interfaces that change, how
+the change will be tested, and the risks that remain.
+"""
+
+
+def plan_prompt(
+    issue: Issue,
+    brainstorm: BrainstormResult,
+    design: str,
+    instructions: str = "",
+) -> str:
+    """Build the prompt for the planning phase."""
+    return f"""# Implementation plan: {issue.title}
+
+You are the coder-bee planning agent. Follow
+`/skills/writing-plans/SKILL.md` and `/skills/test-driven-development/SKILL.md`,
+and read the worktree.
+
+{_issue_section(issue)}
+
+## Brainstorm summary
+
+{brainstorm.summary}
+
+## Design document
+
+{_text_or_none(design, "(empty)")}
+
+{_instructions_section(instructions)}
+
+## Rules
+
+Write a plan another agent can execute without re-deriving the design. Break the
+work into ordered tasks, each naming the files it touches and the failing test
+to write first. Keep every task independently reviewable. Do not implement code.
+
+## What to return
+
+Return only the complete plan document in Markdown as your final message. Do not
+write files.
+"""
+
+
+def implement_prompt(
+    issue: Issue,
+    design: str,
+    plan: str,
+    instructions: str = "",
+) -> str:
+    """Build the prompt for the implementation phase."""
+    return f"""# Implement: {issue.title}
+
+You are the coder-bee implementation agent. Follow
+`/skills/executing-plans/SKILL.md` and `/skills/test-driven-development/SKILL.md`.
+The worktree already contains the target repository checked out on the run's
+branch.
+
+{_issue_section(issue)}
+
+## Design document
+
+{_text_or_none(design, "(empty)")}
+
+## Implementation plan
+
+{_text_or_none(plan, "(empty)")}
+
+{_instructions_section(instructions)}
+
+## Rules
+
+- Follow the plan task by task. Write the failing test first, run it, implement
+  until it passes, then refactor.
+- Work only inside the worktree. Do not commit, branch, push, label, or comment:
+  the harness owns git and GitHub.
+- Use the `run_command` tool for tests and builds. It runs one allowlisted
+  command without a shell; you cannot run `git` or `gh`.
+- Do not weaken, skip, or delete existing tests to make the suite pass.
+- If the plan is wrong or blocked by something it did not foresee, make the
+  smallest defensible change and report it instead of stopping silently.
+
+## What to return
+
+Return a concise report of what changed, the exact commands you ran with their
+results, and anything unfinished.
+"""
+
+
+def review_prompt(
+    issue: Issue,
+    design: str,
+    plan: str,
+    diff: str,
+    verification_output: str,
+    instructions: str = "",
+) -> str:
+    """Build the prompt for the review phase."""
+    return f"""# Review: {issue.title}
+
+You are a fresh-context reviewer. You have no tools and you cannot run tests;
+judge the change from the evidence below.
+
+{_issue_section(issue)}
+
+## Design document
+
+{_text_or_none(design, "(empty)")}
+
+## Implementation plan
+
+{_text_or_none(plan, "(empty)")}
+
+## Diff
+
+```diff
+{diff.strip() or "(empty diff)"}
+```
+
+## Verification output
+
+{verification_output.strip() or "(no verification output)"}
+
+{_instructions_section(instructions)}
+
+## Severity
+
+- `critical`: the change is wrong, unsafe, or cannot ship as written.
+- `major`: a real defect, regression, or missing test that must be fixed before
+  review.
+- `minor`: a non-blocking improvement. Style preferences are `minor` by
+  definition and cannot block the pull request.
+
+## Rules
+
+- Check the diff against the design and the plan, not against your own taste.
+- A missing, weak, or irrelevant test is itself a finding.
+- `changes_requested` requires at least one critical or major finding.
+- `approve` is correct when only minor findings remain.
+
+## What to return
+
+Return one `ReviewResult` object with a verdict, a summary, and every finding.
+Include file and line when you can point at them, and a concrete suggested fix
+when one is obvious.
+"""
+
+
+def fix_prompt(
+    issue: Issue,
+    findings: Sequence[Finding],
+    instructions: str = "",
+) -> str:
+    """Build the prompt for a review-fix round."""
+    return f"""# Fix review findings: {issue.title}
+
+You are the coder-bee fix agent. Follow
+`/skills/receiving-code-review/SKILL.md` and
+`/skills/test-driven-development/SKILL.md`.
+
+{_issue_section(issue)}
+
+## Findings to address
+
+{_findings_section(findings)}
+
+{_instructions_section(instructions)}
+
+## Rules
+
+- Verify each finding against the code before changing anything. Address every
+  critical and major finding; reject a finding only with a reason that holds up
+  against the code.
+- Write or update a failing test that exposes each real defect before fixing it.
+- Keep the change scoped to the findings; do not refactor unrelated code.
+- Work only inside the worktree. Do not commit, branch, push, label, or comment:
+  the harness owns git and GitHub.
+- Use the `run_command` tool for tests and builds. It runs one allowlisted
+  command without a shell; you cannot run `git` or `gh`.
+
+## What to return
+
+Return a concise report of how each finding was addressed or why it was
+rejected, the exact commands you ran with their results, and anything
+unfinished.
+"""
+
+
+def _issue_section(issue: Issue) -> str:
+    labels = ", ".join(issue.labels) or NOTHING
+    return f"""## Issue
+
+- Number: #{issue.number}
+- Title: {issue.title}
+- URL: {issue.url}
+- Labels: {labels}
+
+### Issue body
+
+{_text_or_none(_strip_marker(issue.body), "(empty)")}"""
+
+
+def _answers_section(answers: Sequence[Comment]) -> str:
+    human = [answer for answer in answers if NEEDS_INPUT_MARKER not in answer.body]
+    if not human:
+        return """## Human answers
+
+(none)
+
+No human has answered yet. Every decision you record is your own judgment."""
+
+    blocks = []
+    for index, answer in enumerate(human, start=1):
+        author = answer.author or "unknown"
+        body = _text_or_none(_strip_marker(answer.body), "(empty)")
+        blocks.append(f"### Answer {index} — {author}\n\n{body}")
+    return "## Human answers\n\n" + "\n\n".join(blocks)
+
+
+def _previous_questions_section(previous_questions: str) -> str:
+    previous = _strip_marker(previous_questions)
+    return f"""## Previous agent questions
+
+{_text_or_none(previous, NOTHING)}
+
+These were already posted to the issue. They are not human input."""
+
+
+def _instructions_section(instructions: str) -> str:
+    return f"""## Project instructions
+
+{_text_or_none(instructions, "(none provided)")}"""
+
+
+def _decisions_section(decisions: Sequence[Decision]) -> str:
+    if not decisions:
+        return NOTHING
+    blocks = []
+    for decision in decisions:
+        alternatives = ", ".join(decision.alternatives) or NOTHING
+        source = (
+            "settled without user input"
+            if decision.made_without_user_input
+            else "settled with the user"
+        )
+        blocks.append(
+            f"- **{decision.topic}**: {decision.chosen} — {decision.rationale}\n"
+            f"  - Alternatives: {alternatives}\n"
+            f"  - Source: {source}"
+        )
+    return "\n".join(blocks)
+
+
+def _questions_section(questions: Sequence[Question]) -> str:
+    if not questions:
+        return NOTHING
+    blocks = []
+    for question in questions:
+        options = ", ".join(question.options) or NOTHING
+        recommendation = question.recommendation or NOTHING
+        status = (
+            "settled by its recommendation"
+            if question.has_clear_best_candidate
+            else "blocking: no clear best candidate"
+        )
+        blocks.append(
+            f"- **{question.question}** — {question.context}\n"
+            f"  - Options: {options}\n"
+            f"  - Recommendation: {recommendation}\n"
+            f"  - Status: {status}"
+        )
+    return "\n".join(blocks)
+
+
+def _findings_section(findings: Sequence[Finding]) -> str:
+    if not findings:
+        return NOTHING
+    blocks = []
+    for index, finding in enumerate(findings, start=1):
+        block = f"### {index}. [{finding.severity}] {finding.title}"
+        if finding.file:
+            location = finding.file
+            if finding.line is not None:
+                location = f"{location}:{finding.line}"
+            block += f" ({location})"
+        block += f"\n\n{finding.detail}"
+        if finding.suggested_fix:
+            block += f"\n\nSuggested fix: {finding.suggested_fix}"
+        blocks.append(block)
+    return "\n\n".join(blocks)
+
+
+def _strip_marker(text: str) -> str:
+    return text.replace(NEEDS_INPUT_MARKER, "").strip()
+
+
+def _text_or_none(text: str, placeholder: str) -> str:
+    return text.strip() or placeholder
