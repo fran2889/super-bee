@@ -1,10 +1,19 @@
-"""Phase logging is on by default and does not change node results."""
+"""Default logging keeps phase lines and drops third-party HTTP noise."""
 
 from __future__ import annotations
 
 import logging
 
+from coder_bee.cli import _configure_logging
 from coder_bee.graph import _logged
+
+
+def test_configure_logging_keeps_phase_logs_and_suppresses_http():
+    _configure_logging()
+
+    assert logging.getLogger("coder_bee").getEffectiveLevel() == logging.INFO
+    for name in ("httpx", "httpcore", "openai", "urllib3"):
+        assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING
 
 
 def test_logged_phase_emits_start_and_done(caplog):

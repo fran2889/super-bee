@@ -201,12 +201,15 @@ def build_services(
 
 
 def _configure_logging() -> None:
-    """Log phase transitions to stdout by default."""
+    """Log coder-bee phase transitions without third-party HTTP noise."""
     logging.basicConfig(
-        level=logging.INFO,
+        level=logging.WARNING,
         format="%(asctime)s %(levelname)s coder-bee %(message)s",
         stream=sys.stdout,
     )
+    logging.getLogger("coder_bee").setLevel(logging.INFO)
+    for noisy in ("httpx", "httpcore", "openai", "urllib3"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 def _load_environment() -> None:
