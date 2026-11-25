@@ -8,6 +8,7 @@ claim is routed to :func:`~coder_bee.nodes.fail.fail_issue` for cleanup.
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable, Mapping
 from functools import partial
@@ -52,6 +53,37 @@ __all__ = [
 ]
 
 _REQUIRED_KEYS = ("issue_url", "repo", "claim_source", "config", "global_config")
+logger = logging.getLogger("coder_bee")
+
+
+def _logged(
+    name: str, node: Callable[[GraphState], dict[str, Any]]
+) -> Callable[[GraphState], dict[str, Any]]:
+    """Log a node's start and result on the default ``coder_bee`` logger."""
+
+    def logged(state: GraphState) -> dict[str, Any]:
+        issue = (state.get("issue") or {}).get("number") or state.get("issue_url", "?")
+        logger.info("issue=%s phase=%s start", issue, name)
+        try:
+            result = node(state)
+        except Exception as exc:
+            logger.info("issue=%s phase=%s failed error=%s", issue, name, exc)
+            raise
+        if isinstance(result, dict) and result.get("error"):
+            logger.info("issue=%s phase=%s done error=%s", issue, name, result["error"])
+        elif isinstance(result, dict) and result.get("outcome"):
+            logger.info(
+                "issue=%s phase=%s done outcome=%s",
+                issue,
+                name,
+                result["outcome"],
+            )
+        else:
+            logger.info("issue=%s phase=%s done", issue, name)
+        return result
+
+    logged.__name__ = f"logged_{name}"
+    return logged
 
 
 def build_graph(
@@ -61,24 +93,49 @@ def build_graph(
     """Compile the workflow graph for one issue's services."""
     builder = StateGraph(GraphState)
 
-    builder.add_node("resolve", partial(resolve_issue, services))
-    builder.add_node("claim", _guard("claim", partial(claim_issue, services)))
-    builder.add_node("prepare", _guard("prepare", partial(prepare_worktree, services)))
+    builder.add_node("resolve", _logged("resolve", partial(resolve_issue, services)))
     builder.add_node(
-        "brainstorm", _guard("brainstorm", partial(brainstorm_issue, services))
+        "claim", _logged("claim", _guard("claim", partial(claim_issue, services)))
     )
-    builder.add_node("design", _guard("design", partial(write_design, services)))
-    builder.add_node("plan", _guard("plan", partial(write_plan, services)))
     builder.add_node(
-        "implement", _guard("implement", partial(implement_issue, services))
+        "prepare",
+        _logged("prepare", _guard("prepare", partial(prepare_worktree, services))),
     )
-    builder.add_node("verify", _guard("verify", partial(verify_issue, services)))
-    builder.add_node("review", _guard("review", partial(review_issue, services)))
-    builder.add_node("publish", _guard("publish", partial(publish_issue, services)))
     builder.add_node(
-        "request_input", _guard("request_input", partial(request_input, services))
+        "brainstorm",
+        _logged(
+            "brainstorm", _guard("brainstorm", partial(brainstorm_issue, services))
+        ),
     )
-    builder.add_node("failed", _guard("failed", partial(fail_issue, services)))
+    builder.add_node(
+        "design", _logged("design", _guard("design", partial(write_design, services)))
+    )
+    builder.add_node(
+        "plan", _logged("plan", _guard("plan", partial(write_plan, services)))
+    )
+    builder.add_node(
+        "implement",
+        _logged("implement", _guard("implement", partial(implement_issue, services))),
+    )
+    builder.add_node(
+        "verify", _logged("verify", _guard("verify", partial(verify_issue, services)))
+    )
+    builder.add_node(
+        "review", _logged("review", _guard("review", partial(review_issue, services)))
+    )
+    builder.add_node(
+        "publish",
+        _logged("publish", _guard("publish", partial(publish_issue, services))),
+    )
+    builder.add_node(
+        "request_input",
+        _logged(
+            "request_input", _guard("request_input", partial(request_input, services))
+        ),
+    )
+    builder.add_node(
+        "failed", _logged("failed", _guard("failed", partial(fail_issue, services)))
+    )
 
     builder.add_edge(START, "resolve")
     _forward(builder, "resolve", "claim")

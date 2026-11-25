@@ -22,5 +22,9 @@ def write_design(services: Services, state: GraphState) -> dict[str, Any]:
     path = document_path(state, "design")
     write_document(path, document)
     number = state["issue"]["number"]
-    services.git.commit_all(f"docs: add design for issue #{number}")
+    services.git.commit_all(
+        f"docs: add design for issue #{number}",
+        author_name=services.config.git_name,
+        author_email=services.config.git_email,
+    )
     return {"design_path": str(path)}

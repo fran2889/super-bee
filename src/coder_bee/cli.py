@@ -9,6 +9,7 @@ stale-claim recovery live in :mod:`coder_bee.recovery`.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import signal
 import sys
@@ -85,6 +86,7 @@ def run(argv: Sequence[str] | None = None) -> int:
     ``130``/``143`` after a handled SIGINT/SIGTERM.
     """
     _load_environment()
+    _configure_logging()
     parser = _parser()
     try:
         args = parser.parse_args(argv)
@@ -195,6 +197,15 @@ def build_services(
         worktree_root=workspaces / f"{repo.owner}__{repo.name}",
         claim_store=ClaimStore(root / "claims"),
         runner=command_runner,
+    )
+
+
+def _configure_logging() -> None:
+    """Log phase transitions to stdout by default."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s coder-bee %(message)s",
+        stream=sys.stdout,
     )
 
 

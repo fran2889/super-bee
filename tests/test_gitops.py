@@ -444,3 +444,18 @@ def test_remote_branch_exists_queries_origin(tmp_path):
 
 def test_remote_branch_exists_is_false_when_absent(tmp_path):
     assert not Git(tmp_path, OutputRunner("")).remote_branch_exists("agent/missing")
+
+
+def test_commit_all_uses_explicit_identity(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-b", "main")
+    (repo / "a.txt").write_text("a")
+    g = Git(repo, SubprocessRunner())
+    g.commit_all(
+        "feat: identity",
+        author_name="Coder Bee",
+        author_email="coder-bee@example.com",
+    )
+    author = git(repo, "log", "-1", "--format=%an <%ae>")
+    assert author == "Coder Bee <coder-bee@example.com>"

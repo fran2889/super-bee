@@ -582,6 +582,8 @@ instructions: |
 | `agent` | repo only | `default_agent` | Selects a global profile. Also `CODER_BEE_AGENT`. |
 | `model` | global profile, repo | none, required after resolution | `<provider>:<model>` for all phases. |
 | `review_model` | global profile, repo | `model` | Reviewer model. |
+| `git_name` | global, repo | none | Commit author name; repo overrides global. |
+| `git_email` | global, repo | none | Commit author email; repo overrides global. Both identity fields or neither. |
 | `base_branch` | global, repo | `main` | Branch fetched and used as worktree base. |
 | `repo_path` | repo only | null | Existing clean checkout instead of the cached clone. |
 | `verify_command` | repo only | auto-detected | Full test command run by the verify node. Cannot be global. |

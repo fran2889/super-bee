@@ -121,6 +121,8 @@ class GlobalConfig(BaseModel):
 
     default_agent: ProfileName | None = None
     agents: dict[str, AgentProfile] = Field(default_factory=dict)
+    git_name: NonEmptyString | None = None
+    git_email: NonEmptyString | None = None
     workers: int = Field(default=1, ge=1, le=8)
     max_review_rounds: int = Field(default=2, ge=1, le=5)
     allowed_commands: tuple[CommandPrefix, ...] = DEFAULT_ALLOWED_COMMANDS
@@ -145,6 +147,8 @@ class RepoConfig(BaseModel):
     agent: ProfileName | None = None
     model: NonEmptyString | None = None
     review_model: NonEmptyString | None = None
+    git_name: NonEmptyString | None = None
+    git_email: NonEmptyString | None = None
     base_branch: NonEmptyString | None = None
     repo_path: Path | None = None
     verify_command: NonEmptyString | None = None
@@ -163,6 +167,8 @@ class ResolvedConfig(BaseModel):
     agent_name: str | None = None
     model: NonEmptyString
     review_model: NonEmptyString
+    git_name: NonEmptyString | None = None
+    git_email: NonEmptyString | None = None
     base_branch: NonEmptyString = "main"
     repo_path: Path | None = None
     verify_command: str | None = None
@@ -283,6 +289,11 @@ def resolve_config(
         or model
     )
 
+    git_name = repo_config.git_name or global_config.git_name
+    git_email = repo_config.git_email or global_config.git_email
+    if (git_name is None) != (git_email is None):
+        raise ConfigError("git_name and git_email must be configured together")
+
     workers = cli_workers
     if workers is None:
         workers = _env_int(env, "CODER_BEE_WORKERS")
@@ -323,6 +334,8 @@ def resolve_config(
             agent_name=agent_name,
             model=model,
             review_model=review_model,
+            git_name=git_name,
+            git_email=git_email,
             base_branch=repo_config.base_branch or global_config.base_branch,
             repo_path=repo_path,
             verify_command=repo_config.verify_command,

@@ -24,5 +24,9 @@ def write_plan(services: Services, state: GraphState) -> dict[str, Any]:
     path = document_path(state, "plan")
     write_document(path, document)
     number = state["issue"]["number"]
-    services.git.commit_all(f"docs: add plan for issue #{number}")
+    services.git.commit_all(
+        f"docs: add plan for issue #{number}",
+        author_name=services.config.git_name,
+        author_email=services.config.git_email,
+    )
     return {"plan_path": str(path)}

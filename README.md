@@ -71,6 +71,9 @@ agents:
   claude:
     model: anthropic:claude-sonnet-4-6
 
+git_name: Fran
+git_email: 269826998+fran2889@users.noreply.github.com
+
 workers: 2
 max_review_rounds: 2
 allowed_commands: ["uv run", "uv sync", "pytest", "npm test", "make", "ruff", "mypy"]
@@ -86,6 +89,11 @@ labels:
 global `workers` → `1`. Values outside `1..8` are an error.
 `max_review_rounds=N` allows N fix attempts for verification failures and N fix
 attempts for blocking review findings, independently.
+
+`git_name` and `git_email` set the identity used for commits in the cached
+clone/worktree. Set both or neither; the repo file may override either field.
+This matters because cached clones live outside `~/Projects`, so a global
+`includeIf` git rule may not apply there.
 
 ### Repo override example
 
@@ -213,6 +221,17 @@ the answered question, and edits its previous marker comment instead of posting
 a duplicate.
 
 ## State and concurrency
+
+Every run logs phase transitions to stdout by default:
+
+```
+2026-11-25 08:12:01,123 INFO coder-bee issue=317 phase=brainstorm start
+2026-11-25 08:14:44,456 INFO coder-bee issue=317 phase=brainstorm done
+```
+
+The phases are `resolve`, `claim`, `prepare`, `brainstorm`, `design`, `plan`,
+`implement`, `verify`, `review`, `publish`, `request_input`, and `failed`.
+No `--verbose` flag is needed; redirect or `tee` the command to keep a log.
 
 All state is local. Under `$XDG_DATA_HOME/coder-bee` (default
 `~/.local/share/coder-bee`):

@@ -6,6 +6,11 @@
 # Select a profile from the global config (default_agent is used otherwise).
 # agent: go
 
+# Commit identity for the cached clone/worktree. Overrides the global values;
+# set both or neither.
+# git_name: Fran
+# git_email: 269826998+fran2889@users.noreply.github.com
+
 # Direct model overrides, bypassing the selected profile.
 # model: opencode-go/kimi-k3
 # review_model: opencode-go/glm-5.3

@@ -269,15 +269,35 @@ class Git:
         """Move ``HEAD`` back to ``sha`` while keeping changes staged."""
         self._run("reset", "--soft", sha)
 
-    def commit_all(self, message: str) -> str | None:
-        """Commit every change, returning the new SHA or ``None`` when clean."""
+    def commit_all(
+        self,
+        message: str,
+        *,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> str | None:
+        """Commit every change, returning the new SHA or ``None`` when clean.
+
+        An explicit git identity is carried into the commit so cached clones
+        outside the user's global git ``includeIf`` paths still work.
+        """
         self._run("add", "-A")
         staged = self._run("diff", "--cached", "--quiet", check=False)
         if staged.returncode == 0:
             return None
         if staged.returncode != 1:
             raise CommandError(staged)
-        self._run("commit", "-m", message)
+        args: list[str] = []
+        if author_name is not None and author_email is not None:
+            args.extend(
+                (
+                    "-c",
+                    f"user.name={author_name}",
+                    "-c",
+                    f"user.email={author_email}",
+                )
+            )
+        self._run(*args, "commit", "-m", message)
         return self.head()
 
     def head(self, rev: str = "HEAD") -> str:

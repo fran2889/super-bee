@@ -416,3 +416,29 @@ def test_load_missing_or_invalid_file_is_config_error(tmp_path):
     path.write_text("- just\n- a list\n")
     with pytest.raises(ConfigError):
         load_global(path)
+
+
+def test_git_identity_resolves_and_requires_both_fields():
+    cfg = resolve_config(
+        global_config=GlobalConfig(
+            default_agent="go",
+            agents={"go": AgentProfile(model="m")},
+            git_name="Global Name",
+            git_email="global@example.com",
+        ),
+        repo_config=RepoConfig(git_email="repo@example.com"),
+        env={},
+    )
+    assert cfg.git_name == "Global Name"
+    assert cfg.git_email == "repo@example.com"
+
+    with pytest.raises(ConfigError):
+        resolve_config(
+            global_config=GlobalConfig(
+                default_agent="go",
+                agents={"go": AgentProfile(model="m")},
+                git_name="Only Name",
+            ),
+            repo_config=RepoConfig(),
+            env={},
+        )

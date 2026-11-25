@@ -219,7 +219,13 @@ class FakeGit:
     def reset_soft(self, sha: str) -> None:
         self.resets.append(sha)
 
-    def commit_all(self, message: str) -> str | None:
+    def commit_all(
+        self,
+        message: str,
+        *,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> str | None:
         self.commits.append(message)
         return f"commit-{len(self.commits)}"
 

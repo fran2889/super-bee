@@ -35,7 +35,11 @@ def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
     if services.git.head() != expected_head:
         services.git.reset_soft(expected_head)
         message = f"test: preserve changes from issue #{state['issue']['number']}"
-        services.git.commit_all(message)
+        services.git.commit_all(
+            message,
+            author_name=services.config.git_name,
+            author_email=services.config.git_email,
+        )
 
     update: dict[str, Any] = {
         "test_evidence": evidence,

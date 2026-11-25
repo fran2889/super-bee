@@ -155,7 +155,14 @@ def commit_phase(services: Services, expected_head: str, message: str) -> None:
     """Commit the worktree after discarding any commits the agent made."""
     if services.git.head() != expected_head:
         services.git.reset_soft(expected_head)
-    services.git.commit_all(message)
+    services.git.commit_all(message, **_commit_identity(services))
+
+
+def _commit_identity(services: Services) -> dict[str, str | None]:
+    return {
+        "author_name": services.config.git_name,
+        "author_email": services.config.git_email,
+    }
 
 
 def cleanup_worktree(services: Services, state: GraphState) -> None:
