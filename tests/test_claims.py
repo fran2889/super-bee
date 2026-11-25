@@ -90,6 +90,14 @@ def test_claim_read_rejects_incomplete_records(tmp_path):
         ClaimStore(tmp_path).read("acme/widgets", 7)
 
 
+def test_claim_read_rejects_non_utf8_sidecars(tmp_path):
+    path = tmp_path / "acme__widgets"
+    path.mkdir()
+    (path / "7.json").write_bytes(b"\xff\xfe{\x00}\x00")
+    with pytest.raises(ClaimError, match="cannot read claim sidecar"):
+        ClaimStore(tmp_path).read("acme/widgets", 7)
+
+
 def test_claim_read_rejects_unknown_sources(tmp_path):
     path = tmp_path / "acme__widgets"
     path.mkdir()

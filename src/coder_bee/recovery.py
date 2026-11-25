@@ -73,13 +73,14 @@ def cleanup_issue(
     ``agent:review``; otherwise the local branch is deleted and the issue is
     released, adding ``agent:ready`` only when ``requeue`` is true. ``claim``
     may be ``None`` when a sidecar is missing: the branch is then found by its
-    ``agent/issue-<n>-`` prefix and the issue is never requeued.
+    ``agent/issue-<n>-`` prefix and the issue is never requeued. Only worktrees
+    registered with git are removed, so an unrelated directory is untouched.
     """
     branch = _branch(git, issue, claim)
-    worktree = _worktree(git, issue, claim)
+    worktree = _worktree(git, branch, claim)
     pull_request = github.pr_for_branch(branch) if branch else None
 
-    if worktree is not None and worktree.exists():
+    if worktree is not None:
         git.remove_worktree(worktree)
     git.prune()
 
@@ -131,9 +132,25 @@ def _branch(git: Git, issue: int, claim: ClaimRecord | None) -> str:
     return branches[0] if branches else ""
 
 
-def _worktree(git: Git, issue: int, claim: ClaimRecord | None) -> Path | None:
+def _worktree(git: Git, branch: str, claim: ClaimRecord | None) -> Path | None:
+    """Return the registered worktree that must be removed, if any.
+
+    The registered worktree of ``branch`` wins, wherever it lives. A missing
+    sidecar branch is covered by ``branches_with_prefix``; a sidecar path is
+    only trusted when git also lists it, so an unrelated directory can never
+    be force-removed.
+    """
+    root = git.repo_dir.resolve()
+    worktrees = [
+        worktree
+        for worktree in git.list_worktrees()
+        if worktree.path.resolve() != root
+    ]
+    if branch:
+        for worktree in worktrees:
+            if worktree.branch == branch:
+                return worktree.path
     if claim is not None and claim.worktree:
-        return Path(claim.worktree)
-    if git.repo_dir.name != "repo":
-        return None
-    return git.repo_dir.parent / f"issue-{issue}"
+        registered = {worktree.path.resolve(): worktree.path for worktree in worktrees}
+        return registered.get(Path(claim.worktree).resolve())
+    return None

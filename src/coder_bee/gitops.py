@@ -32,6 +32,17 @@ class Worktree:
     base_sha: str
 
 
+@dataclass(frozen=True, slots=True)
+class WorktreeRef:
+    """A checkout registered with a repository, including the main one.
+
+    ``branch`` is ``None`` for a detached or bare checkout.
+    """
+
+    path: Path
+    branch: str | None
+
+
 def slugify(title: str) -> str:
     """Turn an issue title into a short branch-name slug.
 
@@ -126,6 +137,15 @@ class Git:
         """Drop stale worktree administrative entries."""
         self._run("worktree", "prune", cwd=self.repo_dir)
 
+    def list_worktrees(self) -> list[WorktreeRef]:
+        """Return every checkout registered with this repository.
+
+        Includes the main checkout and any linked worktrees, in the order git
+        prints them. A detached checkout has no branch.
+        """
+        result = self._run("worktree", "list", "--porcelain", cwd=self.repo_dir)
+        return _parse_worktrees(result.stdout)
+
     def delete_branch(self, branch: str) -> None:
         """Delete a local branch; remote branches are never touched."""
         if not self.branch_exists(branch):
@@ -198,3 +218,32 @@ class Git:
             cwd=cwd if cwd is not None else self._cwd(),
             check=check,
         )
+
+
+def _parse_worktrees(output: str) -> list[WorktreeRef]:
+    """Parse ``git worktree list --porcelain`` output into records.
+
+    Each record starts with a ``worktree <path>`` line and may carry a
+    ``branch refs/heads/<name>`` line. Records are separated by blank lines,
+    but the parser also tolerates a missing trailing blank line.
+    """
+    refs: list[WorktreeRef] = []
+    path: Path | None = None
+    branch: str | None = None
+
+    def flush() -> None:
+        nonlocal path, branch
+        if path is not None:
+            refs.append(WorktreeRef(path, branch))
+        path, branch = None, None
+
+    for line in output.splitlines():
+        if not line.strip():
+            flush()
+        elif line.startswith("worktree "):
+            flush()
+            path = Path(line.removeprefix("worktree "))
+        elif line.startswith("branch refs/heads/"):
+            branch = line.removeprefix("branch refs/heads/")
+    flush()
+    return refs

@@ -4,7 +4,14 @@ from pathlib import Path
 import pytest
 
 from coder_bee.commands import CommandResult, SubprocessRunner
-from coder_bee.gitops import Git, GitError, Worktree, prepare_checkout, slugify
+from coder_bee.gitops import (
+    Git,
+    GitError,
+    Worktree,
+    WorktreeRef,
+    prepare_checkout,
+    slugify,
+)
 from coder_bee.targets import RepoSpec
 
 REPO = RepoSpec(
@@ -41,6 +48,18 @@ class Recorder:
     def run(self, argv, **kwargs):
         self.calls.append((tuple(argv), kwargs))
         return CommandResult(tuple(argv), 0, "", "")
+
+
+class OutputRunner:
+    """A CommandRunner that records calls and replays a fixed stdout."""
+
+    def __init__(self, stdout: str):
+        self.stdout = stdout
+        self.calls = []
+
+    def run(self, argv, **kwargs):
+        self.calls.append((tuple(argv), kwargs))
+        return CommandResult(tuple(argv), 0, self.stdout, "")
 
 
 def test_slugify():
@@ -149,6 +168,45 @@ def test_branch_helpers(tmp_path):
         "agent/issue-1-first",
         "agent/issue-2-second",
     ]
+
+
+def test_list_worktrees_includes_main_and_linked(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    linked = g.add_worktree(tmp_path / "wt", "agent/issue-1-test", g.head())
+
+    refs = g.list_worktrees()
+
+    assert WorktreeRef(repo, "main") in refs
+    assert WorktreeRef(linked.path, "agent/issue-1-test") in refs
+    assert [ref.path for ref in refs].count(linked.path) == 1
+
+
+def test_list_worktrees_parses_detached_and_bare_checkouts(tmp_path):
+    output = (
+        "worktree /repo\n"
+        "HEAD 1111111\n"
+        "branch refs/heads/main\n"
+        "\n"
+        "worktree /wt\n"
+        "HEAD 2222222\n"
+        "detached\n"
+        "\n"
+        "worktree /bare\n"
+        "bare\n"
+    )
+    runner = OutputRunner(output)
+
+    refs = Git(tmp_path, runner).list_worktrees()
+
+    assert refs == [
+        WorktreeRef(Path("/repo"), "main"),
+        WorktreeRef(Path("/wt"), None),
+        WorktreeRef(Path("/bare"), None),
+    ]
+    argv, kwargs = runner.calls[0]
+    assert argv == ("git", "worktree", "list", "--porcelain")
+    assert kwargs["cwd"] == tmp_path
 
 
 def test_remove_worktree_forces_dirty_worktree(tmp_path):
