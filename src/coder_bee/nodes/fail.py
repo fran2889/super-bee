@@ -13,12 +13,34 @@ _OUTPUT_TAIL_CHARS = 2_000
 
 
 def fail_issue(services: Services, state: GraphState) -> dict[str, Any]:
-    """Comment the failure, mark the issue failed, and clean up without requeue."""
+    """Comment the failure, mark the issue failed, and clean up without requeue.
+
+    Reporting is best-effort: cleanup runs even when the comment or label call
+    fails, and the original failure stays in the returned error.
+    """
     number = state["issue"]["number"]
     error = state.get("error") or "the run failed without a recorded error"
-    services.github.upsert_issue_comment(number, _comment(state, error), FAILED_MARKER)
-    services.github.mark_failed(number, services.config.labels)
-    cleanup_worktree(services, state)
+    problems: list[str] = []
+
+    try:
+        services.github.upsert_issue_comment(
+            number, _comment(state, error), FAILED_MARKER
+        )
+    except Exception as exc:  # noqa: BLE001 - cleanup must still run
+        problems.append(f"failure comment: {type(exc).__name__}: {exc}")
+
+    try:
+        services.github.mark_failed(number, services.config.labels)
+    except Exception as exc:  # noqa: BLE001 - cleanup must still run
+        problems.append(f"failed label: {type(exc).__name__}: {exc}")
+
+    try:
+        cleanup_worktree(services, state)
+    except Exception as exc:  # noqa: BLE001 - report cleanup failure too
+        problems.append(f"cleanup: {type(exc).__name__}: {exc}")
+
+    if problems:
+        error = f"{error} ({'; '.join(problems)})"
     return {"outcome": "failed", "error": error}
 
 

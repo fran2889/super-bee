@@ -143,12 +143,14 @@ def cleanup_worktree(services: Services, state: GraphState) -> None:
             worktree=claim.worktree or state.get("worktree_path", ""),
         )
 
-    cleanup_issue(
-        services.github,
-        services.git,
-        services.config.labels,
-        number,
-        claim,
-        requeue=False,
-    )
-    services.claim_store.remove(repo, number)
+    try:
+        cleanup_issue(
+            services.github,
+            services.git,
+            services.config.labels,
+            number,
+            claim,
+            requeue=False,
+        )
+    finally:
+        services.claim_store.remove(repo, number)

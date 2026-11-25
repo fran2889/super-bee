@@ -14,14 +14,37 @@ from coder_bee.state import GraphState
 def request_input(services: Services, state: GraphState) -> dict[str, Any]:
     """Post the blocking questions, pause the issue, and clean up its worktree.
 
-    The issue is deliberately not requeued: the user answers and then adds the
-    ready label themselves.
+    Posting and labelling are best-effort: cleanup runs even when either call
+    fails. A failed side effect makes the outcome ``failed`` so the graph routes
+    the issue to the failure path instead of leaving it silently unlabelled.
     """
     number = state["issue"]["number"]
-    body = _comment(services, state)
-    comment_url = services.github.upsert_issue_comment(number, body, NEEDS_INPUT_MARKER)
-    services.github.mark_needs_input(number, services.config.labels)
-    cleanup_worktree(services, state)
+    comment_url = None
+    problems: list[str] = []
+
+    try:
+        comment_url = services.github.upsert_issue_comment(
+            number, _comment(services, state), NEEDS_INPUT_MARKER
+        )
+    except Exception as exc:  # noqa: BLE001 - cleanup must still run
+        problems.append(f"needs-input comment: {type(exc).__name__}: {exc}")
+
+    try:
+        services.github.mark_needs_input(number, services.config.labels)
+    except Exception as exc:  # noqa: BLE001 - cleanup must still run
+        problems.append(f"needs-input label: {type(exc).__name__}: {exc}")
+
+    try:
+        cleanup_worktree(services, state)
+    except Exception as exc:  # noqa: BLE001 - report cleanup failure too
+        problems.append(f"cleanup: {type(exc).__name__}: {exc}")
+
+    if problems:
+        return {
+            "outcome": "failed",
+            "comment_url": comment_url,
+            "error": "; ".join(problems),
+        }
     return {"outcome": "needs_input", "comment_url": comment_url}
 
 

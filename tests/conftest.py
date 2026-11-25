@@ -88,6 +88,9 @@ class FakeGitHub:
         self.pr_url: str | None = None
         self.fail_pr_comment = False
         self.pr_comment_failures = 0
+        self.fail_issue_comment = False
+        self.fail_mark_failed = False
+        self.fail_mark_needs_input = False
 
     def view_issue(self, number: int) -> Issue:
         if number != self.issue.number:
@@ -104,12 +107,18 @@ class FakeGitHub:
         self.reviewed.append(number)
 
     def mark_needs_input(self, number: int, labels: LabelSet) -> None:
+        if self.fail_mark_needs_input:
+            raise GitHubError("needs-input label update failed")
         self.needs_input.append(number)
 
     def mark_failed(self, number: int, labels: LabelSet) -> None:
+        if self.fail_mark_failed:
+            raise GitHubError("failed label update failed")
         self.failed.append(number)
 
     def upsert_issue_comment(self, number: int, body: str, marker: str) -> str:
+        if self.fail_issue_comment:
+            raise GitHubError("issue comment failed")
         url = f"{ISSUE_URL}#issuecomment-fake-{len(self.issue_comments) + 1}"
         self.issue_comments.append(
             Comment(

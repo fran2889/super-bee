@@ -17,7 +17,6 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from pydantic import ValidationError
 
 from coder_bee.agents import DeepAgentBackend
 from coder_bee.claims import ClaimStore
@@ -211,21 +210,18 @@ def _resolved_config(configurable: Mapping[str, Any]) -> ResolvedConfig:
     value = configurable["config"]
     if isinstance(value, ResolvedConfig):
         return value
-    try:
-        return ResolvedConfig.model_validate(value)
-    except ValidationError:
-        repo_config = RepoConfig.model_validate(value)
-        global_value = configurable["global_config"]
-        global_config = (
-            global_value
-            if isinstance(global_value, GlobalConfig)
-            else GlobalConfig.model_validate(global_value)
-        )
-        return resolve_config(
-            global_config=global_config,
-            repo_config=repo_config,
-            env=os.environ,
-        )
+    repo_config = RepoConfig.model_validate(value)
+    global_value = configurable["global_config"]
+    global_config = (
+        global_value
+        if isinstance(global_value, GlobalConfig)
+        else GlobalConfig.model_validate(global_value)
+    )
+    return resolve_config(
+        global_config=global_config,
+        repo_config=repo_config,
+        env=os.environ,
+    )
 
 
 def _data_root() -> Path:

@@ -267,6 +267,60 @@ def test_fail_issue_comments_the_error_and_cleans_up(fakes, state):
     assert fakes.claims.read("acme/widgets", 7) is None
 
 
+def test_fail_issue_cleans_up_when_the_comment_fails(fakes, state):
+    register_worktree(fakes, state)
+    state["error"] = "RuntimeError: original"
+    fakes.github.fail_issue_comment = True
+
+    out = fail_issue(fakes.services, state)
+
+    assert out["outcome"] == "failed"
+    assert "RuntimeError: original" in out["error"]
+    assert fakes.github.released == [(7, False)]
+    assert fakes.git.removed == [Path(state["worktree_path"])]
+    assert fakes.claims.read("acme/widgets", 7) is None
+
+
+def test_fail_issue_cleans_up_when_the_label_update_fails(fakes, state):
+    register_worktree(fakes, state)
+    state["error"] = "RuntimeError: original"
+    fakes.github.fail_mark_failed = True
+
+    out = fail_issue(fakes.services, state)
+
+    assert out["outcome"] == "failed"
+    assert "RuntimeError: original" in out["error"]
+    assert fakes.github.released == [(7, False)]
+    assert fakes.git.removed == [Path(state["worktree_path"])]
+    assert fakes.claims.read("acme/widgets", 7) is None
+
+
+def test_needs_input_cleans_up_when_the_comment_fails(fakes, state):
+    register_worktree(fakes, state)
+    fakes.github.fail_issue_comment = True
+
+    out = request_input(fakes.services, state)
+
+    assert out["outcome"] == "failed"
+    assert "comment" in out["error"]
+    assert fakes.github.released == [(7, False)]
+    assert fakes.git.removed == [Path(state["worktree_path"])]
+    assert fakes.claims.read("acme/widgets", 7) is None
+
+
+def test_needs_input_cleans_up_when_the_label_update_fails(fakes, state):
+    register_worktree(fakes, state)
+    fakes.github.fail_mark_needs_input = True
+
+    out = request_input(fakes.services, state)
+
+    assert out["outcome"] == "failed"
+    assert "label" in out["error"]
+    assert fakes.github.released == [(7, False)]
+    assert fakes.git.removed == [Path(state["worktree_path"])]
+    assert fakes.claims.read("acme/widgets", 7) is None
+
+
 def test_publish_body_carries_the_required_evidence(fakes, state):
     out = publish_issue(fakes.services, state)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from coder_bee.config import GlobalConfig
-from coder_bee.graph import build_graph, make_graph
+from coder_bee.graph import _resolved_config, build_graph, make_graph
 from coder_bee.schemas import Finding, ReviewResult
 from coder_bee.state import initial_state
 
@@ -58,6 +58,18 @@ def test_blocking_brainstorm_reaches_request_input(fakes):
     assert fakes.github.needs_input == [7]
     assert fakes.github.released == [(7, False)]
     assert fakes.github.issue_comments[-1].body.startswith("## Agent needs input")
+
+
+def test_needs_input_side_effect_failure_routes_to_fail(fakes):
+    fakes.github.fail_issue_comment = True
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "failed"
+    assert "needs-input comment" in result["error"]
+    assert fakes.github.created_prs == []
+    assert fakes.claims.read(REPO, 7) is None
+    assert fakes.git.removed == [Path(result["worktree_path"])]
 
 
 def test_an_exception_in_a_node_routes_to_fail_issue(fakes):
@@ -173,3 +185,26 @@ def test_make_graph_requires_every_documented_key():
 
     with pytest.raises(InputError, match="issue_url"):
         make_graph({"configurable": {}})
+
+
+def test_raw_repo_config_is_merged_with_the_global_config():
+    global_config = GlobalConfig(
+        allowed_commands=("make test", "ruff"),
+        labels={"review": "agent:needs-look"},
+        base_branch="develop",
+        max_review_rounds=4,
+    )
+
+    resolved = _resolved_config(
+        {
+            "config": {"model": "repo:model", "review_model": "repo:review"},
+            "global_config": global_config,
+        }
+    )
+
+    assert resolved.model == "repo:model"
+    assert resolved.review_model == "repo:review"
+    assert resolved.allowed_commands == ("make test", "ruff")
+    assert resolved.labels.review == "agent:needs-look"
+    assert resolved.base_branch == "develop"
+    assert resolved.max_review_rounds == 4
