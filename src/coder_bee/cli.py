@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dotenv import find_dotenv, load_dotenv
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from coder_bee import __version__
@@ -68,6 +69,7 @@ def run(argv: Sequence[str] | None = None) -> int:
     ``2`` for invalid input or a held repository lock, and ``130``/``143``
     after a handled SIGINT/SIGTERM.
     """
+    _load_environment()
     parser = _parser()
     try:
         args = parser.parse_args(argv)
@@ -164,6 +166,15 @@ def build_services(
         claim_store=ClaimStore(root / "claims"),
         runner=command_runner,
     )
+
+
+def _load_environment() -> None:
+    """Load ``.env`` from the working directory or its parents.
+
+    Existing exported variables win: a value in the process environment is
+    never replaced by a value from the file.
+    """
+    load_dotenv(find_dotenv(usecwd=True), override=False)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -351,7 +362,7 @@ def _run_issue(resolution: _Resolution, stop: threading.Event) -> int:
                 data_root=resolution.data_root,
             )
             graph = build_graph(services, checkpointer)
-            result = _invoke(graph, target, "explicit")
+            result = _invoke(graph, target, "explicit", checkpointer)
 
         if stop.is_set():
             _cleanup_remaining(resolution, github, claims, [target.number])
@@ -381,7 +392,7 @@ def _run_repository(resolution: _Resolution, stop: threading.Event) -> int:
                     data_root=resolution.data_root,
                 )
                 graph = build_graph(services, checkpointer)
-                return _invoke(graph, issue, "queue")
+                return _invoke(graph, issue, "queue", checkpointer)
 
             results = run_batch(
                 numbers,
@@ -400,10 +411,18 @@ def _invoke(
     graph: Any,
     issue: IssueSpec,
     claim_source: ClaimSource,
+    checkpointer: Any,
 ) -> IssueResult:
-    """Invoke one graph run, keeping input errors distinct from failures."""
+    """Invoke one graph run from a fresh checkpoint thread.
+
+    coder-bee v1 does not resume: the thread from an earlier invocation is
+    deleted before starting, so old channels such as ``worktree_base_sha``
+    cannot merge into this run. The model ``session_id`` stays stable per issue.
+    """
+    thread_id = _thread_id(issue)
+    _reset_checkpoint_thread(checkpointer, thread_id)
     state = initial_state(issue.url, issue.repo.slug, claim_source)
-    config = {"configurable": {"thread_id": f"{issue.repo.slug}:{issue.number}"}}
+    config = {"configurable": {"thread_id": thread_id}}
     try:
         result = graph.invoke(state, config) or {}
     except InputError as exc:
@@ -459,6 +478,22 @@ def _cleanup_remaining(
             claims.remove(resolution.repo.slug, number)
         except CoderBeeError:
             continue
+
+
+def _thread_id(issue: IssueSpec) -> str:
+    return f"{issue.repo.slug}:{issue.number}"
+
+
+def _reset_checkpoint_thread(checkpointer: Any, thread_id: str) -> None:
+    """Delete an earlier run's checkpoints for ``thread_id`` when supported.
+
+    ``SqliteSaver`` (and the other LangGraph savers shipped with the installed
+    version) implement ``delete_thread``. A lightweight test double without it
+    simply starts from a clean thread.
+    """
+    delete = getattr(checkpointer, "delete_thread", None)
+    if delete is not None:
+        delete(thread_id)
 
 
 def _issue_spec(repo: RepoSpec, summary: IssueSummary) -> IssueSpec:

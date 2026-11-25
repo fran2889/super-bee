@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -10,6 +13,7 @@ import pytest
 
 from coder_bee import cli
 from coder_bee.batch import IssueResult
+from coder_bee.claims import ClaimRecord, ClaimStore
 from coder_bee.commands import SubprocessRunner
 from coder_bee.config import ResolvedConfig
 from coder_bee.github import IssueSummary
@@ -46,6 +50,7 @@ def write_global_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     path.write_text("default_agent: go\nagents:\n  go:\n    model: test:model\n")
     monkeypatch.setenv("CODER_BEE_GLOBAL_CONFIG", str(path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("CODER_BEE_CONFIG", raising=False)
     monkeypatch.delenv("CODER_BEE_WORKERS", raising=False)
     monkeypatch.delenv("CODER_BEE_AGENT", raising=False)
@@ -101,6 +106,24 @@ class FakeGraph:
 @contextmanager
 def no_checkpointer(_data_root):
     yield object()
+
+
+def resolution_for(tmp_path: Path) -> cli._Resolution:
+    repo_spec = RepoSpec(
+        owner="acme",
+        name="widgets",
+        slug=REPO,
+        clone_url=f"https://github.com/{REPO}.git",
+    )
+    return cli._Resolution(
+        target=repo_spec,
+        repo=repo_spec,
+        config=ResolvedConfig(model="test:model", review_model="test:model"),
+        verify=VerifyCommand("pytest -q", ("pytest", "-q"), "config"),
+        checkout=object(),
+        runner=object(),
+        data_root=tmp_path,
+    )
 
 
 def patch_resolution(monkeypatch, repo: Path, *, github=None, graph=None) -> None:
@@ -208,6 +231,45 @@ def test_dry_run_rejects_a_verify_command_the_policy_denies(capsys, monkeypatch,
 
 def test_unknown_target_exits_two():
     assert cli.run(["not a target"]) == 2
+
+
+def test_dotenv_supplies_environment_values(tmp_path, monkeypatch, capsys):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    (tmp_path / ".env").write_text("CODER_BEE_MODEL=from-dotenv:model\n")
+    monkeypatch.chdir(tmp_path)
+    before = dict(os.environ)
+
+    try:
+        rc = cli.run([ISSUE_URL, "--config", str(repo_config), "--dry-run"])
+    finally:
+        os.environ.clear()
+        os.environ.update(before)
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "model=from-dotenv:model" in out
+
+
+def test_dotenv_does_not_override_the_process_environment(tmp_path, monkeypatch, capsys):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    (tmp_path / ".env").write_text("CODER_BEE_MODEL=from-dotenv:model\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CODER_BEE_MODEL", "exported:model")
+    before = dict(os.environ)
+
+    try:
+        rc = cli.run([ISSUE_URL, "--config", str(repo_config), "--dry-run"])
+    finally:
+        os.environ.clear()
+        os.environ.update(before)
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "model=exported:model" in out
 
 
 def test_missing_target_exits_two():
@@ -337,6 +399,70 @@ def test_a_held_repository_lock_exits_two(capsys, monkeypatch, tmp_path):
     assert "lock" in err.lower()
 
 
+@pytest.mark.parametrize(
+    ("signum", "expected"),
+    [(signal.SIGINT, 130), (signal.SIGTERM, 143)],
+)
+def test_a_handled_signal_returns_the_interrupt_code(
+    tmp_path, monkeypatch, signum, expected
+):
+    if threading.current_thread() is not threading.main_thread():
+        pytest.skip("signal handlers can only be installed in the main thread")
+    monkeypatch.setattr(cli, "_resolve", lambda args: resolution_for(tmp_path))
+
+    def run_and_interrupt(_resolution, stop):
+        os.kill(os.getpid(), signum)
+        assert stop.wait(2)
+        return 0
+
+    monkeypatch.setattr(cli, "_run", run_and_interrupt)
+
+    assert cli.run([REPO]) == expected
+
+
+def test_an_interrupted_repository_run_cleans_surviving_claims(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    github = FakeGitHub(REPO, None)
+    github.ready = [
+        IssueSummary(1, "One", f"https://github.com/{REPO}/issues/1", "2026-01-01"),
+        IssueSummary(2, "Two", f"https://github.com/{REPO}/issues/2", "2026-01-02"),
+    ]
+    patch_resolution(monkeypatch, repo, github=github, graph=FakeGraph())
+
+    claims = ClaimStore(tmp_path / "data" / "coder-bee" / "claims")
+    claims.write(REPO, ClaimRecord(1, "queue", "agent/issue-1-one", ""))
+    claims.write(REPO, ClaimRecord(2, "explicit", "agent/issue-2-two", ""))
+    cleaned: list[tuple[int, bool]] = []
+    monkeypatch.setattr(
+        cli,
+        "cleanup_issue",
+        lambda github, git, labels, number, claim, *, requeue: cleaned.append(
+            (number, requeue)
+        ),
+    )
+
+    @contextmanager
+    def interrupted():
+        stop = threading.Event()
+        stop.set()
+        yield stop, [signal.SIGINT]
+
+    monkeypatch.setattr(cli, "_signal_handlers", interrupted)
+
+    rc = cli.run([REPO, "--config", str(repo_config)])
+
+    out = capsys.readouterr().out
+    assert rc == 130
+    assert cleaned == [(1, True), (2, False)]
+    assert "processed=0" in out
+    assert claims.read(REPO, 1) is None
+    assert claims.read(REPO, 2) is None
+
+
 # --- service construction ----------------------------------------------------------
 
 
@@ -380,3 +506,52 @@ def test_build_services_builds_a_fresh_git_per_issue(tmp_path):
     assert first.worktree_root == data_root / "workspaces" / "acme__widgets"
     assert first.claim_store.root == data_root / "claims"
     assert first.verify is verify
+
+
+def test_a_second_run_starts_from_a_fresh_checkpoint_thread(tmp_path):
+    from langgraph.graph import END, START, StateGraph
+
+    from coder_bee.state import GraphState, initial_state
+
+    repo_spec = RepoSpec(
+        owner="acme",
+        name="widgets",
+        slug=REPO,
+        clone_url=f"https://github.com/{REPO}.git",
+    )
+    issue = IssueSpec(repo=repo_spec, number=7, url=ISSUE_URL)
+    seen: list[dict] = []
+
+    def record(state):
+        seen.append(dict(state))
+        return {"outcome": "pr"}
+
+    builder = StateGraph(GraphState)
+    builder.add_node("record", record)
+    builder.add_edge(START, "record")
+    builder.add_edge("record", END)
+
+    with cli._checkpointer(tmp_path) as saver:
+        graph = builder.compile(checkpointer=saver)
+        thread_id = f"{REPO}:7"
+
+        # Seed a prior run with the stale base SHA that prepare_worktree would
+        # have reused if the checkpoint were merged into the rerun.
+        graph.invoke(
+            {"worktree_base_sha": "stale-sha", "outcome": "pr"},
+            {"configurable": {"thread_id": thread_id}},
+        )
+        assert seen[-1]["worktree_base_sha"] == "stale-sha"
+
+        seen.clear()
+        graph.invoke(
+            initial_state(ISSUE_URL, REPO, "explicit"),
+            {"configurable": {"thread_id": thread_id}},
+        )
+        assert seen[-1]["worktree_base_sha"] == "stale-sha"
+
+        seen.clear()
+        result = cli._invoke(graph, issue, "explicit", saver)
+
+    assert result.outcome == "pr"
+    assert seen[-1].get("worktree_base_sha") is None

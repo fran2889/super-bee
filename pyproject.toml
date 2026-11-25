@@ -11,6 +11,7 @@ dependencies = [
     "langchain-openai",
     "pydantic>=2",
     "pyyaml",
+    "python-dotenv>=1.2.4",
 ]
 
 [project.scripts]

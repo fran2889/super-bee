@@ -33,6 +33,9 @@ uv sync
 cp .env.example .env          # set the provider key you use
 ```
 
+coder-bee loads `.env` from the current directory (or its nearest parent) at
+startup without overriding variables already exported in the process.
+
 The console script is `uv run coder-bee` (after `uv sync`) or `coder-bee` when
 the package is installed.
 
