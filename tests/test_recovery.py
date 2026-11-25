@@ -99,19 +99,16 @@ def claim_for(git, *, source="queue", branch="agent/issue-7-fix", register=True)
 
 def test_lock_is_exclusive(tmp_path):
     with repo_lock(tmp_path, "acme/widgets"):
-        with pytest.raises(LockHeld):
-            with repo_lock(tmp_path, "acme/widgets"):
-                pass
+        with pytest.raises(LockHeld), repo_lock(tmp_path, "acme/widgets"):
+            pass
         # A failed acquisition must not release the holder's lock.
-        with pytest.raises(LockHeld):
-            with repo_lock(tmp_path, "acme/widgets"):
-                pass
+        with pytest.raises(LockHeld), repo_lock(tmp_path, "acme/widgets"):
+            pass
 
 
 def test_lock_is_released_when_the_block_raises(tmp_path):
-    with pytest.raises(RuntimeError):
-        with repo_lock(tmp_path, "acme/widgets"):
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError), repo_lock(tmp_path, "acme/widgets"):
+        raise RuntimeError("boom")
     with repo_lock(tmp_path, "acme/widgets"):
         pass
 
@@ -124,9 +121,8 @@ def test_lock_is_released_after_the_block_exits(tmp_path):
 
 
 def test_lock_does_not_conflict_across_repositories(tmp_path):
-    with repo_lock(tmp_path, "acme/widgets"):
-        with repo_lock(tmp_path, "acme/gadgets"):
-            pass
+    with repo_lock(tmp_path, "acme/widgets"), repo_lock(tmp_path, "acme/gadgets"):
+        pass
 
 
 def test_lock_creates_the_root_and_a_repo_named_file(tmp_path):
@@ -137,10 +133,12 @@ def test_lock_creates_the_root_and_a_repo_named_file(tmp_path):
 
 
 def test_lock_held_names_the_repository(tmp_path):
-    with repo_lock(tmp_path, "acme/widgets"):
-        with pytest.raises(LockHeld, match="acme/widgets"):
-            with repo_lock(tmp_path, "acme/widgets"):
-                pass
+    with (
+        repo_lock(tmp_path, "acme/widgets"),
+        pytest.raises(LockHeld, match="acme/widgets"),
+        repo_lock(tmp_path, "acme/widgets"),
+    ):
+        pass
 
 
 def test_cleanup_removes_worktree_branch_and_requeues(git, labels):

@@ -9,8 +9,9 @@ built-in default``.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Literal, Mapping, TypeVar
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import (
@@ -43,8 +44,6 @@ DEFAULT_ALLOWED_COMMANDS = (
 )
 
 LabelKey = Literal["ready", "in_progress", "needs_input", "review", "failed"]
-
-ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
 class ConfigError(ValueError):
@@ -130,7 +129,9 @@ class GlobalConfig(BaseModel):
 
     @field_validator("agents")
     @classmethod
-    def _validate_agent_names(cls, agents: dict[str, AgentProfile]) -> dict[str, AgentProfile]:
+    def _validate_agent_names(
+        cls, agents: dict[str, AgentProfile]
+    ) -> dict[str, AgentProfile]:
         for name in agents:
             _validate_profile_name(name)
         return agents
@@ -174,27 +175,32 @@ class ResolvedConfig(BaseModel):
     repo_config_path: Path | None = None
 
 
-def _load_model(path: Path, model: type[ModelT]) -> ModelT:
+def _model_from_text[ModelT: BaseModel](
+    text: str, source: Path, model: type[ModelT]
+) -> ModelT:
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"invalid YAML in config file {source}: {exc}") from exc
+
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"config file {source} must contain a mapping of keys")
+
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigError(f"invalid config file {source}:\n{exc}") from exc
+
+
+def _load_model[ModelT: BaseModel](path: Path, model: type[ModelT]) -> ModelT:
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ConfigError(f"cannot read config file {path}: {exc}") from exc
-
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        raise ConfigError(f"invalid YAML in config file {path}: {exc}") from exc
-
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        raise ConfigError(f"config file {path} must contain a mapping of keys")
-
-    try:
-        return model.model_validate(data)
-    except ValidationError as exc:
-        raise ConfigError(f"invalid config file {path}:\n{exc}") from exc
+    return _model_from_text(text, path, model)
 
 
 def load_global(path: Path) -> GlobalConfig:
@@ -205,6 +211,14 @@ def load_global(path: Path) -> GlobalConfig:
 def load_repo(path: Path) -> RepoConfig:
     """Load and validate a repository config file."""
     return _load_model(path, RepoConfig)
+
+
+def load_repo_text(text: str, source: Path | str) -> RepoConfig:
+    """Validate repository config text read from a git object rather than disk.
+
+    ``source`` is reported in errors; it is often ``<slug>@<branch>:.coder-bee.yml``.
+    """
+    return _model_from_text(text, Path(str(source)), RepoConfig)
 
 
 def _env_value(env: Mapping[str, str], key: str) -> str | None:
@@ -288,9 +302,7 @@ def resolve_config(
     )
 
     labels = (
-        LabelSet()
-        .merged_with(global_config.labels)
-        .merged_with(repo_config.labels)
+        LabelSet().merged_with(global_config.labels).merged_with(repo_config.labels)
     )
 
     instructions = "\n\n".join(
@@ -302,13 +314,17 @@ def resolve_config(
         if part.strip()
     )
 
+    repo_path = repo_config.repo_path
+    if repo_path is not None:
+        repo_path = repo_path.expanduser()
+
     try:
         return ResolvedConfig(
             agent_name=agent_name,
             model=model,
             review_model=review_model,
             base_branch=repo_config.base_branch or global_config.base_branch,
-            repo_path=repo_config.repo_path,
+            repo_path=repo_path,
             verify_command=repo_config.verify_command,
             allowed_commands=allowed_commands,
             max_review_rounds=max_review_rounds,

@@ -12,6 +12,7 @@ import argparse
 import os
 import signal
 import sys
+import tempfile
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -33,6 +34,7 @@ from coder_bee.config import (
     ResolvedConfig,
     load_global,
     load_repo,
+    load_repo_text,
     resolve_config,
 )
 from coder_bee.errors import CoderBeeError, InputError
@@ -47,6 +49,17 @@ from coder_bee.tools import CommandPolicy
 from coder_bee.verify import VerifyCommand, resolve_verify_command
 
 _CODER_BEE_DIR = "coder-bee"
+_DETECTION_FILES = (
+    "uv.lock",
+    "pyproject.toml",
+    "pytest.ini",
+    "tox.ini",
+    "conftest.py",
+    "package.json",
+    "Cargo.toml",
+    "go.mod",
+    "Makefile",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,18 +98,32 @@ def run(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
-        resolution = _resolve(args)
-    except (ValueError, CoderBeeError) as exc:
+        target = parse_target(args.target)
+    except ValueError as exc:
         _report(exc)
         return 2
+    repo = target.repo if isinstance(target, IssueSpec) else target
 
     if args.dry_run:
+        try:
+            resolution = _resolve(args, target)
+        except (ValueError, CoderBeeError) as exc:
+            _report(exc)
+            return 2
         _print_resolution(resolution)
+        if isinstance(target, RepoSpec):
+            _print_dry_run_ready(resolution)
         return 0
 
+    data_root = _data_root()
     try:
-        with _signal_handlers() as (stop, received):
-            code = _run(resolution, stop)
+        # The lock covers checkout, config resolution, verify detection, work,
+        # and cleanup: a second invocation cannot race the cache or labels.
+        with repo_lock(data_root / "locks", repo.slug):
+            resolution = _resolve(args, target)
+            _print_verify_command(resolution)
+            with _signal_handlers() as (stop, received):
+                code = _run(resolution, stop)
     except LockHeld as exc:
         _report(exc)
         return 2
@@ -147,9 +174,7 @@ def build_services(
         repo_dir = checkout.repo_dir
 
     session_id = (
-        f"{repo.slug}:{target.number}"
-        if isinstance(target, IssueSpec)
-        else repo.slug
+        f"{repo.slug}:{target.number}" if isinstance(target, IssueSpec) else repo.slug
     )
     return Services(
         config=config,
@@ -214,12 +239,13 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="resolve and print the run without locking, labeling, or creating worktrees",
     )
-    parser.add_argument("--version", action="store_true", help="print the version and exit")
+    parser.add_argument(
+        "--version", action="store_true", help="print the version and exit"
+    )
     return parser
 
 
-def _resolve(args: argparse.Namespace) -> _Resolution:
-    target = parse_target(args.target)
+def _resolve(args: argparse.Namespace, target: Target) -> _Resolution:
     repo = target.repo if isinstance(target, IssueSpec) else target
     runner = SubprocessRunner()
     data_root = _data_root()
@@ -247,13 +273,28 @@ def _resolve(args: argparse.Namespace) -> _Resolution:
         allow_dirty=args.dry_run,
     )
 
+    base_branch = (
+        repo_config.base_branch if repo_config is not None else None
+    ) or global_config.base_branch
+    base_sha = checkout.resolve_base(base_branch)
+
     if repo_config is None:
         candidate = checkout.repo_dir / ".coder-bee.yml"
-        if candidate.is_file():
-            repo_config = load_repo(candidate)
+        repo_config = RepoConfig()
+        # A repo file may itself move the base branch; re-read it at the new
+        # base once so config and detection both describe the final commit.
+        for _ in range(2):
+            text = checkout.show_file(base_sha, ".coder-bee.yml")
+            if text is None:
+                break
+            source = f"{repo.slug}@{base_branch}:.coder-bee.yml"
+            repo_config = load_repo_text(text, source)
             repo_config_path = candidate
-        else:
-            repo_config = RepoConfig()
+            configured_base = repo_config.base_branch or global_config.base_branch
+            if configured_base == base_branch:
+                break
+            base_branch = configured_base
+            base_sha = checkout.resolve_base(base_branch)
 
     config = resolve_config(
         global_config=global_config,
@@ -263,7 +304,11 @@ def _resolve(args: argparse.Namespace) -> _Resolution:
         global_config_path=global_config_path,
         repo_config_path=repo_config_path,
     )
-    verify = resolve_verify_command(repo_config.verify_command, checkout.repo_dir)
+    with _detection_root(checkout, base_sha) as detection_root:
+        verify = resolve_verify_command(
+            repo_config.verify_command,
+            detection_root,
+        )
     allowed_commands = _augment_allowed_commands(config.allowed_commands, verify.argv)
     CommandPolicy.from_commands(allowed_commands).validate(verify.argv)
     config = config.model_copy(update={"allowed_commands": allowed_commands})
@@ -277,6 +322,26 @@ def _resolve(args: argparse.Namespace) -> _Resolution:
         runner=runner,
         data_root=data_root,
     )
+
+
+@contextmanager
+def _detection_root(checkout: Git, base_sha: str) -> Iterator[Path]:
+    """Materialize the base commit's verify-detection inputs in a temp directory.
+
+    Detection must read the branch that will actually be checked out, not a
+    stale working tree. Only the small set of files detection inspects is
+    copied out of the git object store.
+    """
+    with tempfile.TemporaryDirectory(prefix="coder-bee-detect-") as directory:
+        root = Path(directory)
+        for name in _DETECTION_FILES:
+            text = checkout.show_file(base_sha, name)
+            if text is None:
+                continue
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        yield root
 
 
 def _base_checkout(
@@ -294,7 +359,9 @@ def _base_checkout(
     """
     repo_path = repo_config.repo_path if repo_config is not None else None
     if allow_dirty and repo_path is not None:
-        repo_dir = Path(repo_path)
+        repo_dir = Path(repo_path).expanduser()
+        if not repo_dir.exists():
+            raise GitError(f"repo_path {repo_dir} does not exist")
         if not (repo_dir / ".git").exists():
             raise GitError(f"repo_path {repo_dir} is not a git repository")
         return Git(repo_dir, runner)
@@ -333,18 +400,17 @@ def _run(resolution: _Resolution, stop: threading.Event) -> int:
 def _prepared_repository(
     resolution: _Resolution,
 ) -> Iterator[tuple[GitHub, ClaimStore]]:
-    """Take the repository lock, reconcile stale claims, and ensure labels."""
+    """Reconcile stale claims and ensure labels while the lock is already held."""
     github = GitHub(resolution.repo.slug, resolution.runner)
     claims = ClaimStore(resolution.data_root / "claims")
-    with repo_lock(resolution.data_root / "locks", resolution.repo.slug):
-        reconcile(
-            github=github,
-            git=resolution.checkout,
-            claims=claims,
-            labels=resolution.config.labels,
-        )
-        github.ensure_labels(resolution.config.labels)
-        yield github, claims
+    reconcile(
+        github=github,
+        git=resolution.checkout,
+        claims=claims,
+        labels=resolution.config.labels,
+    )
+    github.ensure_labels(resolution.config.labels)
+    yield github, claims
 
 
 def _run_issue(resolution: _Resolution, stop: threading.Event) -> int:
@@ -421,7 +487,12 @@ def _invoke(
     """
     thread_id = _thread_id(issue)
     _reset_checkpoint_thread(checkpointer, thread_id)
-    state = initial_state(issue.url, issue.repo.slug, claim_source)
+    state = initial_state(
+        issue.url,
+        issue.repo.slug,
+        claim_source,
+        thread_id=thread_id,
+    )
     config = {"configurable": {"thread_id": thread_id}}
     try:
         result = graph.invoke(state, config) or {}
@@ -523,14 +594,32 @@ def _print_resolution(resolution: _Resolution) -> None:
     print(f"base_branch={resolution.config.base_branch}")
     print(f"verify_command={resolution.verify.command} ({resolution.verify.source})")
     if isinstance(resolution.target, IssueSpec):
-        print(
-            f"workers={resolution.config.workers} (ignored for a single issue)"
-        )
+        print(f"workers={resolution.config.workers} (ignored for a single issue)")
     else:
         print(f"workers={resolution.config.workers}")
     print(f"global_config={_display_path(resolution.config.global_config_path)}")
     print(f"repo_config={_display_path(resolution.config.repo_config_path)}")
     print("dry_run=true")
+
+
+def _print_verify_command(resolution: _Resolution) -> None:
+    """Report the gate every real run uses before any work starts."""
+    print(f"verify_command={resolution.verify.command} ({resolution.verify.source})")
+
+
+def _print_dry_run_ready(resolution: _Resolution) -> None:
+    """List the ready issues a repository run would process, read-only."""
+    github = GitHub(resolution.repo.slug, resolution.runner)
+    try:
+        summaries = github.list_ready(resolution.config.labels.ready)
+    except CoderBeeError as exc:
+        print(f"ready_issues=unavailable reason={exc}")
+        return
+    for summary in summaries:
+        print(
+            f"ready_issue={resolution.repo.slug}#{summary.number} title={summary.title}"
+        )
+    print(f"ready_count={len(summaries)}")
 
 
 def _print_single_result(result: IssueResult) -> None:
@@ -542,9 +631,7 @@ def _print_single_result(result: IssueResult) -> None:
         print(f"outcome={result.outcome} reason={result.error}")
 
 
-def _print_repository_results(
-    results: Sequence[IssueResult], repo: RepoSpec
-) -> None:
+def _print_repository_results(results: Sequence[IssueResult], repo: RepoSpec) -> None:
     for result in results:
         line = f"issue={repo.slug}#{result.number} outcome={result.outcome}"
         if result.url:
@@ -595,7 +682,9 @@ def _signal_handlers() -> Iterator[tuple[threading.Event, list[int]]]:
         received.append(signum)
         stop.set()
 
-    previous = {sig: signal.signal(sig, handle) for sig in (signal.SIGINT, signal.SIGTERM)}
+    previous = {
+        sig: signal.signal(sig, handle) for sig in (signal.SIGINT, signal.SIGTERM)
+    }
     try:
         yield stop, received
     finally:

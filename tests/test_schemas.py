@@ -12,10 +12,19 @@ from coder_bee.schemas import (
 )
 
 MODEL_FIELDS = [
-    (Decision, ("topic", "chosen", "rationale", "alternatives", "made_without_user_input")),
+    (
+        Decision,
+        ("topic", "chosen", "rationale", "alternatives", "made_without_user_input"),
+    ),
     (
         Question,
-        ("question", "context", "options", "recommendation", "has_clear_best_candidate"),
+        (
+            "question",
+            "context",
+            "options",
+            "recommendation",
+            "has_clear_best_candidate",
+        ),
     ),
     (BrainstormResult, ("summary", "approach", "decisions", "open_questions")),
     (Finding, ("severity", "title", "file", "line", "detail", "suggested_fix")),
@@ -51,7 +60,9 @@ def test_question_requires_best_candidate_flag():
 
 
 def test_brainstorm_round_trip():
-    result = BrainstormResult(summary="s", approach="a", decisions=[], open_questions=[])
+    result = BrainstormResult(
+        summary="s", approach="a", decisions=[], open_questions=[]
+    )
     assert result.open_questions == []
     assert BrainstormResult.model_validate(result.model_dump()) == result
 
@@ -79,7 +90,9 @@ def test_models_serialize_to_json():
     result = ReviewResult(
         verdict="changes_requested",
         summary="s",
-        findings=[Finding(severity="major", title="t", detail="d", file="a.py", line=3)],
+        findings=[
+            Finding(severity="major", title="t", detail="d", file="a.py", line=3)
+        ],
     )
     payload = json.loads(result.model_dump_json())
     assert payload["findings"][0]["line"] == 3

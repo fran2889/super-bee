@@ -68,7 +68,10 @@ def test_batch_turns_an_unexpected_exception_into_a_failed_result():
 
 
 def test_batch_with_no_issues_returns_nothing():
-    assert run_batch([], workers=2, process=lambda n: IssueResult(n, "pr", None, None)) == []
+    assert (
+        run_batch([], workers=2, process=lambda n: IssueResult(n, "pr", None, None))
+        == []
+    )
 
 
 def test_batch_stops_submitting_new_issues_after_the_stop_event():

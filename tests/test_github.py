@@ -88,9 +88,20 @@ def test_only_latest_answer_cycle_counts():
     assert [c.body for c in human_answers(cs)] == ["answer2"]
 
 
-def test_no_marker_returns_all_comments():
+def test_no_marker_treats_comments_as_discussion_not_answers():
     cs = [Comment("a", "context", "u", "t")]
-    assert human_answers(cs) == cs
+    assert human_answers(cs) == []
+
+
+def test_agent_marker_comments_are_never_human_answers():
+    cs = [
+        Comment("bot", f"question {NEEDS_INPUT_MARKER}", "u0", "t0"),
+        Comment("a", "Use Postgres", "u1", "t1"),
+        Comment("bot", "failed marker <!-- coder-bee:failed -->", "u2", "t2"),
+        Comment("bot", "partial marker <!-- coder-bee:partial -->", "u3", "t3"),
+        Comment("a", "Also add tests", "u4", "t4"),
+    ]
+    assert [c.body for c in human_answers(cs)] == ["Use Postgres", "Also add tests"]
 
 
 def test_answers_before_the_marker_are_ignored():
@@ -133,7 +144,12 @@ def test_latest_question_comment_is_none_without_marker():
 
 
 def test_view_issue_parses_json_and_rest_comments():
-    r = FakeRunner([_issue_payload(), _comments_page(_comment_payload(login="alice", body="hello"))])
+    r = FakeRunner(
+        [
+            _issue_payload(),
+            _comments_page(_comment_payload(login="alice", body="hello")),
+        ]
+    )
     issue = GitHub("acme/widgets", r).view_issue(7)
 
     assert issue == Issue(
@@ -185,7 +201,9 @@ def test_view_issue_flattens_paginated_comment_pages():
 
 def test_view_issue_tolerates_missing_body_and_empty_lists():
     payload = _issue_payload(body=None, labels=[])
-    issue = GitHub("acme/widgets", FakeRunner([payload, _comments_page()])).view_issue(7)
+    issue = GitHub("acme/widgets", FakeRunner([payload, _comments_page()])).view_issue(
+        7
+    )
     assert issue.body == ""
     assert issue.labels == ()
     assert issue.comments == ()
@@ -324,17 +342,29 @@ def test_claim_removes_stale_state_labels_and_assigns_me():
 
     assert call[:4] == ("gh", "issue", "edit", "7")
     removed = [call[i + 1] for i, token in enumerate(call) if token == "--remove-label"]
-    assert removed == ["agent:ready", "agent:needs-input", "agent:failed"]
+    assert removed == [
+        "agent:ready",
+        "agent:needs-input",
+        "agent:failed",
+        "agent:review",
+    ]
     assert call[call.index("--add-label") + 1] == "agent:in-progress"
     assert call[call.index("--add-assignee") + 1] == "@me"
 
 
 def test_claim_uses_configured_labels():
     r = FakeRunner([""])
-    labels = LabelSet(ready="queue", in_progress="doing", needs_input="ask", failed="broken")
+    labels = LabelSet(
+        ready="queue", in_progress="doing", needs_input="ask", failed="broken"
+    )
     GitHub("acme/widgets", r).claim(7, labels)
     joined = " ".join(r.calls[0])
-    assert "doing" in joined and "queue" in joined and "ask" in joined and "broken" in joined
+    assert (
+        "doing" in joined
+        and "queue" in joined
+        and "ask" in joined
+        and "broken" in joined
+    )
 
 
 def test_release_requeue_adds_ready():
@@ -496,7 +526,9 @@ def test_pr_for_branch_returns_open_pr_url():
 
 
 def test_pr_for_branch_returns_none_without_a_pr():
-    assert GitHub("acme/widgets", FakeRunner([json.dumps([])])).pr_for_branch("b") is None
+    assert (
+        GitHub("acme/widgets", FakeRunner([json.dumps([])])).pr_for_branch("b") is None
+    )
 
 
 def test_create_pr_sends_body_and_returns_url():
@@ -520,7 +552,9 @@ def test_upsert_pr_comment_creates_when_marker_absent():
     created = "https://example.test/pr-comment"
     r = FakeRunner([comments, json.dumps({"html_url": created})])
     url = GitHub("acme/widgets", r).upsert_pr_comment(
-        "https://github.com/acme/widgets/pull/9", f"log {DECISIONS_MARKER}", DECISIONS_MARKER
+        "https://github.com/acme/widgets/pull/9",
+        f"log {DECISIONS_MARKER}",
+        DECISIONS_MARKER,
     )
 
     assert url == created
@@ -550,7 +584,9 @@ def test_upsert_pr_comment_patches_the_last_marker_comment():
     patched = json.dumps({"html_url": "https://example.test/pr-comment-42"})
     r = FakeRunner([comments, patched])
     url = GitHub("acme/widgets", r).upsert_pr_comment(
-        "https://github.com/acme/widgets/pull/9", f"new log {DECISIONS_MARKER}", DECISIONS_MARKER
+        "https://github.com/acme/widgets/pull/9",
+        f"new log {DECISIONS_MARKER}",
+        DECISIONS_MARKER,
     )
 
     assert url == "https://example.test/pr-comment-42"
@@ -606,8 +642,16 @@ def test_generated_argv_never_combines_comments_with_json():
     assert all("--json" not in call for call in r.calls if call[1] == "api")
     issue_patch = r.calls[3]
     pr_patch = r.calls[5]
-    assert issue_patch[2:5] == ("-X", "PATCH", "repos/acme/widgets/issues/comments/3987079426")
-    assert pr_patch[2:5] == ("-X", "PATCH", "repos/acme/widgets/issues/comments/3987079426")
+    assert issue_patch[2:5] == (
+        "-X",
+        "PATCH",
+        "repos/acme/widgets/issues/comments/3987079426",
+    )
+    assert pr_patch[2:5] == (
+        "-X",
+        "PATCH",
+        "repos/acme/widgets/issues/comments/3987079426",
+    )
 
 
 def test_gh_contract_smoke_read_only():
@@ -616,7 +660,12 @@ def test_gh_contract_smoke_read_only():
         pytest.skip("set CODER_BEE_GH_SMOKE_REPO to run the gh contract smoke test")
     if shutil.which("gh") is None:
         pytest.skip("gh is not installed")
-    if subprocess.run(["gh", "auth", "status"], capture_output=True).returncode != 0:
+    if (
+        subprocess.run(
+            ["gh", "auth", "status"], capture_output=True, check=False
+        ).returncode
+        != 0
+    ):
         pytest.skip("gh is not authenticated")
 
     number = int(os.environ.get("CODER_BEE_GH_SMOKE_ISSUE", "1"))

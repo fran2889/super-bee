@@ -20,22 +20,32 @@ _OUTPUT_TAIL_CHARS = 8_000
 def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
     """Run ``services.verify.argv`` directly; the agent never decides the gate.
 
-    A failure consumes one review round. The graph commits no work from this
-    node unless a command or build script moved ``HEAD``; in that case the
-    work is preserved but folded back into the graph-owned commit.
+    Verification has its own failure budget, separate from review findings.
+    ``max_review_rounds=N`` allows N implementation attempts to fix a failing
+    verify command; the N+1st failure is exhausted. The graph commits no work
+    from this node unless a command or build script moved ``HEAD``; in that
+    case the work is preserved but folded back into the graph-owned commit.
     """
     expected_head = services.git.head()
     evidence = _run_verification(services, state)
+    verify_failures = state.get("verify_failures", 0)
     if evidence["returncode"] != 0:
-        review_round = state.get("review_round", 0) + 1
-    else:
-        review_round = state.get("review_round", 0)
+        verify_failures += 1
 
     if services.git.head() != expected_head:
         services.git.reset_soft(expected_head)
         message = f"test: preserve changes from issue #{state['issue']['number']}"
         services.git.commit_all(message)
-    return {"test_evidence": evidence, "review_round": review_round}
+
+    update: dict[str, Any] = {
+        "test_evidence": evidence,
+        "verify_failures": verify_failures,
+        "error": None,
+    }
+    limit = services.config.max_review_rounds
+    if evidence["returncode"] != 0 and verify_failures > limit:
+        update["error"] = _exhausted_error(evidence, verify_failures, limit)
+    return update
 
 
 def route_after_verify(state: GraphState, max_review_rounds: int = 2) -> str:
@@ -45,9 +55,19 @@ def route_after_verify(state: GraphState, max_review_rounds: int = 2) -> str:
     evidence = state.get("test_evidence") or {}
     if evidence.get("returncode") == 0:
         return "review"
-    if state.get("review_round", 0) >= max_review_rounds:
+    if state.get("verify_failures", 0) > max_review_rounds:
         return "failed"
     return "implement"
+
+
+def _exhausted_error(evidence: TestEvidence, failures: int, limit: int) -> str:
+    output = evidence.get("output", "").strip()
+    tail = f"\n{output[-2_000:]}" if output else ""
+    return (
+        f"verify: {evidence.get('command', 'verification')} still fails after "
+        f"{limit} fix round(s) (max_review_rounds={limit}); "
+        f"exit code {evidence.get('returncode')} on failure {failures}{tail}"
+    )
 
 
 def _run_verification(services: Services, state: GraphState) -> TestEvidence:

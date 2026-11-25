@@ -142,9 +142,7 @@ def _worktree(git: Git, branch: str, claim: ClaimRecord | None) -> Path | None:
     """
     root = git.repo_dir.resolve()
     worktrees = [
-        worktree
-        for worktree in git.list_worktrees()
-        if worktree.path.resolve() != root
+        worktree for worktree in git.list_worktrees() if worktree.path.resolve() != root
     ]
     if branch:
         for worktree in worktrees:

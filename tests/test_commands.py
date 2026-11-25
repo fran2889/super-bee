@@ -20,9 +20,7 @@ def test_runner_raises_on_check_failure():
 
 
 def test_runner_does_not_raise_when_check_is_false():
-    r = SubprocessRunner().run(
-        ["python", "-c", "raise SystemExit(3)"], check=False
-    )
+    r = SubprocessRunner().run(["python", "-c", "raise SystemExit(3)"], check=False)
     assert r.returncode == 3
 
 
@@ -36,7 +34,11 @@ def test_runner_feeds_stdin():
 
 def test_runner_uses_cwd_and_env(tmp_path):
     r = SubprocessRunner().run(
-        [sys.executable, "-c", "import os; print(os.getcwd()); print(os.environ['BEE'])"],
+        [
+            sys.executable,
+            "-c",
+            "import os; print(os.getcwd()); print(os.environ['BEE'])",
+        ],
         cwd=tmp_path,
         env={"BEE": "yes"},
     )

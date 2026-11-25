@@ -160,6 +160,8 @@ class FakeGit:
         self.removed: list[Path] = []
         self.heads: list[str] = []
         self.diff_bases: list[str] = []
+        self.resolved_bases: list[str] = []
+        self.base_shas: list[str] = []
         self.worktrees: list[WorktreeRef] = [WorktreeRef(Path(repo_dir), None)]
         self.branches: set[str] = set()
         self.remote_branches: set[str] = set()
@@ -172,6 +174,13 @@ class FakeGit:
     def head(self, rev: str = "HEAD") -> str:
         self.heads.append(rev)
         return self._queued_heads.pop(0) if self._queued_heads else BASE_SHA
+
+    def resolve_base(self, base_branch: str) -> str:
+        self.resolved_bases.append(base_branch)
+        return self.base_shas.pop(0) if self.base_shas else BASE_SHA
+
+    def show_file(self, rev: str, path: str) -> str | None:
+        return None
 
     def add_worktree(self, path: Path, branch: str, base_sha: str) -> Worktree:
         path = Path(path)

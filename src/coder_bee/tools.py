@@ -80,9 +80,7 @@ class CommandPolicy:
                 )
 
         if not any(tokens[: len(prefix)] == prefix for prefix in self.allowed_prefixes):
-            raise CommandRejected(
-                f"command is not allowlisted: {' '.join(tokens)}"
-            )
+            raise CommandRejected(f"command is not allowlisted: {' '.join(tokens)}")
 
 
 @lru_cache(maxsize=1)
@@ -95,11 +93,7 @@ def _gh_config_dir() -> str:
 
 def sanitized_env(base: Mapping[str, str]) -> dict[str, str]:
     """Return ``base`` without credentials and with non-interactive git/gh settings."""
-    env = {
-        key: value
-        for key, value in base.items()
-        if key not in _STRIPPED_ENV_KEYS
-    }
+    env = {key: value for key, value in base.items() if key not in _STRIPPED_ENV_KEYS}
     env["GH_CONFIG_DIR"] = _gh_config_dir()
     env["GIT_SSH_COMMAND"] = "/bin/false"
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -159,9 +153,7 @@ def make_run_command_tool(
             try:
                 argv = tuple(shlex.split(command))
             except ValueError as exc:
-                raise CommandRejected(
-                    f"invalid command {command!r}: {exc}"
-                ) from exc
+                raise CommandRejected(f"invalid command {command!r}: {exc}") from exc
 
             policy.validate(argv)
             result = runner.run(

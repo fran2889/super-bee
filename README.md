@@ -39,6 +39,12 @@ startup without overriding variables already exported in the process.
 The console script is `uv run coder-bee` (after `uv sync`) or `coder-bee` when
 the package is installed.
 
+The vendored `skills/` directory is used from this checkout; it is not included
+in the built wheel. Run coder-bee from a checkout, or install from a source tree
+that includes `skills/`. `langgraph.json` is provided for tools that understand
+the format, but `langgraph dev` requires installing `langgraph-cli` yourself;
+it is not a coder-bee dependency or part of the normal workflow.
+
 ## Configure
 
 Configuration is optional and merged from two YAML files:
@@ -78,6 +84,8 @@ labels:
 
 `workers` resolves as `--workers` → `CODER_BEE_WORKERS` → repo `workers` →
 global `workers` → `1`. Values outside `1..8` are an error.
+`max_review_rounds=N` allows N fix attempts for verification failures and N fix
+attempts for blocking review findings, independently.
 
 ### Repo override example
 
@@ -109,10 +117,18 @@ Zero or several candidates is an error; set `verify_command`. The command is
 split with `shlex` and run **without a shell**, so it must be one command, not a
 pipeline or `&&` chain.
 
+`.coder-bee.yml` is read from the resolved base commit, and detection inspects
+that commit's files, not a possibly stale working tree. The resolved verify
+command and its source are printed for real runs as well as `--dry-run`.
+
 The resolved verify command is always permitted: if no `allowed_commands`
 prefix already covers it, its first argv token is added to the policy and to
 the agent's allowlist for that run. Tokens such as `git`, `gh`, `curl`,
 `wget`, `ssh`, and `scp`, and all shell syntax, are still rejected.
+
+`repo_path` is expanded (`~` included) and must be a clean git checkout whose
+`origin` points at the target repository. A missing or mismatched path exits 2
+with an actionable message.
 
 ### OpenCode Go
 
@@ -164,9 +180,10 @@ phases sequentially.
 
 `--dry-run` prints the issue or repository, resolved agent profile, model,
 base branch, verify command and its source, worker count, and both config
-paths. It may perform a read-only cached clone/fetch to read the repo config
-and detect the verify command, but it never locks, reconciles claims, writes
-labels, or creates worktrees.
+paths. For a repository target it also lists the ready issues it would process.
+It may perform a read-only cached clone/fetch to read the repo config and
+detect the verify command, but it never locks, reconciles claims, writes labels,
+or creates worktrees.
 
 ## Labels and the needs-input loop
 
@@ -212,11 +229,28 @@ Repository mode lists `agent:ready` issues oldest first and runs at most
 branch, checkpoint thread, and outcome; the base checkout is shared read-only.
 A failure never cancels in-flight work or stops the queue.
 
-Every mutating invocation takes the repository lock, reconciles stale
-`agent:in-progress` claims left by a crashed process, then ensures labels.
+Every mutating invocation takes the repository lock before preparing the
+checkout or resolving configuration, then reconciles stale `agent:in-progress`
+claims and ensures labels. The lock is held for the whole mutating invocation;
+a second local process on the same repository exits 2 rather than racing.
+Claiming clears `agent:ready`, `agent:needs-input`, `agent:failed`, and
+`agent:review`.
+
+Rerunning an issue whose open PR already exists is safe: coder-bee does not
+brainstorm or implement again, does not push, and does not open a second PR. It
+reuses the PR, ensures the decisions comment, removes the worktree, keeps the
+branch, and ends `outcome=pr`. A stale local worktree or branch with no PR is
+removed and recreated from the current `origin/<base_branch>`.
+
 Cleanup removes only worktrees git has registered, deletes a local branch only
-when no open PR exists, and never deletes or force-pushes a remote branch. A
-second local process on the same repository exits 2 rather than racing.
+when no open PR exists, and never deletes or force-pushes a remote branch. After
+a successful or partial publication the worktree is removed and the branch is
+kept.
+
+Ctrl-C and SIGTERM are handled by **not cancelling in-flight work**. coder-bee
+stops submitting new issues, waits for active model calls and subprocesses to
+finish, then runs cleanup and exits `130` or `143`. An interrupt can therefore
+take as long as the active model call.
 
 ## Exit codes
 
@@ -237,20 +271,24 @@ summary (`processed=N pr=… needs_input=… failed=… partial=…`).
 The graph is deterministic; the model only does the open-ended work:
 
 ```
-resolve -> claim -> prepare_worktree -> brainstorm
-  -> needs_input (END)            when a question has no clear best candidate
-  -> design -> plan -> implement -> verify
-       -> review -> publish (END)
-       -> implement          while fix rounds remain
-       -> failed (END)        when tests keep failing or review rounds are spent
+resolve -> claim -> prepare_worktree
+  -> publish (END)                when an open PR already exists
+  -> brainstorm
+       -> needs_input (END)       when a question has no clear best candidate
+       -> design -> plan -> implement -> verify
+            -> review -> publish (END)
+            -> implement          while that phase's fix rounds remain
+            -> failed (END)       when tests or review findings exhaust them
 ```
 
 The design and plan are committed as
 `docs/superpowers/specs/YYYY-MM-DD-<slug>-design.md` and
 `docs/superpowers/plans/YYYY-MM-DD-<slug>-plan.md` and linked from the PR body.
 The implementer gets a filesystem backend rooted at the worktree plus one
-allowlisted command tool; it has no `git` or `gh` access. All git history and
-GitHub writes belong to the graph.
+allowlisted command tool; it has no `git` or `gh` access. The vendored
+`/skills/` route is mounted read-only with a Deep Agents filesystem permission,
+so no agent phase can edit it. All git history and GitHub writes belong to the
+graph.
 
 **Deviation from superpowers:** `brainstorming` normally gates implementation on
 human approval of the design. coder-bee replaces that gate with deferred
@@ -263,10 +301,10 @@ evidence. The branch is only ever pushed with `git push -u origin <branch>`;
 coder-bee never force-pushes or deletes a remote branch.
 
 Repo execution is local and in-process; no server, remote queue, or deployment
-is involved. `langgraph.json` points at `src/coder_bee/graph.py:make_graph`, so
-`uv run langgraph dev` remains available for inspecting the graph in Studio,
-but it is not part of the normal workflow. coder-bee v1 checkpoints every
-superstep yet does not resume; rerun the target to recover.
+is involved. `langgraph.json` points at `src/coder_bee/graph.py:make_graph`;
+inspecting the graph with `langgraph dev` requires installing `langgraph-cli`
+separately and is not part of the normal workflow. coder-bee v1 checkpoints
+every superstep yet does not resume; rerun the target to recover.
 
 ## Safety
 

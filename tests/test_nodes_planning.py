@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from coder_bee.errors import InputError
+from coder_bee.gitops import WorktreeRef
 from coder_bee.nodes._common import issue_from_state
 from coder_bee.nodes.brainstorm import brainstorm_issue
 from coder_bee.nodes.claim import claim_issue
@@ -84,16 +85,42 @@ def test_prepare_worktree_derives_branch_and_path_from_the_title(fakes, state):
     assert Path(out["worktree_path"]).name == "issue-7-fix-oauth-redirect-callback"
     assert Path(out["worktree_path"]).parent == fakes.services.worktree_root
     assert Path(out["worktree_path"]).is_dir()
-    assert out["worktree_base_sha"] == state["worktree_base_sha"]
+    assert out["worktree_base_sha"] == "0123456789abcdef0123456789abcdef01234567"
 
 
-def test_prepare_worktree_reads_the_base_branch_when_no_sha_is_given(fakes, state):
-    del state["worktree_base_sha"]
+def test_prepare_worktree_resolves_the_base_from_origin(fakes, state):
+    fakes.git.base_shas.append("fresh-sha")
 
     out = prepare_worktree(fakes.services, state)
 
-    assert out["worktree_base_sha"]
-    assert fakes.git.heads == ["main"]
+    assert out["worktree_base_sha"] == "fresh-sha"
+    assert fakes.git.resolved_bases == ["main"]
+    assert fakes.git.heads == []
+
+
+def test_prepare_worktree_replaces_a_stale_worktree_and_branch(fakes, state):
+    path = Path(state["worktree_path"])
+    fakes.git.worktrees.append(WorktreeRef(path, state["branch"]))
+    fakes.git.branches.add(state["branch"])
+
+    out = prepare_worktree(fakes.services, state)
+
+    assert path in fakes.git.removed
+    assert out["branch"] == state["branch"]
+    assert Path(out["worktree_path"]).is_dir()
+    assert [entry.branch for entry in fakes.git.worktrees].count(state["branch"]) == 1
+
+
+def test_prepare_worktree_reuses_an_existing_pr_without_touching_git(fakes, state):
+    pr_url = "https://github.com/acme/widgets/pull/9"
+    fakes.github.pr_url = pr_url
+
+    out = prepare_worktree(fakes.services, state)
+
+    assert out["existing_pr_url"] == pr_url
+    assert out["branch"] == state["branch"]
+    assert fakes.git.worktrees == [WorktreeRef(fakes.git.repo_dir, None)]
+    assert fakes.git.removed == []
 
 
 def test_blocking_question_routes_to_input(fakes, state):

@@ -66,7 +66,8 @@ applies that loop unattended, stops only for real ambiguity, and leaves reviewab
 
 ## Constraints
 
-- Python 3.12, `uv`, `langgraph-cli`, `deepagents`, `langgraph`, `langchain`.
+- Python 3.12, `uv`, `deepagents`, `langgraph`, `langchain`. `langgraph-cli` is optional and
+  installed separately only for `langgraph dev`/Studio.
 - One machine, one local filesystem, one SQLite checkpointer. No server, queue, or distributed lock.
 - GitHub access through the already-authenticated `gh` CLI (scopes: `repo`). No PAT storage.
 - Superpowers skills live in `~/.agents/skills`; selected skills are vendored into the repo at a
@@ -157,8 +158,11 @@ and on Server/CI, and freezes behavior against upstream changes.
 Deep Agents resolves `skills=[...]` relative to its backend root, which is the issue worktree. The
 tool repo's `skills/` is therefore exposed with a `CompositeBackend`: default
 `FilesystemBackend(root_dir=worktree)`, plus a `/skills/` route to
-`FilesystemBackend(root_dir=<coder-bee>/skills)`. The agent reads `/skills/<name>/SKILL.md`; those
-files never appear in the target worktree, the diff, or the PR.
+`FilesystemBackend(root_dir=<coder-bee>/skills)`. A Deep Agents filesystem permission denies
+writes under `/skills/**` for every agent phase, so the vendored files cannot be edited outside the
+worktree or PR review. The agent reads `/skills/<name>/SKILL.md`; those files never appear in the
+target worktree, the diff, or the PR. The `skills/` directory is used from a checkout and is not
+included in the built wheel.
 
 ## Graph
 
@@ -169,8 +173,9 @@ START → resolve_issue ──(invalid/closed)──→ failed (END)
            claim
              │
              ▼
-    prepare_worktree
+    prepare_worktree ──(open PR exists)──→ publish
              │
+             │ no PR
              ▼
          brainstorm
              │
@@ -206,8 +211,12 @@ START → resolve_issue ──(invalid/closed)──→ failed (END)
   real codebase; their artifacts are written directly into it.
 - `needs_input` and `failed` remove the worktree and local branch before ending, so a requeued
   issue starts clean. Remote branches are never force-pushed or deleted by a failed run.
-- The review loop is bounded by `max_review_rounds` (default 2). Exhausting it with failing tests
-  or critical/major findings routes to `failed`.
+- `publish` removes the worktree after a successful or partial publication and keeps the local
+  branch because an open PR owns it.
+- Verification and review have separate fix budgets, each capped by `max_review_rounds`
+  (default 2), so `max_review_rounds=N` means N fix attempts for each phase. Exhausting either
+  budget routes to `failed` with the limit and the final evidence or blocking findings in the
+  recorded error.
 - `failed` posts an issue comment with the failing command, output tail, and run id, adds
   `agent:failed`, and removes `agent:in-progress`. It never opens a PR. If resolution fails before
   claiming, it exits non-zero without touching labels or comments.
@@ -218,9 +227,11 @@ START → resolve_issue ──(invalid/closed)──→ failed (END)
 `issue_url`, `repo` (`owner/name`), `repo_url`, `issue` (`number`, `title`, `body`, `url`,
 `state`, `labels`), `human_answers` (author, body, url, createdAt), `previous_questions`, `branch`,
 `worktree_path`, `worktree_base_sha`, `design_path`, `plan_path`, `brainstorm`
-(`BrainstormResult`), `test_evidence`, `review` (`ReviewResult`), `review_round`, `decisions`,
-`open_questions`, `pr_url`, `comment_url`, `outcome` (`pr` | `needs_input` | `failed` | `partial`),
-`error`.
+(`BrainstormResult`), `test_evidence`, `review` (`ReviewResult`), `review_round`,
+`verify_failures`, `existing_pr_url`, `thread_id`, `decisions`, `open_questions`, `pr_url`,
+`comment_url`, `outcome` (`pr` | `needs_input` | `failed` | `partial`), `error`.
+`review_round` and `verify_failures` are independent fix-attempt counters; each is capped by
+`max_review_rounds`.
 
 ## Brainstorm contract
 
@@ -294,8 +305,9 @@ class ReviewResult(BaseModel):
 
 Routing is code, not judgment:
 
-- Any `critical` or `major` finding → back to `implement` for a fix round, until
-  `max_review_rounds` is exhausted, then `failed`.
+- Any `critical` or `major` finding → back to `implement` for a fix round, for up to
+  `max_review_rounds` fix attempts, then `failed`. The verification loop has the same independent
+  budget.
 - `minor` findings only, or `approve` → `publish`. Minor findings are listed in the PR body under
   "Non-blocking findings" so the human reviewer sees them.
 - The reviewer cannot block on style preferences; those are `minor` by definition.
@@ -400,16 +412,18 @@ A target is either an issue or a repository; there is no subcommand.
 - Repository mode lists
   `gh issue list --state open --label <ready> --json number,title,url,labels,createdAt`, oldest
   first, then re-fetches each issue before claiming. No ready issues exits 0.
-- Claiming adds `agent:in-progress`, removes `agent:ready`, `agent:needs-input`, and `agent:failed`,
-  and assigns the authenticated account. A claim sidecar records whether the issue came from the
+- Claiming adds `agent:in-progress`, removes `agent:ready`, `agent:needs-input`, `agent:failed`,
+  and `agent:review`, and assigns the authenticated account. A claim sidecar records whether the issue came from the
   ready queue or an explicit target. The sidecar is removed on every terminal outcome. Two
   simultaneous runs on one issue are unsupported.
 
 The base checkout is `repo_path` when configured, otherwise a cached clone at
-`$XDG_DATA_HOME/coder-bee/workspaces/<owner>__<repo>/repo`. `repo_path` must be clean; the run
-refuses with an actionable error otherwise. The base branch is fetched once per invocation (or once
-per repository batch), then `git worktree add` creates `.../<owner>__<repo>/issue-<number>` on a new
-branch.
+`$XDG_DATA_HOME/coder-bee/workspaces/<owner>__<repo>/repo`. `repo_path` is expanded (`~` included),
+must be clean, and its `origin` URL must name the target repository; a missing or mismatched path
+exits 2 with an actionable error. Both checkout kinds are fetched, then the base is resolved from
+`origin/<base_branch>` (never from a possibly stale local branch). `git worktree add` creates
+`.../<owner>__<repo>/issue-<number>` from that resolved SHA on a new branch. Non-default base
+branches therefore work on a fresh clone.
 
 ## Git ownership and rerun semantics
 
@@ -422,9 +436,13 @@ an allowlisted command runner; it has no `git`/`gh` command access.
   `git reset --soft <expected>` before committing, preserving the work but keeping commit
   granularity deterministic.
 - Push is `git push -u origin <branch>` only, never forced. PR creation uses `gh pr create`.
-- Existing **open PR** for the branch: do not push, do not open a second PR. Ensure the decisions
-  comment exists (idempotency marker `<!-- coder-bee:decisions -->`), then end `outcome=pr`
-  with the existing URL.
+- Existing **open PR** for the issue branch: `prepare_worktree` detects it before brainstorming
+  and routes directly to `publish`. Do not re-implement, do not push, do not open a second PR.
+  Ensure the decisions comment exists (idempotency marker `<!-- coder-bee:decisions -->`), remove
+  any registered worktree, keep the branch, then end `outcome=pr` with the existing URL.
+- No PR, but a local `agent/issue-<n>-*` branch or registered worktree from an earlier run:
+  remove the worktree, delete the stale local branch, and recreate from the current
+  `origin/<base_branch>`.
 - Remote branch **without** a PR: treat as `failed` with an actionable issue comment naming the
   branch. Never delete or overwrite someone else's branch.
 - Retry after failure: rerun the target. An explicit issue ignores labels; in repository mode the
@@ -436,9 +454,11 @@ an allowlisted command runner; it has no `git`/`gh` command access.
 
 There are two cases, and `finally` alone only covers one of them.
 
-**Graceful interruption (SIGINT, SIGTERM, Ctrl-C).** The CLI installs handlers, stops scheduling new
-issues, cancels in-flight issue tasks including child subprocesses, and awaits cleanup before exiting
-`130` (SIGINT) or `143` (SIGTERM). Cleanup per issue:
+**Graceful interruption (SIGINT, SIGTERM, Ctrl-C).** The CLI installs handlers, stops scheduling
+new issues, and awaits every active worker before cleaning up and exiting `130` (SIGINT) or `143`
+(SIGTERM). It deliberately **does not cancel an in-flight model call or subprocess**: v1 lets the
+active phase finish, so Ctrl-C can take as long as that call. Forced cancellation is out of scope.
+Cleanup per issue:
 
 - Remove the local worktree (`git worktree remove --force`) and prune.
 - Delete the local `agent/issue-<n>-<slug>` branch **only if no open PR exists**.
@@ -472,7 +492,8 @@ factory. Execution is local and in-process:
   `$XDG_DATA_HOME/coder-bee/checkpoints.sqlite`.
 - `thread_id = "<owner/name>:<issue-number>"`; repository mode uses one thread per issue.
 - `langgraph.json` remains the standard LangGraph configuration and enables optional local
-  `langgraph dev`/Studio, but the CLI needs no server, remote API, or deployment.
+  `langgraph dev`/Studio when `langgraph-cli` is installed separately; the CLI needs no server,
+  remote API, or deployment.
 
 Checkpointing saves state after each superstep, but coder-bee v1 does not resume. Reusing a thread
 with new input starts at the entry node; continuing unfinished work would require
@@ -565,7 +586,7 @@ instructions: |
 | `repo_path` | repo only | null | Existing clean checkout instead of the cached clone. |
 | `verify_command` | repo only | auto-detected | Full test command run by the verify node. Cannot be global. |
 | `allowed_commands` | global, repo | tool defaults | Argv prefixes `run_command` may execute. Replaces, never merges. |
-| `max_review_rounds` | global, repo | `2` | Fix rounds (`1..5`) before `failed`. |
+| `max_review_rounds` | global, repo | `2` | Fix attempts (`1..5`) per phase (verify and review) before `failed`. |
 | `workers` | global, repo | `1` | Concurrent issues (`1..8`) in repository mode. |
 | `labels.*` | global, repo | agent labels | Per-key merge; repo key wins. |
 | `instructions` | global profile + repo | empty | Profile instructions then repo instructions, concatenated. |
@@ -675,7 +696,9 @@ It must be non-interactive and independent of credentials or network services th
 reach; otherwise the run loops on a failure it can never fix. Output tail and exit code are recorded
 in the PR body or failure comment.
 
-When `verify_command` is omitted, detection runs against the base checkout:
+When `verify_command` is omitted, detection runs against the resolved base commit, not a stale
+working tree. `.coder-bee.yml` is read from that commit with `git show <base>:.coder-bee.yml`, and
+the detection inputs are materialized from the same commit:
 
 | Signal | Candidate |
 | --- | --- |
@@ -728,17 +751,20 @@ coder-bee <target> [--workers N] [--config PATH] [--global-config PATH] [--dry-r
 - Repository target: lists open issues with the `ready` label, oldest first, and processes them with
   at most `--workers` concurrent issue runs.
 - `--workers` accepts `1..8`; ignored for an issue target.
-- `--dry-run` prints what would be processed: the issue number, or the list of ready issues, plus
-  the resolved repository, agent profile, model, base branch, verify command and its source, worker
-  count, and both config paths. No labels and no worktree; a read-only cached clone/fetch may occur
-  to read the repo config and detect the verify command.
+- `--dry-run` prints what would be processed: the issue number, or the read-only `list_ready`
+  result for a repository, plus the resolved repository, agent profile, model, base branch, verify
+  command and its source, worker count, and both config paths. No labels and no worktree; a
+  read-only cached clone/fetch may occur to read the repo config and detect the verify command.
+- Real runs also print the resolved verify command and its source before work starts.
 - Single-issue output: `outcome=pr url=...`, `outcome=needs_input url=...`, or
   `outcome=failed reason=...`.
 - Repository output: one line per issue plus a summary (`processed=N pr=… needs_input=… failed=…`).
 - Exit codes: `0` when every processed issue succeeded, `1` if any failed, `2` for invalid input or a
   repo lock held by another local run, `130`/`143` after a handled SIGINT/SIGTERM cleanup.
-- Every mutating invocation acquires the repo lock and reconciles stale claims before work starts.
-  `--dry-run` is read-only and does not acquire the lock or reconcile.
+- Every mutating invocation acquires the repo lock immediately after target parsing, before
+  preparing the checkout or resolving config/verify, and holds it through cleanup. It then
+  reconciles stale claims before work starts. `--dry-run` is read-only and does not acquire the
+  lock or reconcile.
 
 ## Security and safety
 

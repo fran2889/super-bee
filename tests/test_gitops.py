@@ -116,6 +116,84 @@ def test_head_accepts_a_revision(tmp_path):
     assert g.head("HEAD~1") == base
 
 
+def test_resolve_base_uses_the_fresh_origin_ref(tmp_path):
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git(origin, "init", "-b", "main")
+    git(origin, "config", "user.name", "T")
+    git(origin, "config", "user.email", "t@e")
+    (origin / "a.txt").write_text("a")
+    git(origin, "add", ".")
+    git(origin, "commit", "-m", "init")
+    repo = make_repo(tmp_path / "repo")
+    git(repo, "remote", "add", "origin", str(origin))
+    g = Git(repo, SubprocessRunner())
+    first = g.resolve_base("main")
+
+    (origin / "b.txt").write_text("b")
+    git(origin, "add", ".")
+    git(origin, "commit", "-m", "second")
+    second = g.resolve_base("main")
+
+    assert second == git(origin, "rev-parse", "main")
+    assert second != first
+
+
+def test_resolve_base_fails_clearly_without_the_remote_branch(tmp_path):
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    repo = make_repo(tmp_path / "repo")
+    git(repo, "remote", "add", "origin", str(origin))
+
+    with pytest.raises(GitError, match="base branch 'develop'"):
+        Git(repo, SubprocessRunner()).resolve_base("develop")
+
+
+def test_non_default_base_branch_works_on_a_fresh_clone(tmp_path):
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git(origin, "init", "-b", "main")
+    git(origin, "config", "user.name", "T")
+    git(origin, "config", "user.email", "t@e")
+    (origin / "a.txt").write_text("main")
+    git(origin, "add", ".")
+    git(origin, "commit", "-m", "main")
+    git(origin, "checkout", "-b", "develop")
+    (origin / "a.txt").write_text("develop")
+    git(origin, "commit", "-am", "develop")
+
+    cached = tmp_path / "cache" / "acme__widgets" / "repo"
+    cached.parent.mkdir(parents=True)
+    subprocess.run(
+        ["git", "clone", str(origin), str(cached)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    g = prepare_checkout(REPO, cache_root=tmp_path / "cache", runner=SubprocessRunner())
+    base = g.resolve_base("develop")
+    worktree = g.add_worktree(tmp_path / "wt", "agent/issue-1-test", base)
+
+    assert base == git(origin, "rev-parse", "develop")
+    assert (worktree.path / "a.txt").read_text() == "develop"
+
+
+def test_show_file_reads_the_requested_revision(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    (repo / "config.yml").write_text("base_branch: main\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "config")
+    g = Git(repo, SubprocessRunner())
+    base = g.head()
+
+    (repo / "config.yml").write_text("base_branch: develop\n")
+    git(repo, "commit", "-am", "change config")
+
+    assert g.show_file(base, "config.yml") == "base_branch: main\n"
+    assert g.show_file(base, "missing.yml") is None
+
+
 def test_commit_all_returns_none_when_clean(tmp_path):
     repo = make_repo(tmp_path / "repo")
     g = Git(repo, SubprocessRunner())
@@ -249,16 +327,50 @@ def test_push_publishes_branch_and_sets_upstream(tmp_path):
     assert upstream == "origin/agent/issue-1-test"
 
 
-def test_prepare_checkout_uses_clean_repo_path(tmp_path):
+class RepoPathRunner(Recorder):
+    """Records calls and reports the expected origin URL."""
+
+    def __init__(self, origin: str):
+        super().__init__()
+        self.origin = origin
+
+    def run(self, argv, **kwargs):
+        result = super().run(argv, **kwargs)
+        if tuple(argv) == ("git", "remote", "get-url", "origin"):
+            return CommandResult(tuple(argv), 0, self.origin + "\n", "")
+        return result
+
+
+def test_prepare_checkout_uses_clean_repo_path_and_fetches(tmp_path):
     repo = make_repo(tmp_path / "repo")
-    runner = Recorder()
+    runner = RepoPathRunner("https://github.com/acme/widgets.git")
     g = prepare_checkout(
         REPO, cache_root=tmp_path / "cache", repo_path=repo, runner=runner
     )
     assert g.repo_dir == repo
-    argv, kwargs = runner.calls[0]
-    assert argv == ("git", "status", "--porcelain")
-    assert kwargs["cwd"] == repo
+    assert runner.calls[0][0] == ("git", "status", "--porcelain")
+    assert runner.calls[1][0] == ("git", "remote", "get-url", "origin")
+    assert runner.calls[2][0] == ("git", "fetch", "origin")
+
+
+def test_prepare_checkout_rejects_a_missing_repo_path(tmp_path):
+    with pytest.raises(GitError, match="does not exist"):
+        prepare_checkout(
+            REPO,
+            cache_root=tmp_path / "cache",
+            repo_path=tmp_path / "missing",
+            runner=Recorder(),
+        )
+
+
+def test_prepare_checkout_rejects_a_repo_path_for_another_origin(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    runner = RepoPathRunner("https://github.com/other/project.git")
+
+    with pytest.raises(GitError, match="expected acme/widgets"):
+        prepare_checkout(
+            REPO, cache_root=tmp_path / "cache", repo_path=repo, runner=runner
+        )
 
 
 def test_prepare_checkout_rejects_dirty_repo_path(tmp_path):

@@ -27,7 +27,9 @@ def test_explicit_wins(tmp_path):
 
 def test_uv_pytest(tmp_path):
     _write(tmp_path / "uv.lock")
-    _write(tmp_path / "pyproject.toml", "[project]\nname='x'\n[tool.pytest.ini_options]\n")
+    _write(
+        tmp_path / "pyproject.toml", "[project]\nname='x'\n[tool.pytest.ini_options]\n"
+    )
     assert resolve_verify_command(None, tmp_path).command == "uv run pytest -q"
 
 
@@ -74,8 +76,16 @@ def test_detected_command_reports_source_and_argv(tmp_path):
 
 @pytest.mark.parametrize(
     "configured",
-    ["", "   ", "pytest -q | tee out", "pytest > log", "pytest < in", "pytest ; true",
-     "pytest &", "pytest '-q\n'"],
+    [
+        "",
+        "   ",
+        "pytest -q | tee out",
+        "pytest > log",
+        "pytest < in",
+        "pytest ; true",
+        "pytest &",
+        "pytest '-q\n'",
+    ],
 )
 def test_invalid_explicit_commands_are_rejected(tmp_path, configured):
     with pytest.raises(VerifyError):

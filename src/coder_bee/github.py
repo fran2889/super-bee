@@ -19,6 +19,14 @@ from coder_bee.errors import CoderBeeError
 
 NEEDS_INPUT_MARKER = "<!-- coder-bee:needs-input -->"
 DECISIONS_MARKER = "<!-- coder-bee:decisions -->"
+FAILED_MARKER = "<!-- coder-bee:failed -->"
+PARTIAL_MARKER = "<!-- coder-bee:partial -->"
+AGENT_MARKERS = (
+    NEEDS_INPUT_MARKER,
+    DECISIONS_MARKER,
+    FAILED_MARKER,
+    PARTIAL_MARKER,
+)
 
 _ISSUE_FIELDS = "number,title,body,url,state,labels"
 _ISSUE_SUMMARY_FIELDS = "number,title,url,createdAt"
@@ -69,17 +77,23 @@ def human_answers(comments: Sequence[Comment]) -> list[Comment]:
     """Return human comments after the most recent needs-input question.
 
     Answers from an earlier question cycle are stale: only comments after the
-    last :data:`NEEDS_INPUT_MARKER` count. With no question marker every
-    comment is treated as context.
+    last :data:`NEEDS_INPUT_MARKER` count. With no question marker there is
+    nothing to answer, so comments stay discussion context and no comment is
+    treated as authoritative. Coder-bee's own marker comments (questions,
+    decisions, failures, and partial notices) are never human input.
     """
     marker_index = _last_marker_index(comments)
     if marker_index is None:
-        return list(comments)
+        return []
     return [
         comment
         for comment in comments[marker_index + 1 :]
-        if NEEDS_INPUT_MARKER not in comment.body
+        if not _is_agent_comment(comment)
     ]
+
+
+def _is_agent_comment(comment: Comment) -> bool:
+    return any(marker in comment.body for marker in AGENT_MARKERS)
 
 
 def latest_question_comment(comments: Sequence[Comment]) -> Comment | None:
@@ -207,7 +221,12 @@ class GitHub:
         self._edit_labels(
             number,
             add=(labels.in_progress,),
-            remove=(labels.ready, labels.needs_input, labels.failed),
+            remove=(
+                labels.ready,
+                labels.needs_input,
+                labels.failed,
+                labels.review,
+            ),
             assignee="@me",
         )
 
@@ -358,7 +377,9 @@ class GitHub:
         )
         if not isinstance(data, list):
             raise GitHubError("gh api did not return a JSON array for issue comments")
-        pages = data if data and all(isinstance(page, list) for page in data) else [data]
+        pages = (
+            data if data and all(isinstance(page, list) for page in data) else [data]
+        )
         payloads: list[dict[str, Any]] = []
         for page in pages:
             payloads.extend(_object_list(page, "issue comments"))
@@ -411,9 +432,7 @@ class GitHub:
 def _object_list(value: Any, context: str) -> list[dict[str, Any]]:
     if value is None:
         return []
-    if not isinstance(value, list) or not all(
-        isinstance(item, dict) for item in value
-    ):
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
         raise GitHubError(f"expected a JSON array of objects for {context}")
     return value
 

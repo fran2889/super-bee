@@ -8,6 +8,7 @@ from typing import Any
 from coder_bee.nodes._common import (
     agent_context,
     blocking_findings,
+    finding_error_line,
     minor_findings,
     review_from_state,
 )
@@ -37,9 +38,19 @@ def review_issue(services: Services, state: GraphState) -> dict[str, Any]:
         services.git.diff(state["worktree_base_sha"]),
         evidence["output"],
     )
-    if blocking_findings(result):
+    blocking = blocking_findings(result)
+    if blocking:
         review_round += 1
-    return {"review": result.model_dump(), "review_round": review_round}
+
+    update: dict[str, Any] = {
+        "review": result.model_dump(),
+        "review_round": review_round,
+        "error": None,
+    }
+    limit = services.config.max_review_rounds
+    if blocking and review_round > limit:
+        update["error"] = _exhausted_error(blocking, review_round, limit)
+    return update
 
 
 def route_after_review(state: GraphState, max_review_rounds: int = 2) -> str:
@@ -48,6 +59,14 @@ def route_after_review(state: GraphState, max_review_rounds: int = 2) -> str:
         return "failed"
     if not blocking_findings(review_from_state(state)):
         return "publish"
-    if state.get("review_round", 0) >= max_review_rounds:
+    if state.get("review_round", 0) > max_review_rounds:
         return "failed"
     return "implement"
+
+
+def _exhausted_error(findings, review_round: int, limit: int) -> str:
+    details = "\n".join(f"- {finding_error_line(finding)}" for finding in findings)
+    return (
+        f"review: blocking findings remain after {limit} fix round(s) "
+        f"(max_review_rounds={limit}); final blocking findings:\n{details}"
+    )

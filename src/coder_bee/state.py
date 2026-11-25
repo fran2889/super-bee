@@ -41,6 +41,9 @@ class GraphState(TypedDict, total=False):
     test_evidence: TestEvidence
     review: dict[str, Any]
     review_round: int
+    verify_failures: int
+    existing_pr_url: str | None
+    thread_id: str
     decisions: list[dict[str, Any]]
     open_questions: list[dict[str, Any]]
     pr_url: str | None
@@ -50,13 +53,21 @@ class GraphState(TypedDict, total=False):
     claim_source: ClaimSource
 
 
-def initial_state(issue_url: str, repo: str, claim_source: ClaimSource) -> GraphState:
+def initial_state(
+    issue_url: str,
+    repo: str,
+    claim_source: ClaimSource,
+    thread_id: str = "",
+) -> GraphState:
     """Build the state a graph run starts from."""
     return {
         "issue_url": issue_url,
         "repo": repo,
         "claim_source": claim_source,
         "review_round": 0,
+        "verify_failures": 0,
+        "existing_pr_url": None,
+        "thread_id": thread_id,
         "decisions": [],
         "open_questions": [],
         "pr_url": None,

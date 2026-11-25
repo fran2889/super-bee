@@ -5,12 +5,19 @@ import pytest
 from langchain_core.tools import StructuredTool
 
 from coder_bee.commands import CommandResult
-from coder_bee.tools import (CommandPolicy, CommandRejected, sanitized_env,
-                             make_run_command_tool)
+from coder_bee.tools import (
+    CommandPolicy,
+    CommandRejected,
+    make_run_command_tool,
+    sanitized_env,
+)
 
 
 class R:
-    def __init__(self): self.kw = None; self.argv = None
+    def __init__(self):
+        self.kw = None
+        self.argv = None
+
     def run(self, argv, **kw):
         self.argv = tuple(argv)
         self.kw = kw
@@ -84,7 +91,8 @@ def test_env_reuses_one_gh_config_dir():
 
 
 def test_tool_runs_in_worktree(tmp_path):
-    r = R(); tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), r)
+    r = R()
+    tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), r)
     out = tool("pytest -q")
     assert "ok" in out and r.kw["cwd"] == tmp_path
 
@@ -113,7 +121,9 @@ def test_tool_returns_exit_code_and_combined_output(tmp_path):
         def run(self, argv, **kw):
             return CommandResult(tuple(argv), 2, "stdout text", "stderr text")
 
-    tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), FailingR())
+    tool = make_run_command_tool(
+        tmp_path, CommandPolicy.from_commands(["pytest"]), FailingR()
+    )
     out = tool("pytest")
     assert out.startswith("exit_code=2")
     assert "stdout text" in out and "stderr text" in out
@@ -124,16 +134,16 @@ def test_tool_truncates_output_to_last_8000_characters(tmp_path):
         def run(self, argv, **kw):
             return CommandResult(tuple(argv), 0, "a" * 9000 + "END", "")
 
-    tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), LongR())
+    tool = make_run_command_tool(
+        tmp_path, CommandPolicy.from_commands(["pytest"]), LongR()
+    )
     _, _, output = tool("pytest").partition("\n")
     assert len(output) == 8000
     assert output.endswith("END")
 
 
 def test_tool_is_callable_langchain_tool(tmp_path):
-    tool = make_run_command_tool(
-        tmp_path, CommandPolicy.from_commands(["pytest"]), R()
-    )
+    tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), R())
     assert isinstance(tool, StructuredTool)
     assert tool.name == "run_command"
     assert "test" in tool.description.lower()

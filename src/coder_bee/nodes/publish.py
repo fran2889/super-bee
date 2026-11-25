@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 from coder_bee.errors import CoderBeeError
-from coder_bee.github import DECISIONS_MARKER
+from coder_bee.github import DECISIONS_MARKER, PARTIAL_MARKER
 from coder_bee.nodes._common import minor_findings, review_from_state
 from coder_bee.schemas import Decision, Finding
 from coder_bee.services import Services
 from coder_bee.state import GraphState
 
-PARTIAL_MARKER = "<!-- coder-bee:partial -->"
 _COMMENT_ATTEMPTS = 3
 
 
@@ -49,11 +49,31 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
     if decisions:
         comment_url = _post_decisions(services, state, pr_url, decisions)
         if comment_url is None:
+            _remove_published_worktree(services, state)
             services.claim_store.remove(services.github.repo, number)
             return {"outcome": "partial", "pr_url": pr_url, "comment_url": None}
 
+    _remove_published_worktree(services, state)
     services.claim_store.remove(services.github.repo, number)
     return {"outcome": "pr", "pr_url": pr_url, "comment_url": comment_url}
+
+
+def _remove_published_worktree(services: Services, state: GraphState) -> None:
+    """Remove the issue worktree after publication, keeping its branch for the PR."""
+    branch = state.get("branch")
+    expected = Path(state["worktree_path"]) if state.get("worktree_path") else None
+    target = None
+    for worktree in services.git.list_worktrees():
+        if worktree.path.resolve() == services.git.repo_dir.resolve():
+            continue
+        if branch and worktree.branch == branch:
+            target = worktree.path
+            break
+        if expected is not None and worktree.path.resolve() == expected.resolve():
+            target = worktree.path
+    if target is not None:
+        services.git.remove_worktree(target)
+    services.git.prune()
 
 
 def _agent_decisions(state: GraphState) -> list[Decision]:
@@ -96,7 +116,17 @@ after {_COMMENT_ATTEMPTS} attempts. The pull request itself is complete.
 
 def _decisions_comment(decisions: list[Decision]) -> str:
     rows = "\n".join(
-        f"| {decision.topic} | {decision.chosen} | {decision.rationale} |"
+        "| "
+        + " | ".join(
+            _table_cell(value)
+            for value in (
+                decision.topic,
+                decision.chosen,
+                decision.rationale,
+                ", ".join(decision.alternatives) or "—",
+            )
+        )
+        + " |"
         for decision in decisions
     )
     return f"""## Decisions made without user input
@@ -104,10 +134,22 @@ def _decisions_comment(decisions: list[Decision]) -> str:
 Brainstorming settled these without asking. Each was a judgment call with a
 defensible default; none blocked implementation.
 
-| Area | Decision | Rationale |
-|---|---|---|
+| Area | Decision | Rationale | Alternatives considered |
+|---|---|---|---|
 {rows}
 """
+
+
+def _table_cell(value: str) -> str:
+    """Make one Markdown table cell safe: no column breaks or line breaks."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace("|", "\\|")
+        .replace("\r\n", "<br>")
+        .replace("\n", "<br>")
+        .replace("\r", "<br>")
+        .strip()
+    )
 
 
 def _pr_body(services: Services, state: GraphState) -> str:
@@ -141,9 +183,7 @@ def _pr_body(services: Services, state: GraphState) -> str:
                         f"(exit code {returncode})"
                     ),
                     "",
-                    "```",
-                    evidence.get("output", "").strip() or "(no output)",
-                    "```",
+                    _fenced(evidence.get("output", "").strip() or "(no output)"),
                 ]
             ),
         ),
@@ -165,6 +205,20 @@ def _pr_body(services: Services, state: GraphState) -> str:
 
 def _section(title: str, body: str) -> str:
     return f"## {title}\n\n{body.strip()}"
+
+
+def _fenced(text: str, language: str = "") -> str:
+    """Wrap text in a fence longer than any backtick run it contains."""
+    longest = max((len(run) for run in _backtick_runs(text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}{language}\n{text}\n{fence}"
+
+
+_BACKTICKS = re.compile(r"`+")
+
+
+def _backtick_runs(text: str) -> list[str]:
+    return _BACKTICKS.findall(text)
 
 
 def _review_summary(review) -> str:

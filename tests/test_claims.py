@@ -102,9 +102,7 @@ def test_claim_read_rejects_unknown_sources(tmp_path):
     path = tmp_path / "acme__widgets"
     path.mkdir()
     (path / "7.json").write_text(
-        json.dumps(
-            {"issue": 7, "source": "someday", "branch": "b", "worktree": "/w"}
-        )
+        json.dumps({"issue": 7, "source": "someday", "branch": "b", "worktree": "/w"})
     )
     with pytest.raises(ClaimError, match="invalid claim sidecar"):
         ClaimStore(tmp_path).read("acme/widgets", 7)

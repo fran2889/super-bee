@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from coder_bee.commands import SubprocessRunner
 from coder_bee.config import ResolvedConfig
 from coder_bee.github import IssueSummary
 from coder_bee.gitops import Git
+from coder_bee.recovery import repo_lock
 from coder_bee.targets import IssueSpec, RepoSpec
 from coder_bee.verify import VerifyCommand
 
@@ -26,13 +28,11 @@ ISSUE_URL = f"https://github.com/{REPO}/issues/7"
 
 
 def git(cwd: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
-    )
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
 
 
 def make_repo(tmp_path: Path) -> Path:
-    """Create a clean git repository that detects ``uv run pytest -q``."""
+    """Create a clean repository with an origin that detects ``uv run pytest -q``."""
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-b", "main")
@@ -42,6 +42,15 @@ def make_repo(tmp_path: Path) -> Path:
     (repo / "uv.lock").write_text("")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "init")
+
+    origin = tmp_path / "origin.git"
+    subprocess.run(
+        ["git", "init", "--bare", "-b", "main", str(origin)],
+        check=True,
+        capture_output=True,
+    )
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-u", "origin", "main")
     return repo
 
 
@@ -161,13 +170,8 @@ def test_dry_run_issue_prints_resolution(capsys, monkeypatch, tmp_path):
 
 
 def test_dry_run_accepts_a_dirty_repo_path(tmp_path, monkeypatch, capsys):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(
-        ["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True
-    )
-    (repo / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
-    (repo / "uv.lock").write_text("")
+    repo = make_repo(tmp_path)
+    (repo / "dirty.txt").write_text("uncommitted")
     write_global_config(tmp_path, monkeypatch)
     repo_config = write_repo_config(tmp_path, repo)
 
@@ -186,6 +190,7 @@ def test_dry_run_reads_the_repo_config_from_the_base_checkout(
     (repo / ".coder-bee.yml").write_text("instructions: Use the repo guide.\n")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "config")
+    git(repo, "push", "origin", "main")
     write_global_config(tmp_path, monkeypatch)
     monkeypatch.setattr(
         cli,
@@ -199,6 +204,42 @@ def test_dry_run_reads_the_repo_config_from_the_base_checkout(
     assert rc == 0
     assert "target=acme/widgets" in out
     assert f"repo_config={repo / '.coder-bee.yml'}" in out
+
+
+def test_repo_config_comes_from_the_resolved_base_not_the_working_tree(
+    tmp_path, monkeypatch
+):
+    repo = make_repo(tmp_path)
+    (repo / ".coder-bee.yml").write_text("instructions: BASE RULES\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "base config")
+    git(repo, "push", "origin", "main")
+    (repo / ".coder-bee.yml").write_text("instructions: STALE RULES\n")
+    write_global_config(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        cli,
+        "prepare_checkout",
+        lambda *args, **kwargs: Git(repo, SubprocessRunner()),
+    )
+    args = cli._parser().parse_args([REPO, "--dry-run"])
+
+    resolution = cli._resolve(args, cli.parse_target(REPO))
+
+    assert "BASE RULES" in resolution.config.instructions
+    assert "STALE RULES" not in resolution.config.instructions
+
+
+def test_missing_repo_path_is_a_clear_exit_two(capsys, monkeypatch, tmp_path):
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = tmp_path / "repo.yml"
+    repo_config.write_text(f"repo_path: {tmp_path / 'missing'}\n")
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config), "--dry-run"])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "does not exist" in err
+    assert "Traceback" not in err
 
 
 def test_dry_run_permits_a_custom_verify_command_by_its_prefix(
@@ -215,7 +256,9 @@ def test_dry_run_permits_a_custom_verify_command_by_its_prefix(
     assert "verify_command=tox -e py312 (config)" in out
 
 
-def test_dry_run_rejects_a_verify_command_the_policy_denies(capsys, monkeypatch, tmp_path):
+def test_dry_run_rejects_a_verify_command_the_policy_denies(
+    capsys, monkeypatch, tmp_path
+):
     repo = make_repo(tmp_path)
     write_global_config(tmp_path, monkeypatch)
     repo_config = write_repo_config(
@@ -252,7 +295,9 @@ def test_dotenv_supplies_environment_values(tmp_path, monkeypatch, capsys):
     assert "model=from-dotenv:model" in out
 
 
-def test_dotenv_does_not_override_the_process_environment(tmp_path, monkeypatch, capsys):
+def test_dotenv_does_not_override_the_process_environment(
+    tmp_path, monkeypatch, capsys
+):
     repo = make_repo(tmp_path)
     write_global_config(tmp_path, monkeypatch)
     repo_config = write_repo_config(tmp_path, repo)
@@ -310,9 +355,7 @@ def test_issue_target_runs_one_explicit_graph_and_ignores_workers(
     graph = FakeGraph()
     patch_resolution(monkeypatch, repo, github=github, graph=graph)
 
-    rc = cli.run(
-        [ISSUE_URL, "--config", str(repo_config), "--workers", "4"]
-    )
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config), "--workers", "4"])
 
     out = capsys.readouterr().out
     assert rc == 0
@@ -328,6 +371,130 @@ def test_issue_target_runs_one_explicit_graph_and_ignores_workers(
         "agent:review",
     ]
     assert "outcome=pr" in out
+
+
+def test_real_runs_print_the_resolved_verify_command(capsys, monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    patch_resolution(
+        monkeypatch, repo, github=FakeGitHub(REPO, None), graph=FakeGraph()
+    )
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config)])
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "verify_command=uv run pytest -q (detected)" in out
+
+
+def test_repository_dry_run_lists_ready_issues(capsys, monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    github = FakeGitHub(REPO, None)
+    github.ready = [
+        IssueSummary(3, "Third", f"https://github.com/{REPO}/issues/3", "2026-01-02"),
+        IssueSummary(2, "Second", f"https://github.com/{REPO}/issues/2", "2026-01-01"),
+    ]
+    monkeypatch.setattr(cli, "GitHub", lambda slug, runner: github)
+    monkeypatch.setattr(
+        cli,
+        "prepare_checkout",
+        lambda *args, **kwargs: Git(repo, SubprocessRunner()),
+    )
+
+    rc = cli.run([REPO, "--dry-run"])
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "ready_issue=acme/widgets#3 title=Third" in out
+    assert "ready_issue=acme/widgets#2 title=Second" in out
+    assert "ready_count=2" in out
+
+
+def test_lock_is_taken_before_checkout_or_config_for_mutating_runs(
+    capsys, monkeypatch, tmp_path
+):
+    data_root = tmp_path / "data" / "coder-bee"
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(
+        cli,
+        "prepare_checkout",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("checkout must not be prepared while locked")
+        ),
+    )
+
+    with repo_lock(data_root / "locks", REPO):
+        rc = cli.run([REPO])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "lock" in err.lower()
+
+
+@pytest.mark.parametrize(
+    ("signum", "expected"),
+    [(signal.SIGINT, 130), (signal.SIGTERM, 143)],
+)
+def test_interrupt_stops_submitting_awaits_active_work_and_cleans(
+    capsys, monkeypatch, tmp_path, signum, expected
+):
+    if threading.current_thread() is not threading.main_thread():
+        pytest.skip("signal handlers can only be installed in the main thread")
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    github = FakeGitHub(REPO, None)
+    github.ready = [
+        IssueSummary(1, "One", f"https://github.com/{REPO}/issues/1", "2026-01-01"),
+        IssueSummary(2, "Two", f"https://github.com/{REPO}/issues/2", "2026-01-02"),
+    ]
+
+    started = threading.Event()
+    finished = threading.Event()
+
+    class BlockingGraph:
+        def __init__(self):
+            self.invoked: list[int] = []
+
+        def invoke(self, state, config):
+            number = int(state["issue_url"].rstrip("/").rsplit("/", 1)[-1])
+            self.invoked.append(number)
+            started.set()
+            time.sleep(0.2)
+            finished.set()
+            return {
+                "outcome": "pr",
+                "pr_url": f"https://github.com/{REPO}/pull/{number}",
+                "error": None,
+            }
+
+    graph = BlockingGraph()
+    patch_resolution(monkeypatch, repo, github=github, graph=graph)
+    claims = ClaimStore(tmp_path / "data" / "coder-bee" / "claims")
+    claims.write(REPO, ClaimRecord(1, "queue", "", ""))
+    cleaned: list[tuple[int, bool]] = []
+    monkeypatch.setattr(
+        cli,
+        "cleanup_issue",
+        lambda github, git, labels, number, claim, *, requeue: cleaned.append(
+            (number, requeue)
+        ),
+    )
+
+    def interrupt_soon():
+        if started.wait(2):
+            os.kill(os.getpid(), signum)
+
+    threading.Thread(target=interrupt_soon, daemon=True).start()
+    rc = cli.run([REPO, "--config", str(repo_config)])
+
+    assert rc == expected
+    assert finished.is_set()
+    assert graph.invoked == [1]
+    assert cleaned == [(1, True)]
+    assert claims.read(REPO, 1) is None
 
 
 def test_repository_target_runs_the_ready_queue_and_returns_one_on_failure(
@@ -383,7 +550,9 @@ def test_a_held_repository_lock_exits_two(capsys, monkeypatch, tmp_path):
     repo = make_repo(tmp_path)
     write_global_config(tmp_path, monkeypatch)
     repo_config = write_repo_config(tmp_path, repo)
-    patch_resolution(monkeypatch, repo, github=FakeGitHub(REPO, None), graph=FakeGraph())
+    patch_resolution(
+        monkeypatch, repo, github=FakeGitHub(REPO, None), graph=FakeGraph()
+    )
 
     @contextmanager
     def denied(lock_root, repo_slug):
@@ -408,7 +577,8 @@ def test_a_handled_signal_returns_the_interrupt_code(
 ):
     if threading.current_thread() is not threading.main_thread():
         pytest.skip("signal handlers can only be installed in the main thread")
-    monkeypatch.setattr(cli, "_resolve", lambda args: resolution_for(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(cli, "_resolve", lambda args, target: resolution_for(tmp_path))
 
     def run_and_interrupt(_resolution, stop):
         os.kill(os.getpid(), signum)

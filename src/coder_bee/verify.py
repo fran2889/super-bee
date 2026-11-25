@@ -52,7 +52,9 @@ def resolve_verify_command(configured: str | None, repo_root: Path) -> VerifyCom
     """
     if configured is not None:
         command = configured.strip()
-        return VerifyCommand(command=command, argv=_parse(command, "configured"), source="config")
+        return VerifyCommand(
+            command=command, argv=_parse(command, "configured"), source="config"
+        )
 
     candidates = _detect(Path(repo_root))
     if not candidates:
@@ -81,7 +83,9 @@ def _parse(command: str, origin: str) -> tuple[str, ...]:
     try:
         argv = tuple(shlex.split(command))
     except ValueError as exc:
-        raise VerifyError(f"invalid {origin} verify command {command!r}: {exc}") from exc
+        raise VerifyError(
+            f"invalid {origin} verify command {command!r}: {exc}"
+        ) from exc
 
     if not argv:
         raise VerifyError(f"{origin} verify command must not be empty")

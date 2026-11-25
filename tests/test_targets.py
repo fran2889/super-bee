@@ -1,4 +1,4 @@
-from coder_bee.targets import RepoSpec, IssueSpec, parse_target
+from coder_bee.targets import IssueSpec, RepoSpec, parse_target
 
 
 def test_parse_issue_url():
@@ -9,7 +9,9 @@ def test_parse_issue_url():
 
 
 def test_parse_repo_forms():
-    assert parse_target("acme/widgets") == parse_target("https://github.com/acme/widgets")
+    assert parse_target("acme/widgets") == parse_target(
+        "https://github.com/acme/widgets"
+    )
     assert parse_target("git@github.com:acme/widgets.git").slug == "acme/widgets"
 
 
@@ -28,8 +30,29 @@ def test_issue_spec_normalizes_repo_url():
 
 
 def test_reject_bad_targets():
-    for raw in ("http://github.com/acme/widgets", "https://gitlab.com/a/b/issues/1",
-                "https://github.com/acme/widgets/pull/1", "acme/widgets/extra"):
+    for raw in (
+        "http://github.com/acme/widgets",
+        "https://gitlab.com/a/b/issues/1",
+        "https://github.com/acme/widgets/pull/1",
+        "acme/widgets/extra",
+    ):
+        try:
+            parse_target(raw)
+        except ValueError:
+            continue
+        raise AssertionError(raw)
+
+
+def test_reject_path_and_option_components():
+    for raw in (
+        "owner/..",
+        "../repo",
+        "./repo",
+        "-owner/repo",
+        "owner/-repo",
+        "https://github.com/owner/.git",
+        "git@github.com:../repo.git",
+    ):
         try:
             parse_target(raw)
         except ValueError:

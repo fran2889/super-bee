@@ -12,7 +12,13 @@ from coder_bee.claims import ClaimError, ClaimRecord
 from coder_bee.github import Comment, Issue
 from coder_bee.gitops import slugify
 from coder_bee.recovery import cleanup_issue
-from coder_bee.schemas import BrainstormResult, Finding, ReviewResult
+from coder_bee.schemas import (
+    BrainstormResult,
+    Decision,
+    Finding,
+    Question,
+    ReviewResult,
+)
 from coder_bee.services import Services
 from coder_bee.state import GraphState
 
@@ -111,6 +117,38 @@ def minor_findings(review: ReviewResult | dict[str, Any] | None) -> list[Finding
     if not isinstance(review, ReviewResult):
         review = ReviewResult.model_validate(review)
     return [finding for finding in review.findings if finding.severity == "minor"]
+
+
+def settled_choice(question: Question) -> str:
+    """Return the option a clear-best question settles on."""
+    return question.recommendation or (
+        question.options[0] if question.options else "none"
+    )
+
+
+def settled_decision(question: Question) -> Decision:
+    """Convert a clear-best question into an agent-made decision."""
+    chosen = settled_choice(question)
+    alternatives = [option for option in question.options if option != chosen]
+    rationale = question.context.strip() or (
+        "The remaining options did not change what gets built."
+    )
+    return Decision(
+        topic=question.question,
+        chosen=chosen,
+        rationale=rationale,
+        alternatives=alternatives,
+        made_without_user_input=True,
+    )
+
+
+def finding_error_line(finding: Finding) -> str:
+    """Format one blocking finding for a failure message."""
+    location = finding.file or ""
+    if location and finding.line is not None:
+        location = f"{location}:{finding.line}"
+    prefix = f" ({location})" if location else ""
+    return f"[{finding.severity}] {finding.title}{prefix}: {finding.detail.strip()}"
 
 
 def commit_phase(services: Services, expected_head: str, message: str) -> None:

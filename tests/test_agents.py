@@ -1,5 +1,10 @@
+import shutil
+from pathlib import Path
+
 import pytest
+from deepagents.middleware.filesystem import FilesystemMiddleware
 from langchain_core.messages import AIMessage
+from langgraph.prebuilt.tool_node import ToolRuntime
 
 from coder_bee import agents
 from coder_bee.config import ResolvedConfig
@@ -125,6 +130,61 @@ def test_design_returns_last_message_over_worktree_and_skill_roots(
     assert seen["backend"].routes["/skills/"].cwd == skills_dir.resolve()
     prompt = seen["payload"]["messages"][-1]["content"]
     assert "# Design: Add widgets" in prompt
+
+
+def test_skills_are_read_only_for_every_agent_phase(monkeypatch, tmp_path):
+    seen = {}
+    skills_dir = tmp_path / "skills"
+    shutil.copytree(Path("skills"), skills_dir)
+    skill_file = skills_dir / "brainstorming" / "SKILL.md"
+    original = skill_file.read_text()
+
+    class FakeAgent:
+        def invoke(self, payload):
+            return {"messages": [AIMessage(content="# Design")]}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=skills_dir, runner=None, session_id="s"
+    )
+    backend.design(ctx(worktree), brainstorm_result())
+
+    permissions = seen["permissions"]
+    assert any(
+        "write" in permission.operations
+        and "/skills/**" in permission.paths
+        and permission.mode == "deny"
+        for permission in permissions
+    )
+
+    middleware = FilesystemMiddleware(backend=seen["backend"], permissions=permissions)
+    write_tool = next(tool for tool in middleware.tools if tool.name == "write_file")
+
+    class Stream:
+        def write(self, _chunk):
+            pass
+
+    runtime = ToolRuntime(
+        state={},
+        context=None,
+        config={},
+        stream_writer=Stream(),
+        tool_call_id="call-1",
+        store=None,
+    )
+    result = write_tool.func("/skills/brainstorming/SKILL.md", "pwned", runtime)
+
+    assert result.status == "error"
+    assert "permission denied" in result.content
+    assert skill_file.read_text() == original
 
 
 def test_plan_returns_last_message_text(monkeypatch, tmp_path):

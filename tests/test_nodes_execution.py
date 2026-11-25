@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 from coder_bee.gitops import WorktreeRef
@@ -33,11 +34,38 @@ def register_worktree(fakes, state):
 
 
 def test_verify_failure_loops_then_fails(fakes, state):
-    fakes.runner.queue_returncodes([1, 1])
-    state["review_round"] = 0
-    assert route_after_verify(verify_issue(fakes.services, state)) == "implement"
-    state["review_round"] = 2
-    assert route_after_verify(verify_issue(fakes.services, state)) == "failed"
+    fakes.runner.queue_returncodes([1, 1, 1])
+    state["verify_failures"] = 0
+    out = verify_issue(fakes.services, state)
+    state.update(out)
+    assert route_after_verify(state, 2) == "implement"
+    out = verify_issue(fakes.services, state)
+    state.update(out)
+    assert route_after_verify(state, 2) == "implement"
+    out = verify_issue(fakes.services, state)
+    state.update(out)
+    assert route_after_verify(state, 2) == "failed"
+    assert "max_review_rounds=2" in state["error"]
+    assert "exit code 1" in state["error"]
+
+
+def test_one_round_means_one_verify_fix_attempt(fakes, state):
+    fakes.services = replace(
+        fakes.services,
+        config=fakes.services.config.model_copy(update={"max_review_rounds": 1}),
+    )
+    fakes.runner.queue_returncodes([1, 0])
+    state["verify_failures"] = 0
+
+    first = verify_issue(fakes.services, state)
+    state.update(first)
+    assert first["verify_failures"] == 1
+    assert route_after_verify(state, 1) == "implement"
+
+    second = verify_issue(fakes.services, state)
+    state.update(second)
+    assert second["test_evidence"]["returncode"] == 0
+    assert route_after_verify(state, 1) == "review"
 
 
 def test_publish_opens_pr_and_decisions_comment(fakes, state):
@@ -49,7 +77,8 @@ def test_publish_opens_pr_and_decisions_comment(fakes, state):
         "## Decisions made without user input"
     )
     assert "Postgres" in fakes.github.pr_comments[-1]
-    assert "SQLite" not in fakes.github.pr_comments[-1]
+    assert "| Alternatives considered |" in fakes.github.pr_comments[-1]
+    assert "SQLite" in fakes.github.pr_comments[-1]
 
 
 def test_needs_input_posts_comment_without_requeue(fakes, state):
@@ -90,11 +119,11 @@ def test_verify_runs_the_exact_command_with_a_sanitized_env(fakes, state, monkey
         "returncode": 0,
         "output": "ok",
     }
-    assert out["review_round"] == 0
+    assert out["verify_failures"] == 0
     assert route_after_verify(out) == "review"
 
 
-def test_verify_failure_records_output_and_increments_the_round(fakes, state):
+def test_verify_failure_records_output_and_increments_the_counter(fakes, state):
     fakes.runner.queue_returncodes([1])
 
     out = verify_issue(fakes.services, state)
@@ -102,7 +131,7 @@ def test_verify_failure_records_output_and_increments_the_round(fakes, state):
     assert out["test_evidence"]["command"] == "pytest -q"
     assert out["test_evidence"]["returncode"] == 1
     assert "failed" in out["test_evidence"]["output"]
-    assert out["review_round"] == 1
+    assert out["verify_failures"] == 1
 
 
 def test_verify_records_a_timeout_as_a_failure(fakes, state, monkeypatch):
@@ -115,7 +144,7 @@ def test_verify_records_a_timeout_as_a_failure(fakes, state, monkeypatch):
 
     assert out["test_evidence"]["returncode"] == 124
     assert out["test_evidence"]["output"] == "partial"
-    assert out["review_round"] == 1
+    assert out["verify_failures"] == 1
     assert route_after_verify(out) == "implement"
 
 
@@ -208,9 +237,11 @@ def test_route_after_review_blocks_until_the_rounds_run_out(fakes, state):
     ).model_dump()
 
     state["review_round"] = 1
-    assert route_after_review(state) == "implement"
+    assert route_after_review(state, 2) == "implement"
     state["review_round"] = 2
-    assert route_after_review(state) == "failed"
+    assert route_after_review(state, 2) == "implement"
+    state["review_round"] = 3
+    assert route_after_review(state, 2) == "failed"
 
     state["review"] = ReviewResult(
         verdict="approve", summary="Fine.", findings=[]
@@ -321,6 +352,50 @@ def test_needs_input_cleans_up_when_the_label_update_fails(fakes, state):
     assert fakes.claims.read("acme/widgets", 7) is None
 
 
+def test_publish_removes_the_worktree_but_keeps_the_branch(fakes, state):
+    register_worktree(fakes, state)
+
+    out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "pr"
+    assert Path(state["worktree_path"]) in fakes.git.removed
+    assert state["branch"] in fakes.git.branches
+
+
+def test_publish_body_fence_survives_backticks_in_evidence(fakes, state):
+    state["test_evidence"] = {
+        "command": "pytest -q",
+        "returncode": 0,
+        "output": "ok\n```\nnot a real fence",
+    }
+
+    publish_issue(fakes.services, state)
+
+    body = fakes.github.pr_bodies[-1]
+    assert "````" in body
+    assert "ok\n```\nnot a real fence" in body
+
+
+def test_decisions_table_includes_escaped_alternatives(fakes, state):
+    state["decisions"] = [
+        {
+            "topic": "DB | choice",
+            "chosen": "Postgres",
+            "rationale": "line one\nline two",
+            "alternatives": ["SQLite", "DuckDB"],
+            "made_without_user_input": True,
+        }
+    ]
+
+    publish_issue(fakes.services, state)
+
+    comment = fakes.github.pr_comments[-1]
+    assert "| Alternatives considered |" in comment
+    assert "DB \\| choice" in comment
+    assert "line one<br>line two" in comment
+    assert "SQLite, DuckDB" in comment
+
+
 def test_publish_body_carries_the_required_evidence(fakes, state):
     out = publish_issue(fakes.services, state)
 
@@ -387,7 +462,7 @@ def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
 
     comment = fakes.github.pr_comments[-1]
     assert "Postgres" in comment
-    assert "SQLite" not in comment
+    assert "SQLite" in comment
     assert "CallbackStore" not in comment
 
 

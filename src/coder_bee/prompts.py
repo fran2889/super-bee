@@ -10,6 +10,7 @@ are never presented as human input, even if a caller passes them by mistake.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from coder_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
@@ -234,13 +235,11 @@ judge the change from the evidence below.
 
 ## Diff
 
-```diff
-{diff.strip() or "(empty diff)"}
-```
+{_fenced(diff.strip() or "(empty diff)", "diff")}
 
 ## Verification output
 
-{verification_output.strip() or "(no verification output)"}
+{_fenced(verification_output.strip() or "(no verification output)")}
 
 {_instructions_section(instructions)}
 
@@ -307,6 +306,16 @@ unfinished.
 """
 
 
+_BACKTICKS = re.compile(r"`+")
+
+
+def _fenced(text: str, language: str = "") -> str:
+    """Fence untrusted content with a run longer than any backticks inside it."""
+    longest = max((len(run) for run in _BACKTICKS.findall(text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}{language}\n{text}\n{fence}"
+
+
 def _issue_section(issue: Issue) -> str:
     labels = ", ".join(issue.labels) or NOTHING
     return f"""## Issue
@@ -344,8 +353,7 @@ def _discussion_section(issue: Issue, answers: Sequence[Comment]) -> str:
     extras = [
         comment
         for comment in issue.comments
-        if NEEDS_INPUT_MARKER not in comment.body
-        and comment.url not in answered_urls
+        if NEEDS_INPUT_MARKER not in comment.body and comment.url not in answered_urls
     ]
     if not extras:
         return ""

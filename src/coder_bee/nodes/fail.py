@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from coder_bee.github import FAILED_MARKER
 from coder_bee.nodes._common import cleanup_worktree
 from coder_bee.services import Services
 from coder_bee.state import GraphState
 
-FAILED_MARKER = "<!-- coder-bee:failed -->"
 _OUTPUT_TAIL_CHARS = 2_000
 
 
@@ -45,10 +45,13 @@ def fail_issue(services: Services, state: GraphState) -> dict[str, Any]:
 
 
 def _comment(state: GraphState, error: str) -> str:
+    run = state.get("thread_id")
     lines = [
         "## Agent failed",
         "",
         "The run stopped before opening a pull request.",
+        "",
+        f"Run: `{run}`" if run else "Run: `(unknown)`",
         "",
         "```",
         error.strip(),

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from deepagents import create_deep_agent
+from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
@@ -32,6 +32,9 @@ from coder_bee.schemas import BrainstormResult, Finding, ReviewResult
 from coder_bee.tools import CommandPolicy, make_run_command_tool
 
 SKILLS_PATH = "/skills/"
+SKILLS_READ_ONLY = (
+    FilesystemPermission(operations=["write"], paths=[f"{SKILLS_PATH}**"], mode="deny"),
+)
 
 
 class AgentError(CoderBeeError):
@@ -168,6 +171,7 @@ class DeepAgentBackend:
             "model": self._chat_model(self.config.model),
             "backend": self._backend(ctx.worktree),
             "skills": [SKILLS_PATH],
+            "permissions": list(SKILLS_READ_ONLY),
         }
         if response_format is not None:
             kwargs["response_format"] = response_format

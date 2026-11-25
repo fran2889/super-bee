@@ -17,6 +17,12 @@ from coder_bee.targets import RepoSpec
 
 _SLUG_MAX_LENGTH = 40
 _NON_ALPHANUMERIC = re.compile(r"[^a-z0-9]+")
+_HTTPS_REMOTE = re.compile(
+    r"^https?://github\.com/(?P<owner>[^/]+)/(?P<name>[^/]+?)(?:\.git)?/?$"
+)
+_SCP_REMOTE = re.compile(
+    r"^git@github\.com:(?P<owner>[^/]+)/(?P<name>[^/]+?)(?:\.git)?$"
+)
 
 
 class GitError(CoderBeeError):
@@ -69,7 +75,11 @@ def prepare_checkout(
     ``gh repo clone`` and an existing one is fetched.
     """
     if repo_path is not None:
-        repo_dir = Path(repo_path)
+        repo_dir = Path(repo_path).expanduser()
+        if not repo_dir.exists():
+            raise GitError(f"repo_path {repo_dir} does not exist")
+        if not repo_dir.is_dir():
+            raise GitError(f"repo_path {repo_dir} is not a directory")
         status = runner.run(("git", "status", "--porcelain"), cwd=repo_dir, check=False)
         if status.returncode != 0:
             raise GitError(f"repo_path {repo_dir} is not a git repository")
@@ -77,7 +87,15 @@ def prepare_checkout(
             raise GitError(
                 f"repo_path {repo_dir} is not clean; commit or stash changes first"
             )
-        return Git(repo_dir, runner)
+        checkout = Git(repo_dir, runner)
+        origin = checkout.origin_url()
+        slug = _remote_slug(origin)
+        if slug is None or slug.lower() != spec.slug.lower():
+            raise GitError(
+                f"repo_path {repo_dir} has origin {origin!r}, expected {spec.slug}"
+            )
+        checkout.fetch()
+        return checkout
 
     repo_dir = Path(cache_root) / f"{spec.owner}__{spec.name}" / "repo"
     if (repo_dir / ".git").exists():
@@ -109,6 +127,58 @@ class Git:
     def fetch(self) -> None:
         """Fetch ``origin`` so worktrees branch from current remote state."""
         self._run("fetch", "origin", cwd=self.repo_dir)
+
+    def origin_url(self) -> str:
+        """Return the configured ``origin`` URL, failing clearly when absent."""
+        result = self._run(
+            "remote",
+            "get-url",
+            "origin",
+            cwd=self.repo_dir,
+            check=False,
+        )
+        url = result.stdout.strip()
+        if result.returncode != 0 or not url:
+            raise GitError(
+                f"{self.repo_dir} has no usable origin remote; "
+                "point repo_path at a clone of the target repository"
+            )
+        return url
+
+    def resolve_base(self, base_branch: str) -> str:
+        """Fetch and resolve ``origin/<base_branch>`` to a commit SHA.
+
+        The local branch may be stale or absent, so the remote-tracking ref is
+        the only trustworthy base. Failures name the branch instead of falling
+        back to a local branch or the working tree.
+        """
+        self.fetch()
+        result = self._run(
+            "rev-parse",
+            "--verify",
+            f"origin/{base_branch}",
+            cwd=self.repo_dir,
+            check=False,
+        )
+        sha = result.stdout.strip()
+        if result.returncode != 0 or not sha:
+            raise GitError(
+                f"base branch {base_branch!r} was not found on origin; "
+                f"fetch it or set base_branch to an existing remote branch"
+            )
+        return sha
+
+    def show_file(self, rev: str, path: str) -> str | None:
+        """Return ``path`` as it exists at ``rev``, or ``None`` when absent."""
+        result = self._run(
+            "show",
+            f"{rev}:{path}",
+            cwd=self.repo_dir,
+            check=False,
+        )
+        if result.returncode != 0:
+            return None
+        return result.stdout
 
     def add_worktree(self, path: Path, branch: str, base_sha: str) -> Worktree:
         """Create a worktree at ``path`` on new ``branch`` from ``base_sha``."""
@@ -230,6 +300,15 @@ class Git:
             cwd=cwd if cwd is not None else self._cwd(),
             check=check,
         )
+
+
+def _remote_slug(url: str) -> str | None:
+    """Return ``owner/name`` for a GitHub HTTPS or SSH remote, if recognizable."""
+    value = url.strip()
+    match = _HTTPS_REMOTE.fullmatch(value) or _SCP_REMOTE.fullmatch(value)
+    if match is None:
+        return None
+    return f"{match.group('owner')}/{match.group('name')}"
 
 
 def _parse_worktrees(output: str) -> list[WorktreeRef]:

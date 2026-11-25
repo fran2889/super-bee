@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from coder_bee.config import GlobalConfig
 from coder_bee.graph import _resolved_config, build_graph, make_graph
-from coder_bee.schemas import Finding, ReviewResult
+from coder_bee.schemas import (
+    BrainstormResult,
+    Decision,
+    Finding,
+    Question,
+    ReviewResult,
+)
 from coder_bee.state import initial_state
 
 REPO = "acme/widgets"
@@ -23,7 +30,7 @@ def settled(fakes):
 
 def run_graph(fakes):
     graph = build_graph(fakes.services)
-    return graph.invoke(initial_state(ISSUE_URL, REPO, "queue"))
+    return graph.invoke(initial_state(ISSUE_URL, REPO, "queue", thread_id=f"{REPO}:7"))
 
 
 def test_happy_path_reaches_publish(fakes):
@@ -44,10 +51,61 @@ def test_happy_path_reaches_publish(fakes):
     assert fakes.git.pushes == [BRANCH]
     assert fakes.github.reviewed == [7]
     assert fakes.github.failed == []
-    assert Path(result["design_path"]).is_file()
-    assert Path(result["plan_path"]).is_file()
+    assert Path(result["worktree_path"]) in fakes.git.removed
+    assert not Path(result["design_path"]).exists()
+    assert not Path(result["plan_path"]).exists()
     assert result["test_evidence"]["returncode"] == 0
     assert fakes.claims.read(REPO, 7) is None
+
+
+def test_rerun_after_a_pr_reuses_it_without_implementing_or_failing(fakes):
+    settled(fakes)
+
+    first = run_graph(fakes)
+    assert first["outcome"] == "pr"
+    assert len(fakes.github.created_prs) == 1
+    assert fakes.git.pushes == [BRANCH]
+
+    second = run_graph(fakes)
+
+    assert second["outcome"] == "pr"
+    assert second["pr_url"] == first["pr_url"]
+    assert len(fakes.github.created_prs) == 1
+    assert fakes.git.pushes == [BRANCH]
+    assert fakes.github.failed == []
+    assert len(fakes.agents.implemented) == 1
+    assert len(fakes.agents.reviews) == 1
+
+
+def test_clear_best_questions_become_agent_decisions_on_the_pr(fakes):
+    fakes.agents.brainstorm_result = BrainstormResult(
+        summary="Add the callback.",
+        approach="Use an ORM.",
+        decisions=[
+            Decision(topic="Database", chosen="Postgres", rationale="Existing store.")
+        ],
+        open_questions=[
+            Question(
+                question="Which ORM?",
+                context="Either library works.",
+                options=["SQLAlchemy", "asyncpg"],
+                recommendation="SQLAlchemy",
+                has_clear_best_candidate=True,
+            )
+        ],
+    )
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "pr"
+    assert any(
+        decision["topic"] == "Which ORM?" and decision["chosen"] == "SQLAlchemy"
+        for decision in result["decisions"]
+    )
+    comment = fakes.github.pr_comments[-1]
+    assert "Which ORM?" in comment
+    assert "SQLAlchemy" in comment
+    assert "asyncpg" in comment
 
 
 def test_blocking_brainstorm_reaches_request_input(fakes):
@@ -136,22 +194,69 @@ def test_blocking_findings_loop_until_the_round_limit(fakes):
     result = run_graph(fakes)
 
     assert result["outcome"] == "failed"
-    assert len(fakes.agents.reviews) == 2
-    assert len(fakes.agents.implemented) == 2
+    assert len(fakes.agents.reviews) == 3
+    assert len(fakes.agents.implemented) == 3
     assert fakes.github.created_prs == []
     assert fakes.github.failed == [7]
+    assert "max_review_rounds=2" in result["error"]
+    assert "[major] Bug" in result["error"]
+    comment = fakes.github.issue_comments[-1].body
+    assert "[major] Bug" in comment
+    assert f"Run: `{REPO}:7`" in comment
 
 
 def test_failing_verification_loops_until_the_round_limit(fakes):
     settled(fakes)
-    fakes.runner.queue_returncodes([1, 1])
+    fakes.runner.queue_returncodes([1, 1, 1])
 
     result = run_graph(fakes)
 
     assert result["outcome"] == "failed"
     assert result["test_evidence"]["returncode"] == 1
-    assert len(fakes.agents.implemented) == 2
+    assert len(fakes.agents.implemented) == 3
     assert fakes.github.created_prs == []
+    assert "max_review_rounds=2" in result["error"]
+
+
+def test_one_review_round_allows_one_fix_then_fails(fakes):
+    settled(fakes)
+    fakes.services = replace(
+        fakes.services,
+        config=fakes.services.config.model_copy(update={"max_review_rounds": 1}),
+    )
+    fakes.agents.review_result = ReviewResult(
+        verdict="changes_requested",
+        summary="Still broken.",
+        findings=[Finding(severity="critical", title="Bad", detail="Broken.")],
+    )
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "failed"
+    assert len(fakes.agents.implemented) == 2
+    assert len(fakes.agents.reviews) == 2
+
+
+def test_verify_failure_then_pass_gets_its_own_review_budget(fakes):
+    settled(fakes)
+    fakes.services = replace(
+        fakes.services,
+        config=fakes.services.config.model_copy(update={"max_review_rounds": 1}),
+    )
+    fakes.runner.queue_returncodes([1, 0])
+    fakes.agents.review_result = ReviewResult(
+        verdict="changes_requested",
+        summary="Still broken.",
+        findings=[Finding(severity="major", title="Bug", detail="Broken.")],
+    )
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "failed"
+    assert result["verify_failures"] == 1
+    assert result["review_round"] == 2
+    assert len(fakes.agents.implemented) == 3
+    assert len(fakes.agents.reviews) == 2
 
 
 def test_make_graph_reads_the_configurable_inputs(fakes, monkeypatch):

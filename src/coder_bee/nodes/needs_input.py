@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from coder_bee.github import NEEDS_INPUT_MARKER
-from coder_bee.nodes._common import cleanup_worktree
+from coder_bee.nodes._common import cleanup_worktree, settled_choice
 from coder_bee.schemas import Decision, Question
 from coder_bee.services import Services
 from coder_bee.state import GraphState
@@ -96,7 +96,7 @@ def _comment(services: Services, state: GraphState) -> str:
     if settled:
         lines += ["", "Settled without asking:"]
         lines += [
-            f"- **{question.question}** — {_settled_choice(question)}"
+            f"- **{question.question}** — {settled_choice(question)}"
             for question in settled
         ]
     lines += ["", "</details>"]
@@ -109,9 +109,3 @@ def _comment(services: Services, state: GraphState) -> str:
         NEEDS_INPUT_MARKER,
     ]
     return "\n".join(lines)
-
-
-def _settled_choice(question: Question) -> str:
-    return question.recommendation or (
-        question.options[0] if question.options else "none"
-    )

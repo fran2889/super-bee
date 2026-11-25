@@ -32,7 +32,7 @@ from coder_bee.nodes.fail import fail_issue
 from coder_bee.nodes.implement import implement_issue
 from coder_bee.nodes.needs_input import request_input
 from coder_bee.nodes.plan import write_plan
-from coder_bee.nodes.prepare import prepare_worktree
+from coder_bee.nodes.prepare import prepare_worktree, route_after_prepare
 from coder_bee.nodes.publish import publish_issue
 from coder_bee.nodes.resolve import resolve_issue
 from coder_bee.nodes.review import review_issue, route_after_review
@@ -46,6 +46,7 @@ __all__ = [
     "build_graph",
     "make_graph",
     "route_after_brainstorm",
+    "route_after_prepare",
     "route_after_review",
     "route_after_verify",
 ]
@@ -82,7 +83,11 @@ def build_graph(
     builder.add_edge(START, "resolve")
     _forward(builder, "resolve", "claim")
     _forward(builder, "claim", "prepare")
-    _forward(builder, "prepare", "brainstorm")
+    builder.add_conditional_edges(
+        "prepare",
+        route_after_prepare,
+        {"publish": "publish", "brainstorm": "brainstorm", "failed": "failed"},
+    )
     builder.add_conditional_edges(
         "brainstorm",
         route_after_brainstorm,

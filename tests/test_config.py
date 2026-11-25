@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -14,18 +16,37 @@ from coder_bee.config import (
 
 
 def g(**kw):
-    return GlobalConfig(default_agent="go", agents={"go": AgentProfile(model="m-go")}, **kw)
+    return GlobalConfig(
+        default_agent="go", agents={"go": AgentProfile(model="m-go")}, **kw
+    )
 
 
 def test_profile_then_repo_then_env():
-    assert resolve_config(global_config=g(), repo_config=RepoConfig(), env={}).model == "m-go"
+    assert (
+        resolve_config(global_config=g(), repo_config=RepoConfig(), env={}).model
+        == "m-go"
+    )
     r = RepoConfig(agent="claude")
-    cfg = resolve_config(global_config=GlobalConfig(default_agent="go", agents={
-        "go": AgentProfile(model="m-go"), "claude": AgentProfile(model="m-claude")}),
-        repo_config=r, env={})
+    cfg = resolve_config(
+        global_config=GlobalConfig(
+            default_agent="go",
+            agents={
+                "go": AgentProfile(model="m-go"),
+                "claude": AgentProfile(model="m-claude"),
+            },
+        ),
+        repo_config=r,
+        env={},
+    )
     assert cfg.model == "m-claude"
-    assert resolve_config(global_config=g(), repo_config=RepoConfig(model="m-repo"),
-                          env={"CODER_BEE_MODEL": "m-env"}).model == "m-env"
+    assert (
+        resolve_config(
+            global_config=g(),
+            repo_config=RepoConfig(model="m-repo"),
+            env={"CODER_BEE_MODEL": "m-env"},
+        ).model
+        == "m-env"
+    )
 
 
 def test_missing_or_unknown_agent_errors():
@@ -36,23 +57,33 @@ def test_missing_or_unknown_agent_errors():
 
 
 def test_env_agent_wins_over_repo():
-    cfg = resolve_config(global_config=GlobalConfig(default_agent="go", agents={
-        "go": AgentProfile(model="m-go"), "claude": AgentProfile(model="m-claude")}),
-        repo_config=RepoConfig(agent="claude"), env={"CODER_BEE_AGENT": "go"})
+    cfg = resolve_config(
+        global_config=GlobalConfig(
+            default_agent="go",
+            agents={
+                "go": AgentProfile(model="m-go"),
+                "claude": AgentProfile(model="m-claude"),
+            },
+        ),
+        repo_config=RepoConfig(agent="claude"),
+        env={"CODER_BEE_AGENT": "go"},
+    )
     assert cfg.agent_name == "go" and cfg.model == "m-go"
 
 
 def test_verify_command_is_repo_scope_only(tmp_path):
     p = tmp_path / "config.yml"
     p.write_text("verify_command: pytest\n")
-    with pytest.raises(Exception):
+    with pytest.raises(ConfigError):
         load_global(p)
 
 
 def test_labels_merge_and_commands_replace():
-    cfg = resolve_config(global_config=g(allowed_commands=["pytest"]),
-                         repo_config=RepoConfig(labels={"ready": "queue"},
-                                                allowed_commands=["npm"]), env={})
+    cfg = resolve_config(
+        global_config=g(allowed_commands=["pytest"]),
+        repo_config=RepoConfig(labels={"ready": "queue"}, allowed_commands=["npm"]),
+        env={},
+    )
     assert cfg.labels.ready == "queue"
     assert cfg.labels.failed == "agent:failed"
     assert cfg.allowed_commands == ("npm",)
@@ -65,25 +96,40 @@ def test_default_allowed_commands_come_from_tool_defaults():
 
 
 def test_explicit_empty_allowed_commands_overrides_default():
-    cfg = resolve_config(global_config=g(), repo_config=RepoConfig(allowed_commands=[]),
-                         env={})
+    cfg = resolve_config(
+        global_config=g(), repo_config=RepoConfig(allowed_commands=[]), env={}
+    )
     assert cfg.allowed_commands == ()
 
 
 def test_instructions_concatenate_profile_and_repo():
-    cfg = resolve_config(global_config=GlobalConfig(default_agent="go", agents={
-        "go": AgentProfile(model="m", instructions="GLOBAL")}),
-        repo_config=RepoConfig(instructions="REPO"), env={})
+    cfg = resolve_config(
+        global_config=GlobalConfig(
+            default_agent="go",
+            agents={"go": AgentProfile(model="m", instructions="GLOBAL")},
+        ),
+        repo_config=RepoConfig(instructions="REPO"),
+        env={},
+    )
     assert cfg.instructions.index("GLOBAL") < cfg.instructions.index("REPO")
 
 
 def test_default_labels():
     cfg = resolve_config(global_config=g(), repo_config=RepoConfig(), env={})
     assert cfg.labels == LabelSet()
-    assert (cfg.labels.ready, cfg.labels.in_progress, cfg.labels.needs_input,
-            cfg.labels.review, cfg.labels.failed) == (
-        "agent:ready", "agent:in-progress", "agent:needs-input",
-        "agent:review", "agent:failed")
+    assert (
+        cfg.labels.ready,
+        cfg.labels.in_progress,
+        cfg.labels.needs_input,
+        cfg.labels.review,
+        cfg.labels.failed,
+    ) == (
+        "agent:ready",
+        "agent:in-progress",
+        "agent:needs-input",
+        "agent:review",
+        "agent:failed",
+    )
 
 
 def test_label_set_merged_with():
@@ -94,9 +140,11 @@ def test_label_set_merged_with():
 
 
 def test_global_labels_merge_with_repo_labels():
-    cfg = resolve_config(global_config=g(labels={"ready": "global-ready",
-                                                 "failed": "global-failed"}),
-                         repo_config=RepoConfig(labels={"ready": "repo-ready"}), env={})
+    cfg = resolve_config(
+        global_config=g(labels={"ready": "global-ready", "failed": "global-failed"}),
+        repo_config=RepoConfig(labels={"ready": "repo-ready"}),
+        env={},
+    )
     assert cfg.labels.ready == "repo-ready"
     assert cfg.labels.failed == "global-failed"
     assert cfg.labels.review == "agent:review"
@@ -104,68 +152,140 @@ def test_global_labels_merge_with_repo_labels():
 
 def test_workers_precedence_and_range():
     global_config = g(workers=2)
-    assert resolve_config(global_config=global_config, repo_config=RepoConfig(),
-                          env={}).workers == 2
-    assert resolve_config(global_config=global_config, repo_config=RepoConfig(workers=3),
-                          env={}).workers == 3
-    assert resolve_config(global_config=global_config, repo_config=RepoConfig(workers=3),
-                          env={"CODER_BEE_WORKERS": "4"}).workers == 4
-    assert resolve_config(global_config=global_config, repo_config=RepoConfig(workers=3),
-                          env={"CODER_BEE_WORKERS": "4"}, cli_workers=5).workers == 5
-    assert resolve_config(global_config=g(), repo_config=RepoConfig(), env={}).workers == 1
+    assert (
+        resolve_config(
+            global_config=global_config, repo_config=RepoConfig(), env={}
+        ).workers
+        == 2
+    )
+    assert (
+        resolve_config(
+            global_config=global_config, repo_config=RepoConfig(workers=3), env={}
+        ).workers
+        == 3
+    )
+    assert (
+        resolve_config(
+            global_config=global_config,
+            repo_config=RepoConfig(workers=3),
+            env={"CODER_BEE_WORKERS": "4"},
+        ).workers
+        == 4
+    )
+    assert (
+        resolve_config(
+            global_config=global_config,
+            repo_config=RepoConfig(workers=3),
+            env={"CODER_BEE_WORKERS": "4"},
+            cli_workers=5,
+        ).workers
+        == 5
+    )
+    assert (
+        resolve_config(global_config=g(), repo_config=RepoConfig(), env={}).workers == 1
+    )
     with pytest.raises(ConfigError):
-        resolve_config(global_config=g(), repo_config=RepoConfig(), env={}, cli_workers=0)
+        resolve_config(
+            global_config=g(), repo_config=RepoConfig(), env={}, cli_workers=0
+        )
     with pytest.raises(ConfigError):
-        resolve_config(global_config=g(), repo_config=RepoConfig(), env={}, cli_workers=9)
+        resolve_config(
+            global_config=g(), repo_config=RepoConfig(), env={}, cli_workers=9
+        )
     with pytest.raises(ConfigError):
-        resolve_config(global_config=g(), repo_config=RepoConfig(),
-                       env={"CODER_BEE_WORKERS": "many"})
+        resolve_config(
+            global_config=g(),
+            repo_config=RepoConfig(),
+            env={"CODER_BEE_WORKERS": "many"},
+        )
+
+
+def test_repo_path_expands_user():
+    cfg = resolve_config(
+        global_config=g(),
+        repo_config=RepoConfig(repo_path="~/src/widgets"),
+        env={},
+    )
+    assert cfg.repo_path == Path.home() / "src" / "widgets"
 
 
 def test_review_rounds_precedence_and_default():
-    assert resolve_config(global_config=g(), repo_config=RepoConfig(), env={}) \
-        .max_review_rounds == 2
-    assert resolve_config(global_config=g(max_review_rounds=4), repo_config=RepoConfig(),
-                          env={}).max_review_rounds == 4
-    assert resolve_config(global_config=g(max_review_rounds=4),
-                          repo_config=RepoConfig(max_review_rounds=1),
-                          env={}).max_review_rounds == 1
+    assert (
+        resolve_config(
+            global_config=g(), repo_config=RepoConfig(), env={}
+        ).max_review_rounds
+        == 2
+    )
+    assert (
+        resolve_config(
+            global_config=g(max_review_rounds=4), repo_config=RepoConfig(), env={}
+        ).max_review_rounds
+        == 4
+    )
+    assert (
+        resolve_config(
+            global_config=g(max_review_rounds=4),
+            repo_config=RepoConfig(max_review_rounds=1),
+            env={},
+        ).max_review_rounds
+        == 1
+    )
     with pytest.raises(ValidationError):
         RepoConfig(max_review_rounds=6)
 
 
 def test_base_branch_precedence_and_default():
-    assert resolve_config(global_config=g(), repo_config=RepoConfig(),
-                          env={}).base_branch == "main"
-    assert resolve_config(global_config=g(base_branch="develop"), repo_config=RepoConfig(),
-                          env={}).base_branch == "develop"
-    assert resolve_config(global_config=g(base_branch="develop"),
-                          repo_config=RepoConfig(base_branch="trunk"),
-                          env={}).base_branch == "trunk"
+    assert (
+        resolve_config(global_config=g(), repo_config=RepoConfig(), env={}).base_branch
+        == "main"
+    )
+    assert (
+        resolve_config(
+            global_config=g(base_branch="develop"), repo_config=RepoConfig(), env={}
+        ).base_branch
+        == "develop"
+    )
+    assert (
+        resolve_config(
+            global_config=g(base_branch="develop"),
+            repo_config=RepoConfig(base_branch="trunk"),
+            env={},
+        ).base_branch
+        == "trunk"
+    )
 
 
 def test_review_model_defaults_and_overrides():
     profile = AgentProfile(model="m", review_model="r-profile")
-    cfg = resolve_config(global_config=GlobalConfig(default_agent="go",
-                                                    agents={"go": profile}),
-                         repo_config=RepoConfig(), env={})
+    cfg = resolve_config(
+        global_config=GlobalConfig(default_agent="go", agents={"go": profile}),
+        repo_config=RepoConfig(),
+        env={},
+    )
     assert cfg.review_model == "r-profile"
-    assert resolve_config(global_config=g(), repo_config=RepoConfig(),
-                          env={}).review_model == "m-go"
-    cfg = resolve_config(global_config=GlobalConfig(default_agent="go",
-                                                    agents={"go": profile}),
-                         repo_config=RepoConfig(review_model="r-repo"), env={})
+    assert (
+        resolve_config(global_config=g(), repo_config=RepoConfig(), env={}).review_model
+        == "m-go"
+    )
+    cfg = resolve_config(
+        global_config=GlobalConfig(default_agent="go", agents={"go": profile}),
+        repo_config=RepoConfig(review_model="r-repo"),
+        env={},
+    )
     assert cfg.review_model == "r-repo"
-    cfg = resolve_config(global_config=GlobalConfig(default_agent="go",
-                                                    agents={"go": profile}),
-                         repo_config=RepoConfig(), env={"CODER_BEE_MODEL": "m-env"})
+    cfg = resolve_config(
+        global_config=GlobalConfig(default_agent="go", agents={"go": profile}),
+        repo_config=RepoConfig(),
+        env={"CODER_BEE_MODEL": "m-env"},
+    )
     assert cfg.model == "m-env"
     assert cfg.review_model == "r-profile"
 
 
 def test_repo_model_without_agent_profile():
-    cfg = resolve_config(global_config=GlobalConfig(),
-                         repo_config=RepoConfig(model="m-repo"), env={})
+    cfg = resolve_config(
+        global_config=GlobalConfig(), repo_config=RepoConfig(model="m-repo"), env={}
+    )
     assert cfg.agent_name is None
     assert cfg.model == "m-repo"
     assert cfg.review_model == "m-repo"
@@ -175,9 +295,13 @@ def test_repo_fields_pass_through(tmp_path):
     repo_path = tmp_path / "checkout"
     global_path = tmp_path / "global.yml"
     repo_config_path = tmp_path / "repo.yml"
-    cfg = resolve_config(global_config=g(), repo_config=RepoConfig(
-        repo_path=repo_path, verify_command="uv run pytest -q"),
-        env={}, global_config_path=global_path, repo_config_path=repo_config_path)
+    cfg = resolve_config(
+        global_config=g(),
+        repo_config=RepoConfig(repo_path=repo_path, verify_command="uv run pytest -q"),
+        env={},
+        global_config_path=global_path,
+        repo_config_path=repo_config_path,
+    )
     assert cfg.repo_path == repo_path
     assert cfg.verify_command == "uv run pytest -q"
     assert cfg.global_config_path == global_path
@@ -185,14 +309,20 @@ def test_repo_fields_pass_through(tmp_path):
 
 
 def test_empty_env_values_are_ignored():
-    cfg = resolve_config(global_config=g(), repo_config=RepoConfig(),
-                         env={"CODER_BEE_MODEL": "", "CODER_BEE_WORKERS": ""})
+    cfg = resolve_config(
+        global_config=g(),
+        repo_config=RepoConfig(),
+        env={"CODER_BEE_MODEL": "", "CODER_BEE_WORKERS": ""},
+    )
     assert cfg.model == "m-go"
     assert cfg.workers == 1
 
 
 def test_instructions_are_empty_when_unset():
-    assert resolve_config(global_config=g(), repo_config=RepoConfig(), env={}).instructions == ""
+    assert (
+        resolve_config(global_config=g(), repo_config=RepoConfig(), env={}).instructions
+        == ""
+    )
 
 
 def test_load_global_and_repo(tmp_path):
@@ -220,7 +350,7 @@ def test_load_global_and_repo(tmp_path):
         "agent: go\n"
         "base_branch: develop\n"
         "verify_command: uv run pytest -q\n"
-        "allowed_commands: [\"uv run\"]\n"
+        'allowed_commands: ["uv run"]\n'
     )
     repo_config = load_repo(repo_path)
     assert repo_config.agent == "go"
@@ -261,7 +391,7 @@ def test_load_rejects_invalid_labels(tmp_path):
         load_global(unknown_key)
 
     empty_value = tmp_path / "empty.yml"
-    empty_value.write_text("labels:\n  ready: \"\"\n")
+    empty_value.write_text('labels:\n  ready: ""\n')
     with pytest.raises(ConfigError):
         load_global(empty_value)
 

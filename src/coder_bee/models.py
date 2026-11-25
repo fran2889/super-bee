@@ -8,7 +8,7 @@ Every other spec is handed to ``init_chat_model`` unchanged.
 from __future__ import annotations
 
 import os
-from typing import Mapping
+from collections.abc import Mapping
 
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
@@ -39,9 +39,7 @@ def normalize_model_spec(spec: str) -> tuple[str, str]:
         if spec.startswith(prefix):
             model_id = spec[len(prefix) :]
             if not model_id:
-                raise ModelConfigError(
-                    f"model spec {spec!r} is missing a model id"
-                )
+                raise ModelConfigError(f"model spec {spec!r} is missing a model id")
             return GO_PROVIDER, model_id
 
     provider, separator, model_id = spec.partition(":")
@@ -70,9 +68,7 @@ def build_chat_model(
     env = os.environ if environ is None else environ
     api_key = env.get("OPENCODE_API_KEY")
     if not api_key:
-        raise ModelConfigError(
-            "OPENCODE_API_KEY is required for opencode-go models"
-        )
+        raise ModelConfigError("OPENCODE_API_KEY is required for opencode-go models")
 
     return ChatOpenAI(
         model=model_id,

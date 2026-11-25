@@ -14,9 +14,7 @@ _ISSUE_URL_RE = re.compile(
 _REPO_URL_RE = re.compile(
     rf"^https://github\.com/({_OWNER_PATTERN})/({_REPO_PATTERN})$"
 )
-_SCP_RE = re.compile(
-    rf"^git@github\.com:({_OWNER_PATTERN})/({_REPO_PATTERN})\.git$"
-)
+_SCP_RE = re.compile(rf"^git@github\.com:({_OWNER_PATTERN})/({_REPO_PATTERN})\.git$")
 _SLUG_RE = re.compile(rf"^({_OWNER_PATTERN})/({_REPO_PATTERN})$")
 
 
@@ -42,10 +40,21 @@ class IssueSpec:
 Target = IssueSpec | RepoSpec
 
 
+def _validate_component(value: str, kind: str) -> str:
+    """Reject path-like and option-like owner/name components."""
+    if value in (".", ".."):
+        raise ValueError(f"repository {kind} may not be {value!r}")
+    if value.startswith("-"):
+        raise ValueError(f"repository {kind} may not start with '-': {value!r}")
+    return value
+
+
 def _repo_spec(owner: str, name: str) -> RepoSpec:
+    owner = _validate_component(owner, "owner")
     name = name.removesuffix(".git")
     if not name:
         raise ValueError("repository name is empty")
+    name = _validate_component(name, "name")
     return RepoSpec(
         owner=owner,
         name=name,
