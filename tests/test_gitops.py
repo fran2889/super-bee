@@ -106,6 +106,39 @@ def test_add_worktree_returns_details(tmp_path):
     assert g.head() == base
 
 
+def test_add_worktree_can_start_detached(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    base = g.head()
+
+    worktree = g.add_worktree(tmp_path / "wt", None, base)
+
+    assert worktree.branch is None
+    assert (tmp_path / "wt" / "a.txt").read_text() == "a"
+    assert g.list_worktrees()[-1].branch is None
+
+
+def test_create_branch_starts_at_the_worktree_head(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    base = g.head()
+    g.add_worktree(tmp_path / "wt", None, base)
+
+    g.create_branch("fix/callback")
+
+    assert g.head() == base
+    assert g.branch_exists("fix/callback")
+
+
+def test_branch_name_valid_rejects_bad_refs(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+
+    assert g.branch_name_valid("fix/callback") is True
+    assert g.branch_name_valid("fix/../callback") is False
+    assert g.branch_name_valid("") is False
+
+
 def test_head_accepts_a_revision(tmp_path):
     repo = make_repo(tmp_path / "repo")
     g = Git(repo, SubprocessRunner())

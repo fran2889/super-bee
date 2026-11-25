@@ -8,7 +8,7 @@ and the caller decides policy (when to commit, push, or clean up).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from coder_bee.commands import CommandError, CommandResult, CommandRunner
@@ -39,10 +39,10 @@ class RepoPathError(GitError):
 
 @dataclass(frozen=True, slots=True)
 class Worktree:
-    """An issue worktree checked out on a new branch."""
+    """An issue worktree checked out at a base commit."""
 
     path: Path
-    branch: str
+    branch: str | None
     base_sha: str
 
 
@@ -188,21 +188,40 @@ class Git:
             return None
         return result.stdout
 
-    def add_worktree(self, path: Path, branch: str, base_sha: str) -> Worktree:
-        """Create a worktree at ``path`` on new ``branch`` from ``base_sha``."""
+    def add_worktree(
+        self, path: Path, branch: str | None, base_sha: str
+    ) -> Worktree:
+        """Create a worktree at ``path`` from ``base_sha``.
+
+        With ``branch=None`` the checkout is detached, so a name can be chosen
+        before any branch exists.
+        """
         path = Path(path)
-        self._run(
-            "worktree",
-            "add",
-            "-b",
-            branch,
-            str(path),
-            base_sha,
-            cwd=self.repo_dir,
-        )
+        args = ["worktree", "add"]
+        if branch is None:
+            args.append("--detach")
+        else:
+            args += ["-b", branch]
+        args += [str(path), base_sha]
+        self._run(*args, cwd=self.repo_dir)
         worktree = Worktree(path=path, branch=branch, base_sha=base_sha)
         self._worktree = worktree
         return worktree
+
+    def create_branch(self, branch: str) -> None:
+        """Create and switch to ``branch`` at the current worktree HEAD."""
+        self._run("switch", "-c", branch)
+        if self._worktree is not None:
+            self._worktree = replace(self._worktree, branch=branch)
+
+    def branch_name_valid(self, branch: str) -> bool:
+        """Return whether ``branch`` is a valid git ref name."""
+        if not branch:
+            return False
+        result = self._run(
+            "check-ref-format", "--branch", branch, cwd=self.repo_dir, check=False
+        )
+        return result.returncode == 0
 
     def remove_worktree(self, path: Path) -> None:
         """Force-remove a worktree, discarding any uncommitted agent changes."""

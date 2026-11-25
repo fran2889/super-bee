@@ -182,13 +182,24 @@ class FakeGit:
     def show_file(self, rev: str, path: str) -> str | None:
         return None
 
-    def add_worktree(self, path: Path, branch: str, base_sha: str) -> Worktree:
+    def add_worktree(self, path: Path, branch: str | None, base_sha: str) -> Worktree:
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
         self._worktree = Worktree(path=path, branch=branch, base_sha=base_sha)
         self.worktrees.append(WorktreeRef(path, branch))
-        self.branches.add(branch)
+        if branch is not None:
+            self.branches.add(branch)
         return self._worktree
+
+    def create_branch(self, branch: str) -> None:
+        self.branches.add(branch)
+        if self._worktree is not None:
+            self._worktree = Worktree(
+                path=self._worktree.path, branch=branch, base_sha=self._worktree.base_sha
+            )
+
+    def branch_name_valid(self, branch: str) -> bool:
+        return bool(branch) and ".." not in branch
 
     def remove_worktree(self, path: Path) -> None:
         path = Path(path)
