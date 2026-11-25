@@ -10,7 +10,7 @@ from coder_bee.prompts import (
 from coder_bee.schemas import BrainstormResult, Decision, Finding, Question
 
 
-def _issue() -> Issue:
+def _issue(*comments: Comment) -> Issue:
     return Issue(
         number=7,
         title="Add Postgres support",
@@ -18,7 +18,7 @@ def _issue() -> Issue:
         url="https://example.test/issues/7",
         state="OPEN",
         labels=("agent:ready",),
-        comments=(),
+        comments=comments,
     )
 
 
@@ -68,6 +68,46 @@ def test_brainstorm_prompt_strips_marker_from_previous_questions():
     )
     assert "Which database?" in prompt
     assert NEEDS_INPUT_MARKER not in prompt
+
+
+def test_brainstorm_prompt_includes_non_answer_discussion():
+    discussion = Comment(
+        "maintainer", "We discussed Postgres earlier.", "c-old", "2026-11-20T10:00:00Z"
+    )
+    prompt = brainstorm_prompt(_issue(discussion), [], "", "")
+    assert "## Issue discussion" in prompt
+    assert "We discussed Postgres earlier." in prompt
+
+
+def test_brainstorm_prompt_excludes_marker_from_issue_discussion():
+    marker = Comment(
+        "coder-bee",
+        f"{NEEDS_INPUT_MARKER}\n## Agent needs input\nWhich DB?",
+        "c-bot",
+        "2026-11-21T10:00:00Z",
+    )
+    prompt = brainstorm_prompt(_issue(marker), [], "", "")
+    assert "## Issue discussion" not in prompt
+    assert NEEDS_INPUT_MARKER not in prompt
+    assert "Which DB?" not in prompt
+
+
+def test_brainstorm_prompt_does_not_duplicate_answers_as_discussion():
+    answer = Comment("maintainer", "Use Postgres", "c1", "2026-11-22T10:00:00Z")
+    prompt = brainstorm_prompt(_issue(answer), [answer], "", "")
+    assert prompt.count("Use Postgres") == 1
+    assert "## Issue discussion" not in prompt
+
+
+def test_brainstorm_prompt_omits_discussion_without_extra_comments():
+    prompt = brainstorm_prompt(_issue(), [], "", "")
+    assert "## Issue discussion" not in prompt
+
+
+def test_brainstorm_prompt_does_not_claim_human_answers_exist():
+    prompt = brainstorm_prompt(_issue(), [], "", "")
+    assert "No human has answered yet" not in prompt
+    assert "(none)" in prompt
 
 
 def test_brainstorm_prompt_states_question_and_answer_rules():

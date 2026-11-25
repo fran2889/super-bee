@@ -25,19 +25,24 @@ def brainstorm_prompt(
     instructions: str = "",
 ) -> str:
     """Build the prompt for the brainstorming phase."""
+    context = "\n\n".join(
+        section
+        for section in (
+            _issue_section(issue),
+            _answers_section(human_answers),
+            _discussion_section(issue, human_answers),
+            _previous_questions_section(previous_questions),
+            _instructions_section(instructions),
+        )
+        if section
+    )
     return f"""# Brainstorm: {issue.title}
 
 You are the coder-bee brainstorming agent. Follow the installed
 `/skills/brainstorming/SKILL.md` skill, and read the worktree before deciding
 anything.
 
-{_issue_section(issue)}
-
-{_answers_section(human_answers)}
-
-{_previous_questions_section(previous_questions)}
-
-{_instructions_section(instructions)}
+{context}
 
 ## Rules
 
@@ -323,7 +328,8 @@ def _answers_section(answers: Sequence[Comment]) -> str:
 
 (none)
 
-No human has answered yet. Every decision you record is your own judgment."""
+No answers to the current round of questions. Any issue discussion is context,
+not a decision."""
 
     blocks = []
     for index, answer in enumerate(human, start=1):
@@ -331,6 +337,29 @@ No human has answered yet. Every decision you record is your own judgment."""
         body = _text_or_none(_strip_marker(answer.body), "(empty)")
         blocks.append(f"### Answer {index} — {author}\n\n{body}")
     return "## Human answers\n\n" + "\n\n".join(blocks)
+
+
+def _discussion_section(issue: Issue, answers: Sequence[Comment]) -> str:
+    answered_urls = {answer.url for answer in answers}
+    extras = [
+        comment
+        for comment in issue.comments
+        if NEEDS_INPUT_MARKER not in comment.body
+        and comment.url not in answered_urls
+    ]
+    if not extras:
+        return ""
+
+    blocks = []
+    for index, comment in enumerate(extras, start=1):
+        author = comment.author or "unknown"
+        body = _text_or_none(_strip_marker(comment.body), "(empty)")
+        blocks.append(f"### Comment {index} — {author}\n\n{body}")
+    return (
+        "## Issue discussion\n\n"
+        "These comments are earlier discussion; they are context, not answers.\n\n"
+        + "\n\n".join(blocks)
+    )
 
 
 def _previous_questions_section(previous_questions: str) -> str:
