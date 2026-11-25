@@ -1,0 +1,139 @@
+"""Repository locks and stale-claim reconciliation.
+
+Only one coder-bee process may work on a repository at a time. The lock makes
+that a fact: once it is held, any issue still labeled ``agent:in-progress``
+belongs to a run that died, so the next invocation can clean it up before
+listing work. Cleanup follows the same rules as a graceful interrupt: remove
+the worktree, delete the local branch only when no open pull request exists,
+and finish the label transition. Remote branches are never touched.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from coder_bee.claims import ClaimError, ClaimRecord, ClaimStore
+from coder_bee.config import LabelSet
+from coder_bee.errors import CoderBeeError
+from coder_bee.github import GitHub
+from coder_bee.gitops import Git
+
+
+class LockHeld(CoderBeeError):
+    """Raised when another local process holds the repository lock."""
+
+    def __init__(self, repo: str, path: Path) -> None:
+        self.repo = repo
+        self.path = path
+        super().__init__(f"repository lock already held for {repo}: {path}")
+
+
+@contextmanager
+def repo_lock(lock_root: Path, repo: str) -> Iterator[Path]:
+    """Hold an exclusive, non-blocking lock for ``repo`` until the block exits.
+
+    The lock file at ``<lock_root>/<owner>__<repo>.lock`` is deliberately left
+    in place: deleting it under contention would let two processes lock two
+    different inodes. The OS releases the lock when the process dies.
+    """
+    directory = Path(lock_root)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{repo.replace('/', '__')}.lock"
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    acquired = False
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise LockHeld(repo, path) from exc
+        acquired = True
+        yield path
+    finally:
+        if acquired:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
+def cleanup_issue(
+    github: GitHub,
+    git: Git,
+    labels: LabelSet,
+    issue: int,
+    claim: ClaimRecord | None,
+    *,
+    requeue: bool,
+) -> None:
+    """Remove an issue's local work and settle its labels.
+
+    An open pull request keeps its branch and moves the issue to
+    ``agent:review``; otherwise the local branch is deleted and the issue is
+    released, adding ``agent:ready`` only when ``requeue`` is true. ``claim``
+    may be ``None`` when a sidecar is missing: the branch is then found by its
+    ``agent/issue-<n>-`` prefix and the issue is never requeued.
+    """
+    branch = _branch(git, issue, claim)
+    worktree = _worktree(git, issue, claim)
+    pull_request = github.pr_for_branch(branch) if branch else None
+
+    if worktree is not None and worktree.exists():
+        git.remove_worktree(worktree)
+    git.prune()
+
+    if pull_request is not None:
+        github.mark_review(issue, labels)
+        return
+
+    if branch:
+        git.delete_branch(branch)
+    github.release(issue, labels, requeue=requeue)
+
+
+def reconcile(
+    *,
+    github: GitHub,
+    git: Git,
+    claims: ClaimStore,
+    labels: LabelSet,
+) -> list[int]:
+    """Clean up every stale in-progress claim and return the issue numbers.
+
+    Must only be called while holding :func:`repo_lock`, which guarantees any
+    in-progress issue was left behind by a dead process. A missing or corrupt
+    sidecar is treated as an explicit claim, so it is never requeued.
+    """
+    reconciled: list[int] = []
+    for issue in github.list_in_progress(labels.in_progress):
+        try:
+            claim = claims.read(github.repo, issue)
+        except ClaimError:
+            claim = None
+        cleanup_issue(
+            github,
+            git,
+            labels,
+            issue,
+            claim,
+            requeue=claim is not None and claim.source == "queue",
+        )
+        claims.remove(github.repo, issue)
+        reconciled.append(issue)
+    return reconciled
+
+
+def _branch(git: Git, issue: int, claim: ClaimRecord | None) -> str:
+    if claim is not None and claim.branch:
+        return claim.branch
+    branches = git.branches_with_prefix(f"agent/issue-{issue}-")
+    return branches[0] if branches else ""
+
+
+def _worktree(git: Git, issue: int, claim: ClaimRecord | None) -> Path | None:
+    if claim is not None and claim.worktree:
+        return Path(claim.worktree)
+    if git.repo_dir.name != "repo":
+        return None
+    return git.repo_dir.parent / f"issue-{issue}"
