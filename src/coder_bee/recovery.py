@@ -20,7 +20,7 @@ from coder_bee.claims import ClaimError, ClaimRecord, ClaimStore
 from coder_bee.config import LabelSet
 from coder_bee.errors import CoderBeeError
 from coder_bee.github import GitHub
-from coder_bee.gitops import Git
+from coder_bee.gitops import Git, WorktreeRef
 
 
 class LockHeld(CoderBeeError):
@@ -72,12 +72,13 @@ def cleanup_issue(
     An open pull request keeps its branch and moves the issue to
     ``agent:review``; otherwise the local branch is deleted and the issue is
     released, adding ``agent:ready`` only when ``requeue`` is true. ``claim``
-    may be ``None`` when a sidecar is missing: the branch is then found by its
-    ``agent/issue-<n>-`` prefix and the issue is never requeued. Only worktrees
-    registered with git are removed, so an unrelated directory is untouched.
+    may be ``None`` when a sidecar is missing: the branch is then found from
+    the issue's registered worktree and the issue is never requeued. Only
+    worktrees registered with git are removed, so an unrelated directory is
+    untouched.
     """
     branch = _branch(git, issue, claim)
-    worktree = _worktree(git, branch, claim)
+    worktree = _worktree(git, issue, branch, claim)
     pull_request = github.pr_for_branch(branch) if branch else None
 
     if worktree is not None:
@@ -128,17 +129,29 @@ def reconcile(
 def _branch(git: Git, issue: int, claim: ClaimRecord | None) -> str:
     if claim is not None and claim.branch:
         return claim.branch
-    branches = git.branches_with_prefix(f"agent/issue-{issue}-")
-    return branches[0] if branches else ""
+    worktree = _issue_worktree(git, issue)
+    return (worktree.branch or "") if worktree is not None else ""
 
 
-def _worktree(git: Git, branch: str, claim: ClaimRecord | None) -> Path | None:
+def _issue_worktree(git: Git, issue: int) -> WorktreeRef | None:
+    prefix = f"issue-{issue}-"
+    root = git.repo_dir.resolve()
+    for worktree in git.list_worktrees():
+        if worktree.path.resolve() == root:
+            continue
+        if worktree.path.name.startswith(prefix):
+            return worktree
+    return None
+
+
+def _worktree(
+    git: Git, issue: int, branch: str, claim: ClaimRecord | None
+) -> Path | None:
     """Return the registered worktree that must be removed, if any.
 
-    The registered worktree of ``branch`` wins, wherever it lives. A missing
-    sidecar branch is covered by ``branches_with_prefix``; a sidecar path is
-    only trusted when git also lists it, so an unrelated directory can never
-    be force-removed.
+    The registered worktree of ``branch`` wins, wherever it lives; then the
+    sidecar path; then the issue's own worktree path. A path outside those is
+    never removed.
     """
     root = git.repo_dir.resolve()
     worktrees = [
@@ -150,5 +163,8 @@ def _worktree(git: Git, branch: str, claim: ClaimRecord | None) -> Path | None:
                 return worktree.path
     if claim is not None and claim.worktree:
         registered = {worktree.path.resolve(): worktree.path for worktree in worktrees}
-        return registered.get(Path(claim.worktree).resolve())
-    return None
+        found = registered.get(Path(claim.worktree).resolve())
+        if found is not None:
+            return found
+    issue_worktree = _issue_worktree(git, issue)
+    return issue_worktree.path if issue_worktree is not None else None

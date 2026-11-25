@@ -8,7 +8,7 @@ from coder_bee.claims import ClaimRecord, ClaimStore
 from coder_bee.commands import SubprocessRunner
 from coder_bee.config import LabelSet
 from coder_bee.gitops import Git, WorktreeRef
-from coder_bee.recovery import LockHeld, cleanup_issue, reconcile, repo_lock
+from coder_bee.recovery import LockHeld, _branch, cleanup_issue, reconcile, repo_lock
 
 
 class FakeGitHub:
@@ -62,9 +62,6 @@ class FakeGit:
         self.deleted_branches.append(branch)
         self.branches = [entry for entry in self.branches if entry != branch]
 
-    def branches_with_prefix(self, prefix):
-        return [branch for branch in self.branches if branch.startswith(prefix)]
-
 
 @pytest.fixture
 def labels():
@@ -95,6 +92,22 @@ def claim_for(git, *, source="queue", branch="agent/issue-7-fix", register=True)
     if register:
         git.worktrees.append(WorktreeRef(path, branch))
     return ClaimRecord(7, source, branch, str(path))
+
+
+def test_branch_is_found_from_the_worktree_path_without_a_sidecar(git):
+    path = git.repo_dir.parent / "issue-7-callback"
+    path.mkdir()
+    git.worktrees.append(WorktreeRef(path, "fix/callback"))
+
+    assert _branch(git, 7, None) == "fix/callback"
+
+
+def test_branch_is_empty_for_a_detached_worktree(git):
+    path = git.repo_dir.parent / "issue-7-callback"
+    path.mkdir()
+    git.worktrees.append(WorktreeRef(path, None))
+
+    assert _branch(git, 7, None) == ""
 
 
 def test_lock_is_exclusive(tmp_path):
@@ -200,9 +213,8 @@ def test_cleanup_removes_a_linked_worktree_outside_the_cached_root(
     git, labels, tmp_path
 ):
     branch = "agent/issue-7-fix"
-    external = tmp_path / "external" / "wt"
+    external = tmp_path / "external" / "issue-7-worktree"
     external.mkdir(parents=True)
-    git.branches = [branch]
     git.worktrees.append(WorktreeRef(external, branch))
 
     cleanup_issue(FakeGitHub(), git, labels, 7, None, requeue=False)
@@ -214,14 +226,13 @@ def test_cleanup_removes_a_linked_worktree_outside_the_cached_root(
 
 def test_cleanup_never_removes_an_unregistered_directory(git, labels):
     unrelated = worktree_path(git)
-    git.branches = ["agent/issue-7-fix"]
     github = FakeGitHub()
 
     cleanup_issue(github, git, labels, 7, None, requeue=False)
 
     assert git.removed_worktrees == []
     assert unrelated.is_dir()
-    assert git.deleted_branches == ["agent/issue-7-fix"]
+    assert github.released == [(7, False)]
 
 
 def test_cleanup_does_not_trust_an_unregistered_sidecar_worktree(git, labels):
@@ -263,18 +274,28 @@ def test_cleanup_removes_a_real_linked_worktree_before_deleting_its_branch(
     cleanup_issue(FakeGitHub(), git, labels, 7, claim, requeue=False)
 
     assert not external.exists()
-    assert git.branches_with_prefix("agent/") == []
+    assert git.branch_exists("agent/issue-7-fix") is False
     assert git.list_worktrees() == [WorktreeRef(repo, "main")]
 
 
-def test_cleanup_without_a_claim_finds_the_branch_by_prefix(git, labels):
-    git.branches = ["agent/issue-7-fix", "agent/issue-77-other"]
+def test_cleanup_without_a_claim_finds_the_branch_by_worktree_path(git, labels):
+    path = git.repo_dir.parent / "issue-7-fix"
+    path.mkdir()
+    git.worktrees.append(WorktreeRef(path, "fix/callback"))
     github = FakeGitHub()
     cleanup_issue(github, git, labels, 7, None, requeue=False)
 
-    assert github.pr_checks == ["agent/issue-7-fix"]
-    assert git.deleted_branches == ["agent/issue-7-fix"]
-    assert github.released == [(7, False)]
+    assert github.pr_checks == ["fix/callback"]
+
+
+def test_cleanup_removes_a_detached_worktree_without_a_claim_path(git, labels):
+    path = git.repo_dir.parent / "issue-7-detached"
+    path.mkdir()
+    git.worktrees.append(WorktreeRef(path, None))
+    claim = ClaimRecord(7, "queue", "", "")
+    cleanup_issue(FakeGitHub(), git, labels, 7, claim, requeue=False)
+
+    assert path in git.removed_worktrees
 
 
 def test_cleanup_without_a_branch_only_clears_labels(git, labels):
@@ -323,21 +344,24 @@ def test_reconcile_explicit_claim_does_not_requeue(git, labels):
 
 
 def test_reconcile_missing_sidecar_never_requeues(git, labels):
-    git.branches = ["agent/issue-7-fix"]
+    branch = "agent/issue-7-fix"
+    path = git.repo_dir.parent / "issue-7-fix"
+    path.mkdir()
+    git.worktrees.append(WorktreeRef(path, branch))
     github = FakeGitHub(in_progress=[7])
     store = ClaimStore(git.repo_dir.parents[1] / "claims")
 
     assert reconcile(github=github, git=git, claims=store, labels=labels) == [7]
     assert github.released == [(7, False)]
-    assert github.pr_checks == ["agent/issue-7-fix"]
-    assert git.deleted_branches == ["agent/issue-7-fix"]
+    assert github.pr_checks == [branch]
+    assert git.deleted_branches == [branch]
     assert store.read("acme/widgets", 7) is None
 
 
 def test_reconcile_missing_sidecar_uses_the_registered_worktree(git, labels):
     branch = "agent/issue-7-fix"
-    path = worktree_path(git)
-    git.branches = [branch]
+    path = git.repo_dir.parent / "issue-7-fix"
+    path.mkdir()
     git.worktrees.append(WorktreeRef(path, branch))
 
     github = FakeGitHub(in_progress=[7])

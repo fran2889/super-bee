@@ -273,17 +273,6 @@ class Git:
         )
         return bool(result.stdout.strip())
 
-    def branches_with_prefix(self, prefix: str) -> list[str]:
-        """Return local branch names starting with ``prefix``, sorted by git."""
-        result = self._run(
-            "branch",
-            "--list",
-            f"{prefix}*",
-            "--format=%(refname:short)",
-            cwd=self.repo_dir,
-        )
-        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
-
     def reset_soft(self, sha: str) -> None:
         """Move ``HEAD`` back to ``sha`` while keeping changes staged."""
         self._run("reset", "--soft", sha)

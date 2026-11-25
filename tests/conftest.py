@@ -230,9 +230,6 @@ class FakeGit:
     def remote_branch_exists(self, branch: str) -> bool:
         return branch in self.remote_branches
 
-    def branches_with_prefix(self, prefix: str) -> list[str]:
-        return sorted(branch for branch in self.branches if branch.startswith(prefix))
-
     def delete_branch(self, branch: str) -> None:
         self.branches.discard(branch)
 

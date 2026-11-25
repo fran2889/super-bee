@@ -274,11 +274,6 @@ def test_branch_helpers(tmp_path):
 
     assert g.branch_exists("agent/issue-1-first")
     assert not g.branch_exists("agent/issue-3-third")
-    assert g.branches_with_prefix("agent/issue-1-") == ["agent/issue-1-first"]
-    assert g.branches_with_prefix("agent/") == [
-        "agent/issue-1-first",
-        "agent/issue-2-second",
-    ]
 
 
 def test_list_worktrees_includes_main_and_linked(tmp_path):
