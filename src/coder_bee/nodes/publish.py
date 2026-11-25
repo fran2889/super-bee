@@ -1,4 +1,4 @@
-"""Open or reuse the pull request and record the decisions it needs."""
+"""Push the branch, let the agent open the PR, then post the evidence."""
 
 from __future__ import annotations
 
@@ -9,19 +9,20 @@ from typing import Any
 from coder_bee.claims import ClaimRecord
 from coder_bee.errors import CoderBeeError
 from coder_bee.github import DECISIONS_MARKER, PARTIAL_MARKER
-from coder_bee.nodes._common import minor_findings, review_from_state
+from coder_bee.nodes._common import agent_context, minor_findings, review_from_state
 from coder_bee.schemas import Decision, Finding
 from coder_bee.services import Services
 from coder_bee.state import GraphState
+from coder_bee.tools import make_open_pull_request_tool, make_recent_pull_requests_tool
 
 _COMMENT_ATTEMPTS = 3
 
 
 def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
-    """Push the branch, open or reuse its PR, and mark the issue for review.
+    """Push the branch, let the agent open the PR, then post the evidence.
 
-    An existing open PR is reused without pushing. A remote branch with no PR
-    belongs to someone else: the run fails instead of overwriting it.
+    An existing PR is reused. The claim record keeps the PR URL so a re-run
+    finds it without a deterministic branch name.
     """
     number = state["issue"]["number"]
     branch = state["branch"]
@@ -37,27 +38,92 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
                 ),
             }
         services.git.push(branch)
-        pr_url = services.github.create_pr(
-            title=f"{state['issue']['title']} (#{number})",
-            body=_pr_body(services, state),
-            branch=branch,
-            base=services.config.base_branch,
-            labels=(services.config.labels.generated,),
-        )
+        labels = services.config.labels
+        tools = [
+            make_open_pull_request_tool(
+                services.github,
+                branch=branch,
+                base=services.config.base_branch,
+                labels=(labels.generated,),
+            ),
+            make_recent_pull_requests_tool(
+                services.github, exclude_labels=(labels.generated,)
+            ),
+        ]
+        final = services.agents.publish(agent_context(services, state), tools)
+        pr_url = services.github.pr_for_branch(branch)
+        if pr_url is None:
+            return {
+                "outcome": "failed",
+                "error": (
+                    "publish: the agent did not open a pull request: "
+                    f"{final.strip() or '(no message)'}"
+                ),
+            }
 
     services.github.mark_review(number, services.config.labels)
-    decisions = _agent_decisions(state)
+    body = _evidence_comment(state)
     comment_url = None
-    if decisions:
-        comment_url = _post_decisions(services, state, pr_url, decisions)
-        if comment_url is None:
-            _remove_published_worktree(services, state)
-            _record_pr(services, state, pr_url)
-            return {"outcome": "partial", "pr_url": pr_url, "comment_url": None}
+    posted = False
+    if body is not None:
+        for _ in range(_COMMENT_ATTEMPTS):
+            try:
+                comment_url = services.github.upsert_pr_comment(
+                    pr_url, body, DECISIONS_MARKER
+                )
+                posted = True
+                break
+            except CoderBeeError:
+                continue
+        if not posted:
+            _note_missing_evidence(services, state)
 
-    _remove_published_worktree(services, state)
     _record_pr(services, state, pr_url)
-    return {"outcome": "pr", "pr_url": pr_url, "comment_url": comment_url}
+    _remove_published_worktree(services, state)
+    return {
+        "outcome": "partial" if body is not None and not posted else "pr",
+        "pr_url": pr_url,
+        "comment_url": comment_url,
+    }
+
+
+def _evidence_comment(state: GraphState) -> str | None:
+    sections: list[str] = []
+    evidence = state.get("test_evidence")
+    if evidence:
+        output = evidence.get("output", "").strip()
+        block = [
+            "## Verification",
+            "",
+            f"- `verify_command`: `{evidence.get('command', '')}`",
+            f"- Result: {'passed' if evidence.get('returncode') == 0 else 'failed'} "
+            f"(exit code {evidence.get('returncode', '')})",
+        ]
+        if output:
+            block += ["", _fenced(output)]
+        sections.append("\n".join(block))
+
+    review = review_from_state(state)
+    if review is not None:
+        block = [
+            "## Review",
+            "",
+            f"- Verdict: `{review.verdict}`",
+            f"- Summary: {review.summary.strip()}",
+        ]
+        minors = minor_findings(review)
+        if minors:
+            block += ["", "### Non-blocking findings", ""]
+            block += [_finding_line(finding) for finding in minors]
+        sections.append("\n".join(block))
+
+    decisions = _agent_decisions(state)
+    if decisions:
+        sections.append(_decisions_section(decisions))
+
+    if not sections:
+        return None
+    return "\n\n".join(sections) + f"\n\n{DECISIONS_MARKER}\n"
 
 
 def _record_pr(services: Services, state: GraphState, pr_url: str) -> None:
@@ -105,28 +171,12 @@ def _agent_decisions(state: GraphState) -> list[Decision]:
     ]
 
 
-def _post_decisions(
-    services: Services,
-    state: GraphState,
-    pr_url: str,
-    decisions: list[Decision],
-) -> str | None:
-    body = _decisions_comment(decisions)
-    for _ in range(_COMMENT_ATTEMPTS):
-        try:
-            return services.github.upsert_pr_comment(pr_url, body, DECISIONS_MARKER)
-        except CoderBeeError:
-            continue
-    _note_missing_decision_log(services, state)
-    return None
-
-
-def _note_missing_decision_log(services: Services, state: GraphState) -> None:
+def _note_missing_evidence(services: Services, state: GraphState) -> None:
     number = state["issue"]["number"]
-    body = f"""## Decision log missing
+    body = f"""## Evidence comment missing
 
-The pull request is ready for review, but the decision log could not be posted
-after {_COMMENT_ATTEMPTS} attempts. The pull request itself is complete.
+The pull request is ready for review, but the evidence comment could not be
+posted after {_COMMENT_ATTEMPTS} attempts. The pull request itself is complete.
 
 {PARTIAL_MARKER}"""
     try:
@@ -135,7 +185,7 @@ after {_COMMENT_ATTEMPTS} attempts. The pull request itself is complete.
         pass
 
 
-def _decisions_comment(decisions: list[Decision]) -> str:
+def _decisions_section(decisions: list[Decision]) -> str:
     rows = "\n".join(
         "| "
         + " | ".join(
@@ -173,61 +223,6 @@ def _table_cell(value: str) -> str:
     )
 
 
-def _pr_body(services: Services, state: GraphState) -> str:
-    issue = state["issue"]
-    brainstorm = state.get("brainstorm") or {}
-    evidence = state.get("test_evidence") or {}
-    returncode = evidence.get("returncode", 0)
-    command = evidence.get("command") or services.verify.command
-    review = review_from_state(state)
-    sections = [
-        f"Closes #{issue['number']}",
-        f"Implements [{issue['title']}]({issue['url']}).",
-        _section("Summary", brainstorm.get("summary") or "(no summary)"),
-        _section("Approach", brainstorm.get("approach") or "(no approach)"),
-        _section(
-            "Design and plan",
-            "\n".join(
-                [
-                    f"- Design: `{_relative_path(state, 'design_path')}`",
-                    f"- Plan: `{_relative_path(state, 'plan_path')}`",
-                ]
-            ),
-        ),
-        _section(
-            "Verification",
-            "\n".join(
-                [
-                    f"- `verify_command`: `{command}`",
-                    (
-                        f"- Result: {'passed' if returncode == 0 else 'failed'} "
-                        f"(exit code {returncode})"
-                    ),
-                    "",
-                    _fenced(evidence.get("output", "").strip() or "(no output)"),
-                ]
-            ),
-        ),
-        _section("Review", _review_summary(review)),
-        _section(
-            "Deviation from superpowers",
-            "`brainstorming` normally gates implementation on human approval of "
-            "the design. coder-bee replaces that gate with deferred approval at "
-            "pull-request review: the design and plan are committed to this "
-            "branch and linked here, so the reviewer approves them together "
-            "with the code.",
-        ),
-    ]
-    minors = minor_findings(review)
-    if minors:
-        sections.append(_section("Non-blocking findings", _findings_list(minors)))
-    return "\n\n".join(sections) + "\n"
-
-
-def _section(title: str, body: str) -> str:
-    return f"## {title}\n\n{body.strip()}"
-
-
 def _fenced(text: str, language: str = "") -> str:
     """Wrap text in a fence longer than any backtick run it contains."""
     longest = max((len(run) for run in _backtick_runs(text)), default=0)
@@ -242,27 +237,9 @@ def _backtick_runs(text: str) -> list[str]:
     return _BACKTICKS.findall(text)
 
 
-def _review_summary(review) -> str:
-    if review is None:
-        return "No review result was recorded."
-    return f"- Verdict: `{review.verdict}`\n- Summary: {review.summary.strip()}"
-
-
-def _findings_list(findings: list[Finding]) -> str:
-    return "\n".join(f"- {_finding_line(finding)}" for finding in findings)
-
-
 def _finding_line(finding: Finding) -> str:
     location = finding.file or ""
     if location and finding.line is not None:
         location = f"{location}:{finding.line}"
     prefix = f"`{location}` — " if location else ""
     return f"**[{finding.severity}] {finding.title}** {prefix}{finding.detail.strip()}"
-
-
-def _relative_path(state: GraphState, key: str) -> str:
-    path = Path(state[key])
-    try:
-        return path.relative_to(Path(state["worktree_path"])).as_posix()
-    except ValueError:
-        return path.as_posix()

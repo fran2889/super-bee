@@ -68,17 +68,81 @@ def test_one_round_means_one_verify_fix_attempt(fakes, state):
     assert route_after_verify(state, 1) == "review"
 
 
-def test_publish_opens_pr_and_decisions_comment(fakes, state):
+def test_publish_runs_the_agent_with_both_tools(fakes, state):
+    register_worktree(fakes, state)
+
+    publish_issue(fakes.services, state)
+
+    assert fakes.git.pushes == [state["branch"]]
+    assert len(fakes.agents.publish_tools) == 2
+
+
+def test_publish_pushes_before_the_agent_runs(fakes, state):
+    register_worktree(fakes, state)
+    seen = {}
+
+    def publish(ctx, tools):
+        seen["pushes"] = list(fakes.git.pushes)
+        fakes.github.pr_url = "https://x/pull/1"
+        return "opened"
+
+    fakes.agents.publish = publish
+
+    publish_issue(fakes.services, state)
+
+    assert seen["pushes"] == [state["branch"]]
+
+
+def test_publish_fails_when_the_agent_opens_no_pr(fakes, state):
+    register_worktree(fakes, state)
+    fakes.agents.publish_opens_pr = False
+    fakes.agents.publish_message = "I could not do it."
+
     out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "failed"
+    assert "did not open a pull request" in out["error"]
+    assert "I could not do it." in out["error"]
+    assert fakes.github.reviewed == []
+
+
+def test_publish_posts_evidence_and_keeps_the_record(fakes, state):
+    register_worktree(fakes, state)
+
+    out = publish_issue(fakes.services, state)
+
     assert out["outcome"] == "pr"
-    body = fakes.github.pr_bodies[-1]
-    assert "Closes #7" in body and "design" in body and "verify_command" in body
-    assert fakes.github.pr_comments[-1].startswith(
-        "## Decisions made without user input"
-    )
-    assert "Postgres" in fakes.github.pr_comments[-1]
-    assert "| Alternatives considered |" in fakes.github.pr_comments[-1]
-    assert "SQLite" in fakes.github.pr_comments[-1]
+    comment = fakes.github.pr_comments[-1]
+    assert "## Verification" in comment
+    assert "## Review" in comment
+    assert "## Decisions made without user input" in comment
+    record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
+    assert record is not None
+    assert record.pr_url == fakes.github.pr_url
+
+
+def test_publish_skips_empty_evidence_on_reuse(fakes, state):
+    register_worktree(fakes, state)
+    fakes.github.pr_url = "https://x/pull/1"
+    for key in ("test_evidence", "review", "decisions"):
+        state.pop(key)
+
+    out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "pr"
+    assert fakes.github.pr_comments == []
+
+
+def test_publish_comment_failure_is_partial_and_keeps_the_pr(fakes, state):
+    register_worktree(fakes, state)
+    fakes.github.fail_pr_comment = True
+
+    out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "partial"
+    assert fakes.github.pr_url is not None
+    record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
+    assert record is not None and record.pr_url
 
 
 def test_needs_input_posts_comment_without_requeue(fakes, state):
@@ -95,7 +159,7 @@ def test_existing_pr_is_reused_not_recreated(fakes, state):
     assert fakes.github.created_prs == []
 
 
-def test_decisions_comment_failure_is_partial(fakes, state):
+def test_evidence_comment_failure_is_partial(fakes, state):
     fakes.github.fail_pr_comment = True
     out = publish_issue(fakes.services, state)
     assert out["outcome"] == "partial"
@@ -362,7 +426,7 @@ def test_publish_removes_the_worktree_but_keeps_the_branch(fakes, state):
     assert state["branch"] in fakes.git.branches
 
 
-def test_publish_body_fence_survives_backticks_in_evidence(fakes, state):
+def test_publish_evidence_fence_survives_backticks_in_output(fakes, state):
     state["test_evidence"] = {
         "command": "pytest -q",
         "returncode": 0,
@@ -371,9 +435,9 @@ def test_publish_body_fence_survives_backticks_in_evidence(fakes, state):
 
     publish_issue(fakes.services, state)
 
-    body = fakes.github.pr_bodies[-1]
-    assert "````" in body
-    assert "ok\n```\nnot a real fence" in body
+    comment = fakes.github.pr_comments[-1]
+    assert "````" in comment
+    assert "ok\n```\nnot a real fence" in comment
 
 
 def test_decisions_table_includes_escaped_alternatives(fakes, state):
@@ -396,26 +460,6 @@ def test_decisions_table_includes_escaped_alternatives(fakes, state):
     assert "SQLite, DuckDB" in comment
 
 
-def test_publish_body_carries_the_required_evidence(fakes, state):
-    out = publish_issue(fakes.services, state)
-
-    body = fakes.github.pr_bodies[-1]
-    assert "Closes #7" in body
-    assert "docs/superpowers/specs/" in body
-    assert "-design.md" in body
-    assert "docs/superpowers/plans/" in body
-    assert "-plan.md" in body
-    assert "`verify_command`: `pytest -q`" in body
-    assert "1 passed" in body
-    assert "deferred approval" in body
-    assert fakes.git.pushes == [state["branch"]]
-    assert fakes.github.reviewed == [7]
-    assert out["pr_url"] == fakes.github.pr_url
-    record = fakes.claims.read("acme/widgets", 7)
-    assert record is not None
-    assert record.pr_url == fakes.github.pr_url
-
-
 def test_publish_lists_minor_findings_as_non_blocking(fakes, state):
     minor = Finding(
         severity="minor",
@@ -430,16 +474,16 @@ def test_publish_lists_minor_findings_as_non_blocking(fakes, state):
 
     publish_issue(fakes.services, state)
 
-    body = fakes.github.pr_bodies[-1]
-    assert "## Non-blocking findings" in body
-    assert "Style nit" in body
-    assert "app/oauth.py:4" in body
+    comment = fakes.github.pr_comments[-1]
+    assert "## Non-blocking findings" in comment
+    assert "Style nit" in comment
+    assert "app/oauth.py:4" in comment
 
 
 def test_publish_omits_non_blocking_section_without_minor_findings(fakes, state):
     publish_issue(fakes.services, state)
 
-    assert "Non-blocking findings" not in fakes.github.pr_bodies[-1]
+    assert "Non-blocking findings" not in fakes.github.pr_comments[-1]
 
 
 def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
@@ -468,24 +512,7 @@ def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
     assert "CallbackStore" not in comment
 
 
-def test_publish_posts_no_decisions_comment_without_agent_decisions(fakes, state):
-    state["decisions"] = [
-        {
-            "topic": "Naming",
-            "chosen": "CallbackStore",
-            "rationale": "The user asked for it.",
-            "alternatives": [],
-            "made_without_user_input": False,
-        }
-    ]
-
-    out = publish_issue(fakes.services, state)
-
-    assert out["outcome"] == "pr"
-    assert fakes.github.pr_comments == []
-
-
-def test_publish_retries_the_decisions_comment(fakes, state):
+def test_publish_retries_the_evidence_comment(fakes, state):
     fakes.github.pr_comment_failures = 2
 
     out = publish_issue(fakes.services, state)
@@ -495,13 +522,13 @@ def test_publish_retries_the_decisions_comment(fakes, state):
     assert len(fakes.github.pr_comments) == 1
 
 
-def test_publish_notes_a_missing_decision_log(fakes, state):
+def test_publish_notes_a_missing_evidence_comment(fakes, state):
     fakes.github.fail_pr_comment = True
 
     publish_issue(fakes.services, state)
 
     assert fakes.github.pr_comment_attempts == 3
-    assert "decision log" in fakes.github.issue_comments[-1].body
+    assert "evidence comment" in fakes.github.issue_comments[-1].body
 
 
 def test_publish_refuses_a_remote_branch_without_a_pr(fakes, state):
@@ -525,9 +552,7 @@ def test_existing_pr_does_not_push_or_create(fakes, state):
     assert fakes.git.pushes == []
     assert fakes.github.created_prs == []
     assert fakes.github.reviewed == [7]
-    assert fakes.github.pr_comments[-1].startswith(
-        "## Decisions made without user input"
-    )
+    assert "## Verification" in fakes.github.pr_comments[-1]
 
 
 def test_existing_pr_partial_comment_failure_keeps_the_url(fakes, state):

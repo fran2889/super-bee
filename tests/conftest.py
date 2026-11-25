@@ -301,11 +301,25 @@ class FakeAgents:
             branch="fix/oauth-redirect-callback", rationale="Repo style."
         )
         self.name_calls: list[tuple[str, str]] = []
+        self.publish_tools: list[object] = []
+        self.publish_message = "opened the pull request"
+        self.publish_opens_pr = True
 
     def name(self, ctx, previous="", reason=""):
         self.calls.append(("name", ctx))
         self.name_calls.append((previous, reason))
         return self.name_result
+
+    def publish(self, ctx, tools):
+        self.calls.append(("publish", ctx))
+        self.publish_tools = list(tools)
+        if self.publish_opens_pr:
+            for tool in tools:
+                if getattr(tool, "name", "") == "open_pull_request":
+                    tool.invoke(
+                        {"title": "fix: oauth callback", "body": "## Summary\n\n- x"}
+                    )
+        return self.publish_message
 
     def brainstorm(self, ctx: AgentContext) -> BrainstormResult:
         self.calls.append(("brainstorm", ctx))

@@ -1,3 +1,4 @@
+from coder_bee import prompts
 from coder_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
 from coder_bee.prompts import (
     brainstorm_prompt,
@@ -234,6 +235,26 @@ def test_fix_prompt_includes_findings():
     assert "Add a test that exercises the new branch." in prompt
     assert "PROJECT RULES" in prompt
     assert "/skills/receiving-code-review/SKILL.md" in prompt
+
+
+def test_publish_prompt_pre_answers_the_skill_and_forbids_cleanup():
+    issue = Issue(
+        number=7,
+        title="Fix OAuth redirect",
+        body="Sessions drop on return.",
+        url="https://github.com/acme/widgets/issues/7",
+        state="OPEN",
+        labels=("bug",),
+        comments=(),
+    )
+
+    prompt = prompts.publish_prompt(issue)
+
+    assert "finishing-a-development-branch" in prompt
+    assert "Option 2" in prompt
+    assert "do not merge" in prompt.lower()
+    assert "do not delete the branch" in prompt.lower()
+    assert "open_pull_request" in prompt
 
 
 def test_name_prompt_points_at_repository_guidance_and_carries_a_rejection():

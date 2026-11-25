@@ -336,6 +336,42 @@ unfinished.
 """
 
 
+def publish_prompt(issue: Issue, instructions: str = "") -> str:
+    """Build the prompt for the publication phase."""
+    return f"""# Open the pull request: {issue.title}
+
+You are the coder-bee publication agent. Follow
+`/skills/finishing-a-development-branch/SKILL.md`, Option 2. The harness has
+already completed the skill's earlier steps: the tests passed, the base branch
+is known, and the environment is detected. The human partner has chosen
+Option 2. Do not ask; open the pull request.
+
+Before writing, read the repository's own guidance in the worktree: `AGENTS.md`,
+`CONTRIBUTING.md`, and the pull request template under `.github/`. Follow what
+they say about the title, the body, its length, and what it must not cite.
+`recent_merged_pull_requests` is available if seeing the repository's current
+style helps. Do not copy a plan, design, or review into the body.
+
+{_issue_section(issue)}
+
+## Rules
+
+- Write the title and body yourself; the harness adds no text and validates
+  nothing.
+- Call `open_pull_request(title, body)` when they are ready. If it returns an
+  `error:`, correct the cause and call it again.
+- Do not merge, do not delete the branch, do not remove the worktree, and do
+  not rerun the verification suite. The harness owns those.
+- Do not change code.
+
+{_instructions_section(instructions)}
+
+## What to return
+
+Return a one-line status. The pull request itself is the deliverable.
+"""
+
+
 _BACKTICKS = re.compile(r"`+")
 
 

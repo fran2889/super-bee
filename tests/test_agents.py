@@ -335,6 +335,33 @@ def test_implement_requires_a_command_runner(monkeypatch, tmp_path):
         backend.implement(ctx(tmp_path), design="# Design", plan="# Plan")
 
 
+def test_publish_passes_tools_and_returns_the_final_message(monkeypatch, tmp_path):
+    seen = {}
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"messages": [AIMessage(content="opened")]}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    tool = object()
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    out = backend.publish(ctx(tmp_path), [tool])
+
+    assert out == "opened"
+    assert seen["tools"] == [tool]
+    denied = {(p.mode, tuple(p.operations), tuple(p.paths)) for p in seen["permissions"]}
+    assert ("deny", ("write",), ("/**",)) in denied
+
+
 def test_review_uses_plain_review_model_with_structured_output(monkeypatch, tmp_path):
     seen = {}
     result = ReviewResult(verdict="approve", summary="Looks good.", findings=[])

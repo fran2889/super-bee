@@ -84,6 +84,8 @@ class AgentBackend(Protocol):
         verification_output: str,
     ) -> ReviewResult: ...
 
+    def publish(self, ctx: AgentContext, tools: Sequence[Any]) -> str: ...
+
 
 class DeepAgentBackend:
     """An :class:`AgentBackend` backed by ``create_deep_agent``."""
@@ -180,6 +182,11 @@ class DeepAgentBackend:
         if not isinstance(result, ReviewResult):
             raise AgentError("review model returned an unexpected result")
         return result
+
+    def publish(self, ctx: AgentContext, tools: Sequence[Any]) -> str:
+        prompt = prompts.publish_prompt(ctx.issue, ctx.instructions)
+        agent = self._agent(ctx, tools=tools, read_only_worktree=True)
+        return _last_text(self._invoke(agent, prompt))
 
     def _agent(
         self,

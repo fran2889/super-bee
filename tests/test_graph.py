@@ -43,12 +43,13 @@ def test_happy_path_reaches_publish(fakes):
     assert result["branch"] == BRANCH
     assert fakes.github.created_prs == [
         {
-            "title": "Fix OAuth redirect / callback (#7)",
+            "title": "fix: oauth callback",
             "branch": BRANCH,
             "base": "main",
             "labels": ["agent:generated"],
         }
     ]
+    assert fakes.github.pr_bodies == ["## Summary\n\n- x"]
     assert fakes.git.pushes == [BRANCH]
     assert fakes.github.reviewed == [7]
     assert fakes.github.failed == []
@@ -188,9 +189,9 @@ def test_minor_review_findings_still_publish(fakes):
     result = run_graph(fakes)
 
     assert result["outcome"] == "pr"
-    body = fakes.github.pr_bodies[-1]
-    assert "## Non-blocking findings" in body
-    assert "Style nit" in body
+    comment = fakes.github.pr_comments[-1]
+    assert "## Non-blocking findings" in comment
+    assert "Style nit" in comment
     assert fakes.github.failed == []
 
 
