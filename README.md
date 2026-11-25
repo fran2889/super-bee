@@ -230,8 +230,9 @@ Every run logs phase transitions to stdout by default:
 2026-11-25 08:14:44,456 INFO coder-bee issue=317 phase=brainstorm done
 ```
 
-The phases are `resolve`, `claim`, `prepare`, `brainstorm`, `design`, `plan`,
-`implement`, `verify`, `review`, `publish`, `request_input`, and `failed`.
+The phases are `resolve`, `claim`, `prepare`, `name`, `brainstorm`, `design`,
+`plan`, `implement`, `verify`, `review`, `publish`, `request_input`, and
+`failed`.
 No `--verbose` flag is needed; redirect or `tee` the command to keep a log.
 
 All state is local. Under `$XDG_DATA_HOME/coder-bee` (default
@@ -259,9 +260,9 @@ Claiming clears `agent:ready`, `agent:needs-input`, `agent:failed`, and
 Rerunning an issue whose open PR already exists is safe: coder-bee does not
 brainstorm or implement again, does not push, and does not open a second PR. It
 reuses the PR, removes the worktree, keeps the branch, and ends `outcome=pr`.
-The decision log is not regenerated on this path, so a prior `partial` decision
-log is not repaired. A stale local worktree or branch with no PR is removed and
-recreated from the current `origin/<base_branch>`.
+The evidence comment is not regenerated on this path. A stale local worktree or
+branch with no PR is removed and recreated from the current
+`origin/<base_branch>`.
 
 Cleanup removes only worktrees git has registered, deletes a local branch only
 when no open PR exists, and never deletes or force-pushes a remote branch. After
@@ -294,7 +295,7 @@ The graph is deterministic; the model only does the open-ended work:
 ```
 resolve -> claim -> prepare_worktree
   -> publish (END)                when an open PR already exists
-  -> brainstorm
+  -> name -> brainstorm
        -> needs_input (END)       when a question has no clear best candidate
        -> design -> plan -> implement -> verify
             -> review -> publish (END)
@@ -304,7 +305,8 @@ resolve -> claim -> prepare_worktree
 
 The design and plan are committed as
 `docs/superpowers/specs/YYYY-MM-DD-<slug>-design.md` and
-`docs/superpowers/plans/YYYY-MM-DD-<slug>-plan.md` and linked from the PR body.
+`docs/superpowers/plans/YYYY-MM-DD-<slug>-plan.md`. Neither document is cited in
+the PR body; the agent reads them only as context.
 The implementer gets a filesystem backend rooted at the worktree plus one
 allowlisted command tool; it has no `git` or `gh` access. The vendored
 `/skills/` route is mounted read-only with a Deep Agents filesystem permission,
@@ -317,9 +319,15 @@ approval at pull-request review, so the reviewer approves the design, plan, and
 code together. The only early stop is the needs-input path above.
 
 Every judgment call made without the user is recorded and listed in a PR
-comment; the PR body also lists non-blocking review findings and verification
+comment; the same PR comment lists non-blocking review findings and verification
 evidence. The branch is only ever pushed with `git push -u origin <branch>`;
 coder-bee never force-pushes or deletes a remote branch.
+
+The branch name, pull request title, and body are written by the agents, which
+read the repository's `AGENTS.md`, `CONTRIBUTING.md`, and pull request template.
+coder-bee validates no style rule. coder-bee's own pull requests carry
+`agent:generated` and are excluded from the style examples the publication agent
+can read.
 
 Repo execution is local and in-process; no server, remote queue, or deployment
 is involved. `langgraph.json` points at `src/coder_bee/graph.py:make_graph`;
