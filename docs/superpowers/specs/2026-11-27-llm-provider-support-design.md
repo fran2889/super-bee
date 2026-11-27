@@ -30,8 +30,9 @@ cannot do what the agent needs.
   plain `uv sync` from the checkout.
 - A missing provider integration package produces an actionable configuration error
   naming the package and install command.
-- A model whose profile explicitly says `tool_calling: false` is rejected before the
-  repository lock, label changes, or worktree creation.
+- A model whose profile explicitly says `tool_calling: false` is rejected before claiming,
+  label changes, or worktree creation. Configuration is resolved while the repository
+  lock is already held, so the check runs inside that lock.
 - OpenCode Go behavior is unchanged: base URL, session header, user agent, API key.
 - Tests and docs cover all four providers.
 
@@ -123,7 +124,9 @@ build_chat_model(
 ### 3. Where the check runs
 
 - `cli._resolve` validates `config.model` (tools) and `config.review_model` (structured
-  output) before the repository lock, labels, or worktree. It uses a preflight session id.
+  output) after configuration is resolved and before claiming, labels, or a worktree. It
+  uses a preflight session id. The repository lock already covers config resolution, so
+  the check runs inside it.
 - `graph._services_from_configurable` validates the same way for `langgraph dev` or a
   direct graph run.
 - `DeepAgentBackend` builds phase models with the same requirements: agent phases need
