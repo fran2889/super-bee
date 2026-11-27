@@ -620,8 +620,20 @@ def test_pr_for_branch_returns_open_pr_url():
     )
     name, _, kwargs = api.calls[0]
     assert name == "pulls.list"
-    assert kwargs["head"] == "agent/issue-7-fix"
+    assert kwargs["head"] == "acme:agent/issue-7-fix"
     assert kwargs["state"] == "open"
+
+
+def test_pr_for_branch_prefixes_the_repository_owner():
+    api = FakeGhApi()
+    api.pull_list = [{"html_url": "https://github.com/other/widgets/pull/4"}]
+
+    assert (
+        GitHub("other/widgets", api).pr_for_branch("fix/x")
+        == "https://github.com/other/widgets/pull/4"
+    )
+    _, _, kwargs = api.calls[0]
+    assert kwargs["head"] == "other:fix/x"
 
 
 def test_pr_for_branch_returns_none_without_a_pr():
@@ -694,6 +706,8 @@ def test_recent_merged_pulls_excludes_generated_and_overfetches():
     name, _, kwargs = api.calls[0]
     assert name == "pulls.list"
     assert kwargs["state"] == "closed"
+    assert kwargs["sort"] == "created"
+    assert kwargs["direction"] == "desc"
     assert kwargs["per_page"] == 8
 
 

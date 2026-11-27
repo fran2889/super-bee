@@ -21,7 +21,8 @@ Anything else is a reported failure, never a silently converted PR.
 
 - Python 3.12 and [`uv`](https://docs.astral.sh/uv/)
 - An authenticated [`gh`](https://cli.github.com/) CLI with the `repo` scope
-  (`gh auth login`); coder-bee never stores a token itself
+  (`gh auth login`); coder-bee reads that token into memory and never writes it
+  to disk, config, logs, or a child-process environment
 - A chat model that supports tool calling, plus that provider's API key. The
   review model must also support structured output, either natively or through
   tool calling.

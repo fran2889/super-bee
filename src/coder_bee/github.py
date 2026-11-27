@@ -1,9 +1,10 @@
 """A thin wrapper over the authenticated GitHub API and issue-comment helpers.
 
 GitHub is reached through :mod:`ghapi` using the token the already-authenticated
-``gh`` CLI provides. coder-bee resolves that token in memory for the client and
-never stores or passes a personal access token itself. Methods translate to
-endpoint calls and parse their responses into immutable records.
+``gh`` CLI provides. coder-bee reads that token with ``gh auth token`` into memory
+and never writes it to disk, config, logs, or a child-process environment.
+Methods translate to endpoint calls and parse their responses into immutable
+records.
 """
 
 from __future__ import annotations
@@ -243,10 +244,11 @@ class GitHub:
 
     def pr_for_branch(self, branch: str) -> str | None:
         """Return the open pull request for ``branch``, if one exists."""
+        owner = self.repo.partition("/")[0]
         items = _object_list(
             self._call(
                 self.client.pulls.list,
-                head=branch,
+                head=f"{owner}:{branch}",
                 state="open",
                 per_page=1,
             ),
@@ -311,7 +313,7 @@ class GitHub:
                 self._call(
                     self.client.pulls.list,
                     state="closed",
-                    sort="updated",
+                    sort="created",
                     direction="desc",
                     per_page=window,
                 ),

@@ -109,9 +109,9 @@ def _call(self, operation, *args, **kwargs):
 | `mark_review` | same label edit | Adds `review`, removes `in_progress` and `ready`. |
 | `mark_failed` | same label edit | Adds `failed`, removes `in_progress`. |
 | `upsert_issue_comment` | `issues.list_comments` (paged), `issues.update_comment` or `issues.create_comment` | Updates the last comment carrying the marker; returns `html_url`. |
-| `pr_for_branch` | `pulls.list(head=..., state="open", per_page=1)` | Returns first `html_url`, else `None`. |
+| `pr_for_branch` | `pulls.list(head="<owner>:<branch>", state="open", per_page=1)` | Returns first `html_url`, else `None`. |
 | `create_pr` | `pulls.create`, then `issues.add_labels` if labels were requested | Returns `html_url`; labels are applied immediately after creation. |
-| `recent_merged_pulls` | `pulls.list(state="closed", sort="updated", direction="desc", per_page=window)` | Filters `merged_at`, excluded labels, malformed items; caps at `limit`; truncates bodies to 4000 chars. |
+| `recent_merged_pulls` | `pulls.list(state="closed", sort="created", direction="desc", per_page=window)` | Filters `merged_at`, excluded labels, malformed items; caps at `limit`; truncates bodies to 4000 chars. |
 | `upsert_pr_comment` | issue-comment endpoints with the PR number | PR conversation comments are issue comments. |
 
 The over-fetch window stays `min(limit * 4, 40)`, matching the current
