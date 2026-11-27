@@ -400,7 +400,7 @@ def test_missing_provider_key_exits_two(capsys, monkeypatch, tmp_path):
 
     err = capsys.readouterr().err
     assert rc == 2
-    assert "cannot use model 'openai:gpt-5.1'" in err
+    assert "OPENAI_API_KEY" in err
     assert "Traceback" not in err
 
 

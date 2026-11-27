@@ -33,6 +33,12 @@ PROVIDER_PACKAGES = {
     "ollama": "langchain-ollama",
 }
 
+PROVIDER_CREDENTIALS = {
+    "anthropic": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
+    "google_genai": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
+    "openai": ("OPENAI_API_KEY",),
+}
+
 
 class ModelConfigError(ConfigError):
     """Raised when a model spec cannot be turned into a chat model."""
@@ -77,7 +83,9 @@ def build_chat_model(
     error rather than a silent fallback.
     """
     provider, model_id = normalize_model_spec(spec)
+    env = os.environ if environ is None else environ
     if provider != GO_PROVIDER:
+        _check_credentials(provider, env)
         try:
             model = init_chat_model(spec)
         except ImportError as exc:
@@ -91,7 +99,6 @@ def build_chat_model(
                 f"install it with `uv add {package}`"
             ) from exc
     else:
-        env = os.environ if environ is None else environ
         api_key = env.get("OPENCODE_API_KEY")
         if not api_key:
             raise ModelConfigError(
@@ -108,13 +115,27 @@ def build_chat_model(
             },
         )
 
-    _check_capabilities(
-        model,
-        spec,
-        needs_tools=needs_tools,
-        needs_structured_output=needs_structured_output,
-    )
+    if provider != GO_PROVIDER:
+        _check_capabilities(
+            model,
+            spec,
+            needs_tools=needs_tools,
+            needs_structured_output=needs_structured_output,
+        )
     return model
+
+
+def _check_credentials(provider: str, env: Mapping[str, str]) -> None:
+    variables = PROVIDER_CREDENTIALS.get(provider)
+    if variables is None:
+        return
+    if any(env.get(name) for name in variables):
+        return
+    joined = " or ".join(variables)
+    raise ModelConfigError(
+        f"model provider {provider!r} requires {joined}; "
+        "set it in the environment or .env"
+    )
 
 
 def _check_capabilities(

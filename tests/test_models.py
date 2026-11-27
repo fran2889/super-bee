@@ -51,7 +51,15 @@ def test_native_provider_delegates(monkeypatch, spec):
         return FakeModel()
 
     monkeypatch.setattr(models, "init_chat_model", fake_init)
-    models.build_chat_model(spec, session_id="s", environ={})
+    models.build_chat_model(
+        spec,
+        session_id="s",
+        environ={
+            "ANTHROPIC_API_KEY": "k",
+            "GOOGLE_API_KEY": "k",
+            "OPENAI_API_KEY": "k",
+        },
+    )
     assert seen["spec"] == spec
 
 
@@ -180,6 +188,39 @@ def test_missing_profile_passes(monkeypatch):
     )
     model = models.build_chat_model("x:y", session_id="s", environ={})
     assert model is not None
+
+
+@pytest.mark.parametrize(
+    ("spec", "variable"),
+    [
+        ("anthropic:claude-sonnet-4-6", "ANTHROPIC_API_KEY"),
+        ("google_genai:gemini-2.5-pro", "GOOGLE_API_KEY"),
+        ("openai:gpt-5.1", "OPENAI_API_KEY"),
+    ],
+)
+def test_missing_provider_credentials_is_rejected(monkeypatch, spec, variable):
+    def fake_init(value):
+        raise AssertionError("must not construct a model without credentials")
+
+    monkeypatch.setattr(models, "init_chat_model", fake_init)
+    with pytest.raises(models.ModelConfigError, match=variable):
+        models.build_chat_model(spec, session_id="s", environ={})
+
+
+def test_opencode_go_ignores_inherited_openai_profile(monkeypatch):
+    class FakeChat:
+        profile = {"tool_calling": False, "structured_output": False}
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    monkeypatch.setattr(models, "ChatOpenAI", FakeChat)
+    model = models.build_chat_model(
+        "opencode-go/gpt-3.5-turbo",
+        session_id="s",
+        environ={"OPENCODE_API_KEY": "k"},
+    )
+    assert isinstance(model, FakeChat)
 
 
 def test_validate_models_uses_phase_requirements(monkeypatch):
