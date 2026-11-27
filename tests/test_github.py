@@ -4,6 +4,7 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
+from fastcore.foundation import L
 
 import coder_bee.github as github_module
 from coder_bee.config import LabelSet
@@ -801,6 +802,100 @@ def test_upsert_pr_comment_rejects_a_non_pr_url():
         _github().upsert_pr_comment(
             "https://github.com/acme/widgets/issues/9", "body", DECISIONS_MARKER
         )
+
+
+# --- fastcore collection compatibility -------------------------------------
+
+
+def test_object_list_accepts_fastcore_lists_and_tuples():
+    assert github_module._object_list(L([{"name": "x"}]), "test") == [{"name": "x"}]
+    assert github_module._object_list(({"name": "x"},), "test") == [{"name": "x"}]
+
+
+@pytest.mark.parametrize("value", ["abc", b"abc", {"a": 1}, 5, [1]])
+def test_object_list_rejects_non_object_collections(value):
+    with pytest.raises(GitHubError, match="expected a JSON array of objects"):
+        github_module._object_list(value, "test")
+
+
+def test_view_issue_accepts_fastcore_lists():
+    api = FakeGhApi()
+    api.issue = _issue_payload(labels=L([{"name": "agent:ready"}]))
+    api.comment_pages = [L([_comment_payload(login="alice", body="hello")])]
+
+    issue = _github(api).view_issue(7)
+
+    assert issue.labels == ("agent:ready",)
+    assert [comment.body for comment in issue.comments] == ["hello"]
+
+
+def test_issue_listings_accept_fastcore_lists():
+    api = FakeGhApi()
+    api.issue_list = L(
+        [
+            {
+                "number": 3,
+                "title": "Earlier",
+                "html_url": "https://example.test/3",
+                "created_at": "2026-11-24T08:00:00Z",
+            }
+        ]
+    )
+
+    assert [summary.number for summary in _github(api).list_ready("queue")] == [3]
+    assert _github(api).list_in_progress("doing") == [3]
+
+
+def test_ensure_labels_accepts_fastcore_pages():
+    api = FakeGhApi()
+    api.label_pages = [L([{"name": "agent:ready"}])]
+
+    _github(api).ensure_labels(LabelSet())
+
+    assert [label["name"] for label in api.created_labels] == [
+        "agent:in-progress",
+        "agent:needs-input",
+        "agent:review",
+        "agent:failed",
+        "agent:generated",
+    ]
+
+
+def test_label_edits_accept_fastcore_labels():
+    api = FakeGhApi()
+    api.issue_labels = L([{"name": "agent:in-progress"}, {"name": "bug"}])
+
+    _github(api).release(7, LabelSet(), requeue=False)
+
+    assert set(api.set_label_calls[-1][1]) == {"bug"}
+
+
+def test_recent_merged_pulls_accepts_fastcore_lists():
+    api = FakeGhApi()
+    api.pull_list = L(
+        [
+            {
+                "number": 9,
+                "title": "own",
+                "body": "b",
+                "labels": L([{"name": "agent:generated"}]),
+                "merged_at": "2026-11-25T10:00:00Z",
+            },
+            {
+                "number": 8,
+                "title": "human",
+                "body": "b2",
+                "labels": L([]),
+                "merged_at": "2026-11-24T10:00:00Z",
+            },
+        ]
+    )
+
+    pulls = _github(api).recent_merged_pulls(
+        2, exclude_labels=("agent:generated",)
+    )
+
+    assert [pull.number for pull in pulls] == [8]
 
 
 # --- default client --------------------------------------------------------

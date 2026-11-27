@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -325,17 +325,17 @@ class GitHub:
         pulls: list[PullRequestSummary] = []
         for item in items:
             number = item.get("number")
-            labels = item.get("labels")
             if (
                 not item.get("merged_at")
                 or not isinstance(number, int)
                 or isinstance(number, bool)
-                or not isinstance(labels, list)
             ):
                 continue
-            names = {
-                _text(label.get("name")) for label in labels if isinstance(label, dict)
-            }
+            try:
+                labels = _object_list(item.get("labels"), "pull request labels")
+            except GitHubError:
+                continue
+            names = {_text(label.get("name")) for label in labels}
             if names & excluded:
                 continue
             pulls.append(
@@ -507,9 +507,17 @@ def _object(value: Any, context: str) -> dict[str, Any]:
 def _object_list(value: Any, context: str) -> list[dict[str, Any]]:
     if value is None:
         return []
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+    if isinstance(value, (str, bytes, Mapping)):
         raise GitHubError(f"expected a JSON array of objects for {context}")
-    return value
+    try:
+        items = list(value)
+    except TypeError as exc:
+        raise GitHubError(
+            f"expected a JSON array of objects for {context}"
+        ) from exc
+    if not all(isinstance(item, dict) for item in items):
+        raise GitHubError(f"expected a JSON array of objects for {context}")
+    return items
 
 
 def _parse_comment(payload: dict[str, Any]) -> Comment:
