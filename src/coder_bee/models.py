@@ -68,6 +68,8 @@ def build_chat_model(
     *,
     session_id: str,
     environ: Mapping[str, str] | None = None,
+    needs_tools: bool = True,
+    needs_structured_output: bool = False,
 ) -> BaseChatModel:
     """Build the chat model described by ``spec``.
 
@@ -88,19 +90,82 @@ def build_chat_model(
                 f"model provider {provider!r} needs the {package!r} package; "
                 f"install it with `uv add {package}`"
             ) from exc
-        return model
+    else:
+        env = os.environ if environ is None else environ
+        api_key = env.get("OPENCODE_API_KEY")
+        if not api_key:
+            raise ModelConfigError(
+                "OPENCODE_API_KEY is required for opencode-go models"
+            )
 
-    env = os.environ if environ is None else environ
-    api_key = env.get("OPENCODE_API_KEY")
-    if not api_key:
-        raise ModelConfigError("OPENCODE_API_KEY is required for opencode-go models")
+        model = ChatOpenAI(
+            model=model_id,
+            base_url=GO_BASE_URL,
+            api_key=api_key,
+            default_headers={
+                "User-Agent": f"coder-bee/{__version__}",
+                "x-opencode-session": session_id,
+            },
+        )
 
-    return ChatOpenAI(
-        model=model_id,
-        base_url=GO_BASE_URL,
-        api_key=api_key,
-        default_headers={
-            "User-Agent": f"coder-bee/{__version__}",
-            "x-opencode-session": session_id,
-        },
+    _check_capabilities(
+        model,
+        spec,
+        needs_tools=needs_tools,
+        needs_structured_output=needs_structured_output,
     )
+    return model
+
+
+def _check_capabilities(
+    model: BaseChatModel,
+    spec: str,
+    *,
+    needs_tools: bool,
+    needs_structured_output: bool,
+) -> None:
+    profile = getattr(model, "profile", None)
+    if not isinstance(profile, Mapping):
+        return
+
+    tool_calling = profile.get("tool_calling")
+    structured_output = profile.get("structured_output")
+
+    if needs_tools and tool_calling is False:
+        raise ModelConfigError(
+            f"model {spec!r} does not support tool calling; "
+            "choose a model with tool support"
+        )
+    if (
+        needs_structured_output
+        and tool_calling is False
+        and structured_output is False
+    ):
+        raise ModelConfigError(
+            f"model {spec!r} supports neither tool calling nor structured output; "
+            "the review phase cannot use it"
+        )
+
+
+def validate_models(
+    model: str,
+    review_model: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> None:
+    for spec, needs_tools, needs_structured_output in (
+        (model, True, False),
+        (review_model, False, True),
+    ):
+        try:
+            build_chat_model(
+                spec,
+                session_id="preflight",
+                environ=environ,
+                needs_tools=needs_tools,
+                needs_structured_output=needs_structured_output,
+            )
+        except ModelConfigError:
+            raise
+        except Exception as exc:
+            raise ModelConfigError(f"cannot use model {spec!r}: {exc}") from exc

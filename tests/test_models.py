@@ -125,3 +125,105 @@ def test_normalize_model_spec(spec, expected):
 def test_normalize_model_spec_rejects_invalid(spec):
     with pytest.raises(models.ModelConfigError):
         models.normalize_model_spec(spec)
+
+
+class _Profiled:
+    def __init__(self, profile):
+        self.profile = profile
+
+
+def test_tool_calling_false_is_rejected(monkeypatch):
+    monkeypatch.setattr(
+        models,
+        "init_chat_model",
+        lambda spec: _Profiled({"tool_calling": False, "structured_output": True}),
+    )
+    with pytest.raises(models.ModelConfigError, match="tool calling"):
+        models.build_chat_model("x:y", session_id="s", environ={})
+
+
+def test_structured_only_review_model_is_allowed(monkeypatch):
+    monkeypatch.setattr(
+        models,
+        "init_chat_model",
+        lambda spec: _Profiled({"tool_calling": False, "structured_output": True}),
+    )
+    model = models.build_chat_model(
+        "x:y",
+        session_id="s",
+        environ={},
+        needs_tools=False,
+        needs_structured_output=True,
+    )
+    assert model is not None
+
+
+def test_model_with_neither_capability_is_rejected_for_review(monkeypatch):
+    monkeypatch.setattr(
+        models,
+        "init_chat_model",
+        lambda spec: _Profiled({"tool_calling": False, "structured_output": False}),
+    )
+    with pytest.raises(models.ModelConfigError, match="structured output"):
+        models.build_chat_model(
+            "x:y",
+            session_id="s",
+            environ={},
+            needs_tools=False,
+            needs_structured_output=True,
+        )
+
+
+def test_missing_profile_passes(monkeypatch):
+    monkeypatch.setattr(
+        models, "init_chat_model", lambda spec: _Profiled(None)
+    )
+    model = models.build_chat_model("x:y", session_id="s", environ={})
+    assert model is not None
+
+
+def test_validate_models_uses_phase_requirements(monkeypatch):
+    calls = []
+
+    def fake_build(spec, **kwargs):
+        calls.append((spec, kwargs))
+
+    monkeypatch.setattr(models, "build_chat_model", fake_build)
+    models.validate_models("a:b", "c:d")
+
+    assert calls == [
+        (
+            "a:b",
+            {
+                "session_id": "preflight",
+                "environ": None,
+                "needs_tools": True,
+                "needs_structured_output": False,
+            },
+        ),
+        (
+            "c:d",
+            {
+                "session_id": "preflight",
+                "environ": None,
+                "needs_tools": False,
+                "needs_structured_output": True,
+            },
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("Unable to infer model provider for model='foo:bar'"),
+        RuntimeError("Missing credentials"),
+    ],
+)
+def test_validate_models_wraps_construction_errors(monkeypatch, error):
+    def fake_build(spec, **kwargs):
+        raise error
+
+    monkeypatch.setattr(models, "build_chat_model", fake_build)
+    with pytest.raises(models.ModelConfigError, match="cannot use model"):
+        models.validate_models("foo:bar", "foo:bar")
