@@ -15,13 +15,26 @@ from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 
 from coder_bee import __version__
+from coder_bee.config import ConfigError
 
 GO_PROVIDER = "opencode-go"
 GO_BASE_URL = "https://opencode.ai/inference/go/v1"
 GO_PREFIXES = (f"{GO_PROVIDER}:", f"{GO_PROVIDER}/")
 
+PROVIDER_PACKAGES = {
+    "anthropic": "langchain-anthropic",
+    "google_genai": "langchain-google-genai",
+    "openai": "langchain-openai",
+    "groq": "langchain-groq",
+    "bedrock": "langchain-aws",
+    "mistralai": "langchain-mistralai",
+    "openrouter": "langchain-openrouter",
+    "xai": "langchain-xai",
+    "ollama": "langchain-ollama",
+}
 
-class ModelConfigError(ValueError):
+
+class ModelConfigError(ConfigError):
     """Raised when a model spec cannot be turned into a chat model."""
 
 
@@ -63,7 +76,19 @@ def build_chat_model(
     """
     provider, model_id = normalize_model_spec(spec)
     if provider != GO_PROVIDER:
-        return init_chat_model(spec)
+        try:
+            model = init_chat_model(spec)
+        except ImportError as exc:
+            package = PROVIDER_PACKAGES.get(provider)
+            if package is None:
+                raise ModelConfigError(
+                    f"cannot initialize model {spec!r}: {exc}"
+                ) from exc
+            raise ModelConfigError(
+                f"model provider {provider!r} needs the {package!r} package; "
+                f"install it with `uv add {package}`"
+            ) from exc
+        return model
 
     env = os.environ if environ is None else environ
     api_key = env.get("OPENCODE_API_KEY")

@@ -32,16 +32,44 @@ def test_missing_go_key_errors(monkeypatch):
         models.build_chat_model("opencode-go:kimi-k3", session_id="s", environ={})
 
 
-def test_regular_provider_delegates(monkeypatch):
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "anthropic:claude-sonnet-4-6",
+        "google_genai:gemini-2.5-pro",
+        "openai:gpt-5.1",
+    ],
+)
+def test_native_provider_delegates(monkeypatch, spec):
     seen = {}
 
-    monkeypatch.setattr(
-        models,
-        "init_chat_model",
-        lambda spec: seen.setdefault("spec", spec),
-    )
-    models.build_chat_model("anthropic:claude-sonnet-4-6", session_id="s", environ={})
-    assert seen["spec"] == "anthropic:claude-sonnet-4-6"
+    class FakeModel:
+        profile = {"tool_calling": True, "structured_output": True}
+
+    def fake_init(value):
+        seen["spec"] = value
+        return FakeModel()
+
+    monkeypatch.setattr(models, "init_chat_model", fake_init)
+    models.build_chat_model(spec, session_id="s", environ={})
+    assert seen["spec"] == spec
+
+
+def test_missing_provider_package_is_a_config_error(monkeypatch):
+    def fake_init(spec):
+        raise ImportError(
+            "Initializing ChatGroq requires the langchain-groq package"
+        )
+
+    monkeypatch.setattr(models, "init_chat_model", fake_init)
+    with pytest.raises(models.ModelConfigError, match="langchain-groq"):
+        models.build_chat_model("groq:llama-3.3-70b", session_id="s", environ={})
+
+
+def test_model_config_error_is_a_config_error():
+    from coder_bee.config import ConfigError
+
+    assert issubclass(models.ModelConfigError, ConfigError)
 
 
 def test_go_api_key_forwarded(monkeypatch):
