@@ -57,9 +57,12 @@ def make_repo(tmp_path: Path) -> Path:
 
 def write_global_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "global.yml"
-    path.write_text("default_agent: go\nagents:\n  go:\n    model: test:model\n")
+    path.write_text(
+        "default_agent: go\nagents:\n  go:\n    model: openai:gpt-5.1\n"
+    )
     monkeypatch.setenv("CODER_BEE_GLOBAL_CONFIG", str(path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("CODER_BEE_CONFIG", raising=False)
     monkeypatch.delenv("CODER_BEE_WORKERS", raising=False)
@@ -168,7 +171,7 @@ def test_dry_run_issue_prints_resolution(capsys, monkeypatch, tmp_path):
     assert "acme/widgets#7" in out
     assert "uv run pytest -q" in out
     assert "agent=go" in out
-    assert "model=test:model" in out
+    assert "model=openai:gpt-5.1" in out
     assert f"global_config={global_config}" in out
     assert f"repo_config={repo_config}" in out
 
@@ -350,6 +353,57 @@ def test_mutating_run_with_a_missing_repo_path_exits_two(capsys, monkeypatch, tm
     assert "Traceback" not in err
 
 
+def test_invalid_model_exits_two_before_preparing_the_repository(
+    capsys, monkeypatch, tmp_path
+):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    global_config = tmp_path / "provider.yml"
+    global_config.write_text(
+        "default_agent: go\nagents:\n  go:\n    model: groq:llama-3.3-70b\n"
+    )
+    repo_config = write_repo_config(tmp_path, repo)
+
+    def forbidden(_resolution):
+        raise AssertionError("repository prepared before model validation")
+
+    monkeypatch.setattr(cli, "_prepared_repository", forbidden)
+    monkeypatch.setattr(
+        cli,
+        "prepare_checkout",
+        lambda *args, **kwargs: Git(repo, SubprocessRunner()),
+    )
+
+    rc = cli.run(
+        [
+            ISSUE_URL,
+            "--config",
+            str(repo_config),
+            "--global-config",
+            str(global_config),
+        ]
+    )
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "langchain-groq" in err
+    assert "Traceback" not in err
+
+
+def test_missing_provider_key_exits_two(capsys, monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    repo_config = write_repo_config(tmp_path, repo)
+
+    rc = cli.run([ISSUE_URL, "--config", str(repo_config), "--dry-run"])
+
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "cannot use model 'openai:gpt-5.1'" in err
+    assert "Traceback" not in err
+
+
 def test_mutating_run_with_a_mismatched_origin_exits_two(capsys, monkeypatch, tmp_path):
     repo = make_repo(tmp_path)
     git(repo, "remote", "set-url", "origin", "https://github.com/other/project.git")
@@ -443,7 +497,7 @@ def test_dotenv_supplies_environment_values(tmp_path, monkeypatch, capsys):
     repo = make_repo(tmp_path)
     write_global_config(tmp_path, monkeypatch)
     repo_config = write_repo_config(tmp_path, repo)
-    (tmp_path / ".env").write_text("CODER_BEE_MODEL=from-dotenv:model\n")
+    (tmp_path / ".env").write_text("CODER_BEE_MODEL=openai:gpt-5.2\n")
     monkeypatch.chdir(tmp_path)
     before = dict(os.environ)
 
@@ -455,7 +509,7 @@ def test_dotenv_supplies_environment_values(tmp_path, monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert rc == 0
-    assert "model=from-dotenv:model" in out
+    assert "model=openai:gpt-5.2" in out
 
 
 def test_dotenv_does_not_override_the_process_environment(
@@ -464,9 +518,9 @@ def test_dotenv_does_not_override_the_process_environment(
     repo = make_repo(tmp_path)
     write_global_config(tmp_path, monkeypatch)
     repo_config = write_repo_config(tmp_path, repo)
-    (tmp_path / ".env").write_text("CODER_BEE_MODEL=from-dotenv:model\n")
+    (tmp_path / ".env").write_text("CODER_BEE_MODEL=openai:gpt-5.2\n")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("CODER_BEE_MODEL", "exported:model")
+    monkeypatch.setenv("CODER_BEE_MODEL", "openai:gpt-5.3")
     before = dict(os.environ)
 
     try:
@@ -477,7 +531,7 @@ def test_dotenv_does_not_override_the_process_environment(
 
     out = capsys.readouterr().out
     assert rc == 0
-    assert "model=exported:model" in out
+    assert "model=openai:gpt-5.3" in out
 
 
 def test_missing_target_exits_two():

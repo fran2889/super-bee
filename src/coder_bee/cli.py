@@ -43,6 +43,7 @@ from coder_bee.errors import CoderBeeError, InputError
 from coder_bee.github import GitHub, IssueSummary
 from coder_bee.gitops import Git, RepoPathError, prepare_checkout
 from coder_bee.graph import build_graph
+from coder_bee.models import validate_models
 from coder_bee.recovery import (
     LockHeld,
     cleanup_issue,
@@ -329,6 +330,7 @@ def _resolve(args: argparse.Namespace, target: Target) -> _Resolution:
         global_config_path=global_config_path,
         repo_config_path=repo_config_path,
     )
+    validate_models(config.model, config.review_model)
     with _detection_root(checkout, base_sha) as detection_root:
         verify = resolve_verify_command(
             repo_config.verify_command,
