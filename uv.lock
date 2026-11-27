@@ -296,6 +296,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "deepagents" },
+    { name = "ghapi" },
     { name = "langchain" },
     { name = "langchain-anthropic" },
     { name = "langchain-google-genai" },
@@ -315,6 +316,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "deepagents" },
+    { name = "ghapi", specifier = ">=2.1.5" },
     { name = "langchain" },
     { name = "langchain-anthropic" },
     { name = "langchain-google-genai" },
@@ -439,12 +441,61 @@ wheels = [
 ]
 
 [[package]]
+name = "fastcore"
+version = "2.3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/90/26701a2d4e06bdfaa504f0716d9fbd67e2efa764cad43bca24d180a883d2/fastcore-2.3.0.tar.gz", hash = "sha256:8715ca9218f192c3ad71dd2c3db074b13f702422538ad27c41bee55e0e7ccdc9", size = 152119, upload-time = "2026-11-27T18:37:20.855Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7b/35/14ce35b1d716f79f37a0d31c6114d5d6b27829a74245030bcfe49bfed84c/fastcore-2.3.0-py3-none-any.whl", hash = "sha256:b40eb5056eca6254d8a6f59a922de8fcfd18ce2c859e25b5cb4cef43b11ebd63", size = 159840, upload-time = "2026-11-27T18:37:19.484Z" },
+]
+
+[[package]]
+name = "fastspec"
+version = "0.2.11"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fastcore" },
+    { name = "fasttransport" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/98/fe/3d5c6688c9fc918bb0e550b985f40a4b2ff1b21b23390ed8c62cb95ef684/fastspec-0.2.11.tar.gz", hash = "sha256:39fea80085a68e209903c7b799cbd6e4110f3bb842afc5d8b8e90c9686ca0309", size = 30848, upload-time = "2026-11-25T06:37:37.257Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3f/ae/46a2766e5386e6226f4bab366b61fa745e3b2bf2a52c625db81e4d83184e/fastspec-0.2.11-py3-none-any.whl", hash = "sha256:6353d8d11ab40910d5852c1ff5c67ec650fe3e5b2a626370ff377fca97e77b10", size = 28343, upload-time = "2026-11-25T06:37:35.798Z" },
+]
+
+[[package]]
+name = "fasttransport"
+version = "0.0.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fastcore" },
+    { name = "httpx2" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a2/c0/62b63e2857c4da9121f4cd257ceb2cbb0257471528338191f62e2c8cd2f3/fasttransport-0.0.4.tar.gz", hash = "sha256:4bfe0567c926f95f9449b14d58634d34dca5139d75671ade08ebb8bbdf2ec942", size = 13628, upload-time = "2026-09-03T01:19:52.006Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/59/77/279d27ca62b3980c6d55b95a642abcc23e48fcf4624bd4e893ce9197f94d/fasttransport-0.0.4-py3-none-any.whl", hash = "sha256:0cbd1fa9aa4ba3aedd7fdc525bb7796004a35ced854d5d4770f9ba0f133d8f85", size = 13328, upload-time = "2026-09-03T01:19:50.993Z" },
+]
+
+[[package]]
 name = "filetype"
 version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/bb/29/745f7d30d47fe0f251d3ad3dc2978a23141917661998763bebb6da007eb1/filetype-1.2.0.tar.gz", hash = "sha256:66b56cd6474bf41d8c54660347d37afcc3f7d1970648de365c102ef77548aadb", size = 998020, upload-time = "2022-11-02T17:34:04.141Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/18/79/1b8fa1bb3568781e84c9200f951c735f3f157429f44be0495da55894d620/filetype-1.2.0-py2.py3-none-any.whl", hash = "sha256:7ce71b6880181241cf7ac8697a2f1eb6a8bd9b429f7ad6d27b8db9ba5f1c2d25", size = 19970, upload-time = "2022-11-02T17:34:01.425Z" },
+]
+
+[[package]]
+name = "ghapi"
+version = "2.1.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fastcore" },
+    { name = "fastspec" },
+    { name = "fasttransport" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d7/00/b41ae1a973f41f116f0b4df20d783a70c89534932d1d8eb21b86cb895733/ghapi-2.1.5.tar.gz", hash = "sha256:39f8828d632da6604797a564d8397dce721b5030b10c201c2d22256c0c58e484", size = 392944, upload-time = "2026-10-27T19:00:26.893Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/38/bd/c15f1d894bf05d0ec7c52dc82efc202c301e1470b14bf5a4983dd2d99ab0/ghapi-2.1.5-py3-none-any.whl", hash = "sha256:26f4a05c2f52ee699388d0c6979a7a6b0583c9f428b6549a79deb7115d7f4c7d", size = 393803, upload-time = "2026-10-27T19:00:25.046Z" },
 ]
 
 [[package]]
