@@ -1,7 +1,7 @@
 # LLM provider support: design
 
 Date: 2026-11-27
-Status: awaiting approval
+Status: approved
 
 ## Intent
 
