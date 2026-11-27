@@ -182,7 +182,11 @@ class DeepAgentBackend:
             verification_output,
             ctx.instructions,
         )
-        model = self._chat_model(self.config.review_model)
+        model = self._chat_model(
+            self.config.review_model,
+            needs_tools=False,
+            needs_structured_output=True,
+        )
         result = model.with_structured_output(ReviewResult).invoke(prompt)
         if not isinstance(result, ReviewResult):
             raise AgentError("review model returned an unexpected result")
@@ -227,8 +231,19 @@ class DeepAgentBackend:
             kwargs["tools"] = list(tools)
         return create_deep_agent(**kwargs)
 
-    def _chat_model(self, spec: str) -> BaseChatModel:
-        return build_chat_model(spec, session_id=self.session_id)
+    def _chat_model(
+        self,
+        spec: str,
+        *,
+        needs_tools: bool = True,
+        needs_structured_output: bool = False,
+    ) -> BaseChatModel:
+        return build_chat_model(
+            spec,
+            session_id=self.session_id,
+            needs_tools=needs_tools,
+            needs_structured_output=needs_structured_output,
+        )
 
     def _backend(self, worktree: Path) -> CompositeBackend:
         return CompositeBackend(

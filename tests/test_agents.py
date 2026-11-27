@@ -52,10 +52,11 @@ def brainstorm_result() -> BrainstormResult:
 
 
 def patch_model(monkeypatch, model, seen=None):
-    def fake_build(spec, *, session_id):
+    def fake_build(spec, *, session_id, **kwargs):
         if seen is not None:
             seen["model_spec"] = spec
             seen["session_id"] = session_id
+            seen["model_options"] = kwargs
         return model
 
     monkeypatch.setattr(agents, "build_chat_model", fake_build)
@@ -90,6 +91,10 @@ def test_brainstorm_uses_structured_output_and_skill_route(monkeypatch, tmp_path
     assert out is result
     assert seen["model_spec"] == "test:main"
     assert seen["session_id"] == "s"
+    assert seen["model_options"] == {
+        "needs_tools": True,
+        "needs_structured_output": False,
+    }
     assert seen["response_format"].__name__ == "BrainstormResult"
     assert seen["skills"] == ["/skills/"]
     assert isinstance(seen["backend"], agents.CompositeBackend)
@@ -381,9 +386,10 @@ def test_review_uses_plain_review_model_with_structured_output(monkeypatch, tmp_
             seen["schema"] = schema
             return Structured()
 
-    def fake_build(spec, *, session_id):
+    def fake_build(spec, *, session_id, **kwargs):
         seen["spec"] = spec
         seen["session_id"] = session_id
+        seen["options"] = kwargs
         return FakeChat()
 
     def no_agent(**kw):
@@ -407,5 +413,9 @@ def test_review_uses_plain_review_model_with_structured_output(monkeypatch, tmp_
     assert seen["schema"] is ReviewResult
     assert seen["spec"] == "test:reviewer"
     assert seen["session_id"] == "s"
+    assert seen["options"] == {
+        "needs_tools": False,
+        "needs_structured_output": True,
+    }
     assert "diff --git a/a.py b/a.py" in seen["prompt"]
     assert "exit_code=0" in seen["prompt"]
