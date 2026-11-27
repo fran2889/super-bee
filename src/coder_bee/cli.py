@@ -203,7 +203,7 @@ def build_services(
     )
     return Services(
         config=config,
-        github=GitHub(repo.slug, command_runner),
+        github=GitHub(repo.slug),
         git=Git(Path(repo_dir), command_runner),
         agents=DeepAgentBackend(
             config,
@@ -423,7 +423,7 @@ def _prepared_repository(
     resolution: _Resolution,
 ) -> Iterator[tuple[GitHub, ClaimStore]]:
     """Reconcile stale claims and ensure labels while the lock is already held."""
-    github = GitHub(resolution.repo.slug, resolution.runner)
+    github = GitHub(resolution.repo.slug)
     claims = ClaimStore(resolution.data_root / "claims")
     reconcile(
         github=github,
@@ -633,7 +633,7 @@ def _print_verify_command(resolution: _Resolution) -> None:
 
 def _print_dry_run_ready(resolution: _Resolution) -> None:
     """List the ready issues a repository run would process, read-only."""
-    github = GitHub(resolution.repo.slug, resolution.runner)
+    github = GitHub(resolution.repo.slug)
     try:
         summaries = github.list_ready(resolution.config.labels.ready)
     except (CoderBeeError, OSError) as exc:

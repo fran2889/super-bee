@@ -1,11 +1,11 @@
-import json
 import os
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
-from coder_bee.commands import CommandResult, SubprocessRunner
+import coder_bee.github as github_module
 from coder_bee.config import LabelSet
 from coder_bee.errors import CoderBeeError
 from coder_bee.github import (
@@ -19,18 +19,6 @@ from coder_bee.github import (
     human_answers,
     latest_question_comment,
 )
-
-
-class FakeRunner:
-    def __init__(self, outputs=()):
-        self.outputs = list(outputs)
-        self.calls = []
-        self.inputs = []
-
-    def run(self, argv, **kw):
-        self.calls.append(tuple(argv))
-        self.inputs.append(kw.get("input"))
-        return CommandResult(tuple(argv), 0, self.outputs.pop(0), "")
 
 
 def _comment_payload(
@@ -51,27 +39,157 @@ def _comment_payload(
     }
 
 
-def _comments_page(*comments):
-    """The slurped ``gh api --paginate --slurp`` shape for one page."""
-    return json.dumps([list(comments)])
-
-
 def _issue_payload(**overrides):
     payload = {
         "number": 7,
         "title": "Fix the thing",
         "body": "Details",
-        "url": "https://github.com/acme/widgets/issues/7",
-        "state": "OPEN",
+        "html_url": "https://github.com/acme/widgets/issues/7",
+        "state": "open",
         "labels": [{"name": "agent:ready"}],
     }
     payload.update(overrides)
-    return json.dumps(payload)
+    return payload
 
 
-def _assert_never_comments_with_json(calls):
-    for call in calls:
-        assert not ("--comments" in call and "--json" in call), call
+def _page(pages, page):
+    return pages[page - 1] if 1 <= page <= len(pages) else []
+
+
+class FakeEndpoint:
+    """Records one endpoint call and delegates to the fake API's state."""
+
+    def __init__(self, name, api):
+        self.name = name
+        self.api = api
+
+    def __call__(self, *args, **kwargs):
+        self.api.calls.append((self.name, args, kwargs))
+        if self.api.failure is not None:
+            raise self.api.failure
+        return self.api.handle(self.name, *args, **kwargs)
+
+
+class FakeGhApi:
+    """A stateful, REST-shaped fake of the ``ghapi`` groups coder-bee uses."""
+
+    def __init__(self):
+        self.calls = []
+        self.failure = None
+        self.issue = _issue_payload()
+        self.issue_list = []
+        self.comment_pages = [[]]
+        self.label_pages = [[]]
+        self.issue_labels = [{"name": "agent:ready"}]
+        self.pull_list = []
+        self.authenticated_login = "coder-bee"
+        self.created_comments = []
+        self.updated_comments = []
+        self.created_labels = []
+        self.set_label_calls = []
+        self.added_labels = []
+        self.assigned = []
+        self.created_pulls = []
+        self._next_comment_id = 100
+
+        self.issues = SimpleNamespace(
+            get=FakeEndpoint("issues.get", self),
+            list_for_repo=FakeEndpoint("issues.list_for_repo", self),
+            list_comments=FakeEndpoint("issues.list_comments", self),
+            list_labels_for_repo=FakeEndpoint("issues.list_labels_for_repo", self),
+            list_labels_on_issue=FakeEndpoint("issues.list_labels_on_issue", self),
+            create_label=FakeEndpoint("issues.create_label", self),
+            set_labels=FakeEndpoint("issues.set_labels", self),
+            add_labels=FakeEndpoint("issues.add_labels", self),
+            add_assignees=FakeEndpoint("issues.add_assignees", self),
+            create_comment=FakeEndpoint("issues.create_comment", self),
+            update_comment=FakeEndpoint("issues.update_comment", self),
+        )
+        self.pulls = SimpleNamespace(
+            list=FakeEndpoint("pulls.list", self),
+            create=FakeEndpoint("pulls.create", self),
+        )
+        self.users = SimpleNamespace(
+            get_authenticated=FakeEndpoint("users.get_authenticated", self)
+        )
+
+    def handle(self, endpoint, *args, **kwargs):
+        page = kwargs.get("page", 1)
+        name = endpoint
+        if name == "issues.get":
+            return self.issue
+        if name == "issues.list_for_repo":
+            return self.issue_list
+        if name == "issues.list_comments":
+            return _page(self.comment_pages, page)
+        if name == "issues.list_labels_for_repo":
+            return _page(self.label_pages, page)
+        if name == "issues.list_labels_on_issue":
+            return self.issue_labels if page == 1 else []
+        if name == "issues.create_label":
+            label = {"name": kwargs["name"], "color": kwargs.get("color")}
+            self.created_labels.append(label)
+            return label
+        if name == "issues.set_labels":
+            labels = list(kwargs["labels"])
+            self.set_label_calls.append((kwargs["issue_number"], labels))
+            self.issue_labels = [{"name": label} for label in labels]
+            return self.issue_labels
+        if name == "issues.add_labels":
+            labels = tuple(kwargs["labels"])
+            self.added_labels.append((kwargs["issue_number"], labels))
+            existing = {label["name"] for label in self.issue_labels}
+            self.issue_labels += [
+                {"name": label} for label in labels if label not in existing
+            ]
+            return self.issue_labels
+        if name == "issues.add_assignees":
+            self.assigned.append(
+                (kwargs["issue_number"], tuple(kwargs["assignees"]))
+            )
+            return self.issue
+        if name == "issues.create_comment":
+            comment = _comment_payload(
+                comment_id=self._next_comment_id,
+                body=kwargs["body"],
+                url=f"https://example.test/comment-{self._next_comment_id}",
+            )
+            self._next_comment_id += 1
+            self.created_comments.append(comment)
+            if self.comment_pages:
+                self.comment_pages[-1].append(comment)
+            else:
+                self.comment_pages = [[comment]]
+            return comment
+        if name == "issues.update_comment":
+            comment = _comment_payload(
+                comment_id=kwargs["comment_id"],
+                body=kwargs["body"],
+                url=f"https://example.test/comment-{kwargs['comment_id']}",
+            )
+            self.updated_comments.append(comment)
+            return comment
+        if name == "pulls.list":
+            return self.pull_list
+        if name == "pulls.create":
+            number = 12 + len(self.created_pulls)
+            pull = {
+                "number": number,
+                "title": kwargs["title"],
+                "body": kwargs["body"],
+                "head": kwargs["head"],
+                "base": kwargs["base"],
+                "html_url": f"https://github.com/acme/widgets/pull/{number}",
+            }
+            self.created_pulls.append(pull)
+            return pull
+        if name == "users.get_authenticated":
+            return {"login": self.authenticated_login}
+        raise AssertionError(f"unexpected endpoint: {name}")
+
+
+def _github(api=None):
+    return GitHub("acme/widgets", api or FakeGhApi())
 
 
 # --- comment answer extraction ---------------------------------------------
@@ -143,14 +261,12 @@ def test_latest_question_comment_is_none_without_marker():
 # --- view_issue ------------------------------------------------------------
 
 
-def test_view_issue_parses_json_and_rest_comments():
-    r = FakeRunner(
-        [
-            _issue_payload(),
-            _comments_page(_comment_payload(login="alice", body="hello")),
-        ]
-    )
-    issue = GitHub("acme/widgets", r).view_issue(7)
+def test_view_issue_maps_rest_issue_and_comments():
+    api = FakeGhApi()
+    api.issue = _issue_payload()
+    api.comment_pages = [[_comment_payload(login="alice", body="hello")]]
+
+    issue = _github(api).view_issue(7)
 
     assert issue == Issue(
         number=7,
@@ -168,50 +284,58 @@ def test_view_issue_parses_json_and_rest_comments():
             ),
         ),
     )
-    assert r.calls[0] == (
-        "gh",
-        "issue",
-        "view",
-        "7",
-        "--repo",
-        "acme/widgets",
-        "--json",
-        "number,title,body,url,state,labels",
-    )
-    assert r.calls[1] == (
-        "gh",
-        "api",
-        "repos/acme/widgets/issues/7/comments",
-        "--paginate",
-        "--slurp",
-    )
-    _assert_never_comments_with_json(r.calls)
+    assert ("issues.get", (), {"issue_number": 7}) in api.calls
 
 
 def test_view_issue_flattens_paginated_comment_pages():
-    pages = json.dumps(
-        [
-            [_comment_payload(login="a", body="first", comment_id=1)],
-            [_comment_payload(login="b", body="second", comment_id=2)],
-        ]
-    )
-    issue = GitHub("acme/widgets", FakeRunner([_issue_payload(), pages])).view_issue(7)
-    assert [comment.body for comment in issue.comments] == ["first", "second"]
+    api = FakeGhApi()
+    api.comment_pages = [
+        [_comment_payload(login="a", body="first", comment_id=1)],
+        [_comment_payload(login="b", body="second", comment_id=2)],
+        [_comment_payload(login="c", body="third", comment_id=3)],
+    ]
+
+    issue = _github(api).view_issue(7)
+
+    assert [comment.body for comment in issue.comments] == [
+        "first",
+        "second",
+        "third",
+    ]
+    comment_pages = [
+        call[2]["page"]
+        for call in api.calls
+        if call[0] == "issues.list_comments"
+    ]
+    assert comment_pages == [1, 2, 3, 4]
 
 
 def test_view_issue_tolerates_missing_body_and_empty_lists():
-    payload = _issue_payload(body=None, labels=[])
-    issue = GitHub("acme/widgets", FakeRunner([payload, _comments_page()])).view_issue(
-        7
-    )
+    api = FakeGhApi()
+    api.issue = _issue_payload(body=None, labels=[])
+    api.comment_pages = [[]]
+
+    issue = _github(api).view_issue(7)
+
     assert issue.body == ""
     assert issue.labels == ()
     assert issue.comments == ()
 
 
-def test_view_issue_rejects_invalid_json():
-    with pytest.raises(GitHubError):
-        GitHub("acme/widgets", FakeRunner(["not json"])).view_issue(7)
+def test_client_failure_is_wrapped_as_a_github_error():
+    api = FakeGhApi()
+    api.failure = RuntimeError("api boom")
+
+    with pytest.raises(GitHubError, match="api boom"):
+        _github(api).view_issue(7)
+
+
+def test_malformed_issue_payload_is_a_github_error():
+    api = FakeGhApi()
+    api.issue = "not an object"
+
+    with pytest.raises(GitHubError, match="expected a JSON object"):
+        _github(api).view_issue(7)
 
 
 def test_github_error_is_a_coder_bee_error():
@@ -221,101 +345,97 @@ def test_github_error_is_a_coder_bee_error():
 # --- listing ---------------------------------------------------------------
 
 
-def test_list_ready_sorts_by_created_at():
-    payload = json.dumps(
-        [
-            {
-                "number": 9,
-                "title": "Later",
-                "url": "https://example.test/9",
-                "createdAt": "2026-11-25T12:00:00Z",
+def test_list_ready_sorts_by_created_at_and_drops_pull_requests():
+    api = FakeGhApi()
+    api.issue_list = [
+        {
+            "number": 9,
+            "title": "Later",
+            "html_url": "https://example.test/9",
+            "created_at": "2026-11-25T12:00:00Z",
+        },
+        {
+            "number": 3,
+            "title": "Earlier",
+            "html_url": "https://example.test/3",
+            "created_at": "2026-11-24T08:00:00Z",
+        },
+        {
+            "number": 4,
+            "title": "A pull request",
+            "html_url": "https://example.test/4",
+            "created_at": "2026-11-23T08:00:00Z",
+            "pull_request": {
+                "url": "https://api.github.com/repos/acme/widgets/pulls/4"
             },
-            {
-                "number": 3,
-                "title": "Earlier",
-                "url": "https://example.test/3",
-                "createdAt": "2026-11-24T08:00:00Z",
-            },
-        ]
-    )
-    r = FakeRunner([payload])
-    ready = GitHub("acme/widgets", r).list_ready("queue")
+        },
+    ]
+
+    ready = _github(api).list_ready("queue")
 
     assert ready == [
         IssueSummary(3, "Earlier", "https://example.test/3", "2026-11-24T08:00:00Z"),
         IssueSummary(9, "Later", "https://example.test/9", "2026-11-25T12:00:00Z"),
     ]
-    assert r.calls[0] == (
-        "gh",
-        "issue",
-        "list",
-        "--repo",
-        "acme/widgets",
-        "--state",
-        "open",
-        "--label",
-        "queue",
-        "--limit",
-        "100",
-        "--json",
-        "number,title,url,createdAt",
-    )
+    name, _, kwargs = api.calls[0]
+    assert name == "issues.list_for_repo"
+    assert kwargs["labels"] == "queue"
+    assert kwargs["state"] == "open"
 
 
-def test_list_in_progress_returns_numbers():
-    payload = json.dumps([{"number": 9}, {"number": 3}])
-    r = FakeRunner([payload])
-    assert GitHub("acme/widgets", r).list_in_progress("doing") == [3, 9]
-    assert "--label" in r.calls[0] and "doing" in r.calls[0]
-    assert r.calls[0][r.calls[0].index("--json") + 1] == "number"
+def test_list_in_progress_returns_sorted_numbers_and_drops_pull_requests():
+    api = FakeGhApi()
+    api.issue_list = [
+        {"number": 9},
+        {"number": 3},
+        {"number": 4, "pull_request": {"url": "https://example.test/pull/4"}},
+    ]
+
+    assert _github(api).list_in_progress("doing") == [3, 9]
+    name, _, kwargs = api.calls[0]
+    assert name == "issues.list_for_repo"
+    assert kwargs["labels"] == "doing"
 
 
 # --- labels ----------------------------------------------------------------
 
 
 def test_ensure_labels_creates_only_missing_labels():
-    r = FakeRunner([json.dumps([{"name": "agent:ready"}])] + [""] * 5)
-    GitHub("acme/widgets", r).ensure_labels(LabelSet())
+    api = FakeGhApi()
+    api.label_pages = [[{"name": "agent:ready"}]]
 
-    assert r.calls[0] == (
-        "gh",
-        "label",
-        "list",
-        "--repo",
-        "acme/widgets",
-        "--json",
-        "name",
-        "--limit",
-        "500",
-    )
-    assert [call[3] for call in r.calls[1:]] == [
+    _github(api).ensure_labels(LabelSet())
+
+    assert [label["name"] for label in api.created_labels] == [
         "agent:in-progress",
         "agent:needs-input",
         "agent:review",
         "agent:failed",
         "agent:generated",
     ]
-    for call in r.calls[1:]:
-        assert call[:3] == ("gh", "label", "create")
-        assert call[call.index("--repo") + 1] == "acme/widgets"
+    assert all(label["color"] == "ededed" for label in api.created_labels)
 
 
 def test_ensure_labels_creates_nothing_when_all_exist():
-    names = [
-        {"name": "agent:ready"},
-        {"name": "agent:in-progress"},
-        {"name": "agent:needs-input"},
-        {"name": "agent:review"},
-        {"name": "agent:failed"},
-        {"name": "agent:generated"},
+    api = FakeGhApi()
+    api.label_pages = [
+        [
+            {"name": "agent:ready"},
+            {"name": "agent:in-progress"},
+            {"name": "agent:needs-input"},
+            {"name": "agent:review"},
+            {"name": "agent:failed"},
+            {"name": "agent:generated"},
+        ]
     ]
-    r = FakeRunner([json.dumps(names)])
-    GitHub("acme/widgets", r).ensure_labels(LabelSet())
-    assert len(r.calls) == 1
+
+    _github(api).ensure_labels(LabelSet())
+
+    assert api.created_labels == []
 
 
 def test_ensure_labels_deduplicates_repeated_label_values():
-    r = FakeRunner([json.dumps([])] + [""] * 6)
+    api = FakeGhApi()
     labels = LabelSet(
         ready="agent:todo",
         in_progress="agent:todo",
@@ -324,180 +444,165 @@ def test_ensure_labels_deduplicates_repeated_label_values():
         failed="agent:todo",
         generated="agent:todo",
     )
-    GitHub("acme/widgets", r).ensure_labels(labels)
-    assert len(r.calls) == 2
+
+    _github(api).ensure_labels(labels)
+
+    assert [label["name"] for label in api.created_labels] == ["agent:todo"]
 
 
 # --- label transitions -----------------------------------------------------
 
 
-def test_claim_uses_labels():
-    r = FakeRunner([""])
-    GitHub("acme/widgets", r).claim(7, LabelSet())
-    assert "--add-label" in r.calls[0] and "agent:in-progress" in r.calls[0]
-    assert "agent:ready" in " ".join(r.calls[0])
-
-
-def test_claim_removes_stale_state_labels_and_assigns_me():
-    r = FakeRunner([""])
-    GitHub("acme/widgets", r).claim(7, LabelSet())
-    call = r.calls[0]
-
-    assert call[:4] == ("gh", "issue", "edit", "7")
-    removed = [call[i + 1] for i, token in enumerate(call) if token == "--remove-label"]
-    assert removed == [
-        "agent:ready",
-        "agent:needs-input",
-        "agent:failed",
-        "agent:review",
+def test_claim_uses_labels_and_assigns_the_authenticated_user():
+    api = FakeGhApi()
+    api.issue_labels = [
+        {"name": "agent:ready"},
+        {"name": "agent:needs-input"},
+        {"name": "agent:failed"},
+        {"name": "agent:review"},
+        {"name": "bug"},
     ]
-    assert call[call.index("--add-label") + 1] == "agent:in-progress"
-    assert call[call.index("--add-assignee") + 1] == "@me"
+
+    _github(api).claim(7, LabelSet())
+
+    assert api.set_label_calls[-1][0] == 7
+    assert set(api.set_label_calls[-1][1]) == {"agent:in-progress", "bug"}
+    assert api.assigned == [(7, ("coder-bee",))]
 
 
 def test_claim_uses_configured_labels():
-    r = FakeRunner([""])
+    api = FakeGhApi()
+    api.issue_labels = [{"name": "queue"}, {"name": "ask"}, {"name": "broken"}]
     labels = LabelSet(
         ready="queue", in_progress="doing", needs_input="ask", failed="broken"
     )
-    GitHub("acme/widgets", r).claim(7, labels)
-    joined = " ".join(r.calls[0])
-    assert (
-        "doing" in joined
-        and "queue" in joined
-        and "ask" in joined
-        and "broken" in joined
-    )
+
+    _github(api).claim(7, labels)
+
+    assert set(api.set_label_calls[-1][1]) == {"doing"}
 
 
 def test_release_requeue_adds_ready():
-    r = FakeRunner([""])
-    GitHub("acme/widgets", r).release(7, LabelSet(), requeue=True)
-    call = r.calls[0]
-    assert call[:4] == ("gh", "issue", "edit", "7")
-    assert call[call.index("--remove-label") + 1] == "agent:in-progress"
-    assert call[call.index("--add-label") + 1] == "agent:ready"
+    api = FakeGhApi()
+    api.issue_labels = [{"name": "agent:in-progress"}]
+
+    _github(api).release(7, LabelSet(), requeue=True)
+
+    assert set(api.set_label_calls[-1][1]) == {"agent:ready"}
 
 
 def test_release_without_requeue_only_removes_in_progress():
-    r = FakeRunner([""])
-    GitHub("acme/widgets", r).release(7, LabelSet(), requeue=False)
-    call = r.calls[0]
-    assert call[call.index("--remove-label") + 1] == "agent:in-progress"
-    assert "--add-label" not in call
+    api = FakeGhApi()
+    api.issue_labels = [{"name": "agent:in-progress"}, {"name": "bug"}]
+
+    _github(api).release(7, LabelSet(), requeue=False)
+
+    assert set(api.set_label_calls[-1][1]) == {"bug"}
 
 
 def test_mark_needs_input_adds_needs_input_and_clears_active_labels():
-    r = FakeRunner([""])
-    GitHub("acme/widgets", r).mark_needs_input(7, LabelSet())
-    call = r.calls[0]
-    assert call[call.index("--add-label") + 1] == "agent:needs-input"
-    removed = [call[i + 1] for i, token in enumerate(call) if token == "--remove-label"]
-    assert removed == ["agent:in-progress", "agent:ready"]
+    api = FakeGhApi()
+    api.issue_labels = [
+        {"name": "agent:in-progress"},
+        {"name": "agent:ready"},
+        {"name": "bug"},
+    ]
+
+    _github(api).mark_needs_input(7, LabelSet())
+
+    assert set(api.set_label_calls[-1][1]) == {"agent:needs-input", "bug"}
 
 
 def test_mark_review_adds_review_and_clears_active_labels():
-    r = FakeRunner([""])
-    GitHub("acme/widgets", r).mark_review(7, LabelSet())
-    call = r.calls[0]
-    assert call[call.index("--add-label") + 1] == "agent:review"
-    removed = [call[i + 1] for i, token in enumerate(call) if token == "--remove-label"]
-    assert removed == ["agent:in-progress", "agent:ready"]
+    api = FakeGhApi()
+    api.issue_labels = [
+        {"name": "agent:in-progress"},
+        {"name": "agent:ready"},
+        {"name": "bug"},
+    ]
+
+    _github(api).mark_review(7, LabelSet())
+
+    assert set(api.set_label_calls[-1][1]) == {"agent:review", "bug"}
 
 
 def test_mark_failed_adds_failed_and_clears_in_progress():
-    r = FakeRunner([""])
-    GitHub("acme/widgets", r).mark_failed(7, LabelSet())
-    call = r.calls[0]
-    assert call[call.index("--add-label") + 1] == "agent:failed"
-    removed = [call[i + 1] for i, token in enumerate(call) if token == "--remove-label"]
-    assert removed == ["agent:in-progress"]
+    api = FakeGhApi()
+    api.issue_labels = [{"name": "agent:in-progress"}, {"name": "bug"}]
+
+    _github(api).mark_failed(7, LabelSet())
+
+    assert set(api.set_label_calls[-1][1]) == {"agent:failed", "bug"}
 
 
 # --- issue comment upsert --------------------------------------------------
 
 
 def test_upsert_issue_comment_creates_when_marker_absent():
-    comments = _comments_page(_comment_payload(body="plain"))
-    created = "https://github.com/acme/widgets/issues/7#issuecomment-99"
-    r = FakeRunner([comments, created])
-    url = GitHub("acme/widgets", r).upsert_issue_comment(
+    api = FakeGhApi()
+    api.comment_pages = [[_comment_payload(body="plain")]]
+
+    url = _github(api).upsert_issue_comment(
         7, f"question {NEEDS_INPUT_MARKER}", NEEDS_INPUT_MARKER
     )
 
-    assert url == created
-    assert r.calls[0] == (
-        "gh",
-        "api",
-        "repos/acme/widgets/issues/7/comments",
-        "--paginate",
-        "--slurp",
-    )
-    assert r.calls[1] == (
-        "gh",
-        "issue",
-        "comment",
-        "7",
-        "--repo",
-        "acme/widgets",
-        "--body-file",
-        "-",
-    )
-    assert r.inputs[1] == f"question {NEEDS_INPUT_MARKER}"
-    _assert_never_comments_with_json(r.calls)
+    assert url == "https://example.test/comment-100"
+    assert api.created_comments[-1]["body"] == f"question {NEEDS_INPUT_MARKER}"
+    assert api.updated_comments == []
 
 
 def test_upsert_issue_comment_patches_the_last_marker_comment():
-    comments = _comments_page(
-        _comment_payload(body=f"old {NEEDS_INPUT_MARKER}", comment_id=11),
-        _comment_payload(body="answer"),
-        _comment_payload(body=f"newer {NEEDS_INPUT_MARKER}", comment_id=22),
-    )
-    patched = json.dumps({"html_url": "https://example.test/comment-22"})
-    r = FakeRunner([comments, patched])
-    url = GitHub("acme/widgets", r).upsert_issue_comment(
+    api = FakeGhApi()
+    api.comment_pages = [
+        [
+            _comment_payload(body=f"old {NEEDS_INPUT_MARKER}", comment_id=11),
+            _comment_payload(body="answer"),
+            _comment_payload(body=f"newer {NEEDS_INPUT_MARKER}", comment_id=22),
+        ]
+    ]
+
+    url = _github(api).upsert_issue_comment(
         7, f"replacement {NEEDS_INPUT_MARKER}", NEEDS_INPUT_MARKER
     )
 
     assert url == "https://example.test/comment-22"
-    assert r.calls[1] == (
-        "gh",
-        "api",
-        "-X",
-        "PATCH",
-        "repos/acme/widgets/issues/comments/22",
-        "-f",
-        f"body=replacement {NEEDS_INPUT_MARKER}",
-    )
-    assert r.inputs[1] is None
+    assert api.updated_comments[-1]["id"] == 22
+    assert api.updated_comments[-1]["body"] == f"replacement {NEEDS_INPUT_MARKER}"
+    assert api.created_comments == []
 
 
 def test_upsert_issue_comment_matches_only_the_requested_marker():
-    comments = _comments_page(
-        _comment_payload(body=f"decisions {DECISIONS_MARKER}", comment_id=5)
-    )
-    created = "https://example.test/new"
-    r = FakeRunner([comments, created])
-    GitHub("acme/widgets", r).upsert_issue_comment(
+    api = FakeGhApi()
+    api.comment_pages = [
+        [_comment_payload(body=f"decisions {DECISIONS_MARKER}", comment_id=5)]
+    ]
+
+    _github(api).upsert_issue_comment(
         7, f"question {NEEDS_INPUT_MARKER}", NEEDS_INPUT_MARKER
     )
-    assert r.calls[1][2] == "comment"
+
+    assert api.updated_comments == []
+    assert api.created_comments[-1]["body"] == f"question {NEEDS_INPUT_MARKER}"
 
 
 def test_upsert_issue_comment_requires_a_numeric_rest_id_for_patching():
-    comments = _comments_page({"body": f"question {NEEDS_INPUT_MARKER}"})
+    api = FakeGhApi()
+    api.comment_pages = [[{"body": f"question {NEEDS_INPUT_MARKER}"}]]
+
     with pytest.raises(GitHubError):
-        GitHub("acme/widgets", FakeRunner([comments])).upsert_issue_comment(
+        _github(api).upsert_issue_comment(
             7, f"question {NEEDS_INPUT_MARKER}", NEEDS_INPUT_MARKER
         )
 
 
 def test_upsert_issue_comment_rejects_graphql_node_ids():
-    comments = _comments_page(
-        {"id": "IC_kwDODKw3uc7tpgEC", "body": f"question {NEEDS_INPUT_MARKER}"}
-    )
+    api = FakeGhApi()
+    api.comment_pages = [
+        [{"id": "IC_kwDODKw3uc7tpgEC", "body": f"question {NEEDS_INPUT_MARKER}"}]
+    ]
+
     with pytest.raises(GitHubError):
-        GitHub("acme/widgets", FakeRunner([comments])).upsert_issue_comment(
+        _github(api).upsert_issue_comment(
             7, f"question {NEEDS_INPUT_MARKER}", NEEDS_INPUT_MARKER
         )
 
@@ -506,54 +611,44 @@ def test_upsert_issue_comment_rejects_graphql_node_ids():
 
 
 def test_pr_for_branch_returns_open_pr_url():
-    r = FakeRunner([json.dumps([{"url": "https://github.com/acme/widgets/pull/9"}])])
+    api = FakeGhApi()
+    api.pull_list = [{"html_url": "https://github.com/acme/widgets/pull/9"}]
+
     assert (
-        GitHub("acme/widgets", r).pr_for_branch("agent/issue-7-fix")
+        _github(api).pr_for_branch("agent/issue-7-fix")
         == "https://github.com/acme/widgets/pull/9"
     )
-    assert r.calls[0] == (
-        "gh",
-        "pr",
-        "list",
-        "--repo",
-        "acme/widgets",
-        "--head",
-        "agent/issue-7-fix",
-        "--state",
-        "open",
-        "--limit",
-        "1",
-        "--json",
-        "url",
-    )
+    name, _, kwargs = api.calls[0]
+    assert name == "pulls.list"
+    assert kwargs["head"] == "agent/issue-7-fix"
+    assert kwargs["state"] == "open"
 
 
 def test_pr_for_branch_returns_none_without_a_pr():
-    assert (
-        GitHub("acme/widgets", FakeRunner([json.dumps([])])).pr_for_branch("b") is None
-    )
+    assert _github(FakeGhApi()).pr_for_branch("b") is None
 
 
 def test_create_pr_sends_body_and_returns_url():
-    r = FakeRunner(["https://github.com/acme/widgets/pull/12\n"])
-    url = GitHub("acme/widgets", r).create_pr(
-        title="Fix the thing", body="Closes #7", branch="agent/issue-7-fix", base="main"
+    api = FakeGhApi()
+
+    url = _github(api).create_pr(
+        title="Fix the thing",
+        body="Closes #7",
+        branch="agent/issue-7-fix",
+        base="main",
     )
 
     assert url == "https://github.com/acme/widgets/pull/12"
-    call = r.calls[0]
-    assert call[:3] == ("gh", "pr", "create")
-    assert call[call.index("--title") + 1] == "Fix the thing"
-    assert call[call.index("--head") + 1] == "agent/issue-7-fix"
-    assert call[call.index("--base") + 1] == "main"
-    assert call[call.index("--body-file") + 1] == "-"
-    assert r.inputs[0] == "Closes #7"
+    assert api.created_pulls[0]["title"] == "Fix the thing"
+    assert api.created_pulls[0]["head"] == "agent/issue-7-fix"
+    assert api.created_pulls[0]["base"] == "main"
+    assert api.created_pulls[0]["body"] == "Closes #7"
 
 
 def test_create_pr_passes_labels():
-    r = FakeRunner(["https://github.com/acme/widgets/pull/12"])
+    api = FakeGhApi()
 
-    url = GitHub("acme/widgets", r).create_pr(
+    url = _github(api).create_pr(
         title="fix: callback",
         body="body",
         branch="fix/callback",
@@ -562,165 +657,164 @@ def test_create_pr_passes_labels():
     )
 
     assert url == "https://github.com/acme/widgets/pull/12"
-    assert r.calls[0][-2:] == ("--label", "agent:generated")
+    assert api.added_labels == [(12, ("agent:generated",))]
 
 
 def test_recent_merged_pulls_excludes_generated_and_overfetches():
-    payload = json.dumps(
-        [
-            {
-                "number": 9,
-                "title": "own",
-                "body": "b",
-                "labels": [{"name": "agent:generated"}],
-            },
-            {"number": 8, "title": "human", "body": "b2", "labels": []},
-            {"number": 7, "title": "human 2", "body": "b3", "labels": []},
-        ]
-    )
-    r = FakeRunner([payload])
+    api = FakeGhApi()
+    api.pull_list = [
+        {
+            "number": 9,
+            "title": "own",
+            "body": "b",
+            "labels": [{"name": "agent:generated"}],
+            "merged_at": "2026-11-25T10:00:00Z",
+        },
+        {
+            "number": 8,
+            "title": "human",
+            "body": "b2",
+            "labels": [],
+            "merged_at": "2026-11-24T10:00:00Z",
+        },
+        {
+            "number": 7,
+            "title": "human 2",
+            "body": "b3",
+            "labels": [],
+            "merged_at": "2026-11-23T10:00:00Z",
+        },
+    ]
 
-    pulls = GitHub("acme/widgets", r).recent_merged_pulls(
+    pulls = _github(api).recent_merged_pulls(
         2, exclude_labels=("agent:generated",)
     )
 
     assert [pull.number for pull in pulls] == [8, 7]
-    assert r.calls[0][:5] == ("gh", "pr", "list", "--repo", "acme/widgets")
-    assert "--state" in r.calls[0] and "merged" in r.calls[0]
-    assert "--limit" in r.calls[0]
+    name, _, kwargs = api.calls[0]
+    assert name == "pulls.list"
+    assert kwargs["state"] == "closed"
+    assert kwargs["per_page"] == 8
 
 
-def test_recent_merged_pulls_skips_malformed_items_and_truncates_bodies():
-    payload = json.dumps(
-        [
-            {"number": "9", "title": "bad number", "body": "", "labels": []},
-            {"number": 8, "title": "bad labels", "body": "", "labels": "oops"},
-            {"number": 7, "title": "long", "body": "x" * 4001, "labels": []},
-        ]
-    )
+def test_recent_merged_pulls_skips_unmerged_malformed_and_truncates_bodies():
+    api = FakeGhApi()
+    api.pull_list = [
+        {
+            "number": 10,
+            "title": "unmerged",
+            "body": "",
+            "labels": [],
+            "merged_at": None,
+        },
+        {
+            "number": "9",
+            "title": "bad number",
+            "body": "",
+            "labels": [],
+            "merged_at": "2026-11-24T10:00:00Z",
+        },
+        {
+            "number": 8,
+            "title": "bad labels",
+            "body": "",
+            "labels": "oops",
+            "merged_at": "2026-11-24T10:00:00Z",
+        },
+        {
+            "number": 7,
+            "title": "long",
+            "body": "x" * 4001,
+            "labels": [],
+            "merged_at": "2026-11-23T10:00:00Z",
+        },
+    ]
 
-    pulls = GitHub("acme/widgets", FakeRunner([payload])).recent_merged_pulls(5)
+    pulls = _github(api).recent_merged_pulls(5)
 
     assert [pull.number for pull in pulls] == [7]
     assert len(pulls[0].body) == 4000
 
 
-def test_recent_merged_pulls_degrades_to_empty_on_failure(monkeypatch):
-    r = FakeRunner([])
+def test_recent_merged_pulls_degrades_to_empty_on_failure():
+    api = FakeGhApi()
+    api.failure = RuntimeError("gh failed")
 
-    def boom(*args, **kwargs):
-        raise GitHubError("gh failed")
-
-    monkeypatch.setattr(GitHub, "_run", boom)
-
-    assert GitHub("acme/widgets", r).recent_merged_pulls(3) == []
+    assert _github(api).recent_merged_pulls(3) == []
 
 
 def test_upsert_pr_comment_creates_when_marker_absent():
-    comments = _comments_page()
-    created = "https://example.test/pr-comment"
-    r = FakeRunner([comments, json.dumps({"html_url": created})])
-    url = GitHub("acme/widgets", r).upsert_pr_comment(
+    api = FakeGhApi()
+
+    url = _github(api).upsert_pr_comment(
         "https://github.com/acme/widgets/pull/9",
         f"log {DECISIONS_MARKER}",
         DECISIONS_MARKER,
     )
 
-    assert url == created
-    assert r.calls[0] == (
-        "gh",
-        "api",
-        "repos/acme/widgets/issues/9/comments",
-        "--paginate",
-        "--slurp",
-    )
-    assert r.calls[1] == (
-        "gh",
-        "api",
-        "-X",
-        "POST",
-        "repos/acme/widgets/issues/9/comments",
-        "-f",
-        f"body=log {DECISIONS_MARKER}",
-    )
-    _assert_never_comments_with_json(r.calls)
+    assert url == "https://example.test/comment-100"
+    assert api.created_comments[-1]["body"] == f"log {DECISIONS_MARKER}"
+    name, _, kwargs = api.calls[-1]
+    assert name == "issues.create_comment"
+    assert kwargs["issue_number"] == 9
 
 
 def test_upsert_pr_comment_patches_the_last_marker_comment():
-    comments = _comments_page(
-        _comment_payload(body=f"log {DECISIONS_MARKER}", comment_id=42)
-    )
-    patched = json.dumps({"html_url": "https://example.test/pr-comment-42"})
-    r = FakeRunner([comments, patched])
-    url = GitHub("acme/widgets", r).upsert_pr_comment(
+    api = FakeGhApi()
+    api.comment_pages = [
+        [_comment_payload(body=f"log {DECISIONS_MARKER}", comment_id=42)]
+    ]
+
+    url = _github(api).upsert_pr_comment(
         "https://github.com/acme/widgets/pull/9",
         f"new log {DECISIONS_MARKER}",
         DECISIONS_MARKER,
     )
 
-    assert url == "https://example.test/pr-comment-42"
-    assert r.calls[1] == (
-        "gh",
-        "api",
-        "-X",
-        "PATCH",
-        "repos/acme/widgets/issues/comments/42",
-        "-f",
-        f"body=new log {DECISIONS_MARKER}",
-    )
+    assert url == "https://example.test/comment-42"
+    assert api.updated_comments[-1]["id"] == 42
 
 
 def test_upsert_pr_comment_rejects_a_url_from_another_repository():
     with pytest.raises(GitHubError):
-        GitHub("acme/widgets", FakeRunner([])).upsert_pr_comment(
+        _github().upsert_pr_comment(
             "https://github.com/other/repo/pull/9", "body", DECISIONS_MARKER
         )
 
 
 def test_upsert_pr_comment_rejects_a_non_pr_url():
     with pytest.raises(GitHubError):
-        GitHub("acme/widgets", FakeRunner([])).upsert_pr_comment(
+        _github().upsert_pr_comment(
             "https://github.com/acme/widgets/issues/9", "body", DECISIONS_MARKER
         )
 
 
-# --- gh CLI contract guards ------------------------------------------------
+# --- default client --------------------------------------------------------
 
 
-def test_generated_argv_never_combines_comments_with_json():
-    r = FakeRunner(
-        [
-            _issue_payload(),
-            _comments_page(_comment_payload(body=f"q {NEEDS_INPUT_MARKER}")),
-            _comments_page(_comment_payload(body=f"q {NEEDS_INPUT_MARKER}")),
-            json.dumps({"html_url": "https://example.test/patched"}),
-            _comments_page(_comment_payload(body=f"q {NEEDS_INPUT_MARKER}")),
-            json.dumps({"html_url": "https://example.test/pr-patched"}),
-        ]
-    )
-    gh = GitHub("acme/widgets", r)
-    gh.view_issue(7)
-    gh.upsert_issue_comment(7, f"q {NEEDS_INPUT_MARKER}", NEEDS_INPUT_MARKER)
-    gh.upsert_pr_comment(
-        "https://github.com/acme/widgets/pull/9",
-        f"q {NEEDS_INPUT_MARKER}",
-        NEEDS_INPUT_MARKER,
-    )
+def test_missing_gh_becomes_a_github_error(monkeypatch):
+    def boom(*args, **kwargs):
+        raise FileNotFoundError("gh")
 
-    _assert_never_comments_with_json(r.calls)
-    assert all("--json" not in call for call in r.calls if call[1] == "api")
-    issue_patch = r.calls[3]
-    pr_patch = r.calls[5]
-    assert issue_patch[2:5] == (
-        "-X",
-        "PATCH",
-        "repos/acme/widgets/issues/comments/3987079426",
-    )
-    assert pr_patch[2:5] == (
-        "-X",
-        "PATCH",
-        "repos/acme/widgets/issues/comments/3987079426",
-    )
+    monkeypatch.setattr(github_module.subprocess, "run", boom)
+
+    with pytest.raises(GitHubError, match="cannot run gh"):
+        github_module._default_client("acme/widgets")
+
+
+def test_failed_gh_auth_token_becomes_a_github_error(monkeypatch):
+    class Result:
+        returncode = 1
+        stdout = ""
+        stderr = "not logged in"
+
+    monkeypatch.setattr(github_module.subprocess, "run", lambda *a, **k: Result())
+
+    with pytest.raises(GitHubError, match="not logged in"):
+        github_module._default_client("acme/widgets")
+
+
+# --- optional live smoke test ----------------------------------------------
 
 
 def test_gh_contract_smoke_read_only():
@@ -738,7 +832,7 @@ def test_gh_contract_smoke_read_only():
         pytest.skip("gh is not authenticated")
 
     number = int(os.environ.get("CODER_BEE_GH_SMOKE_ISSUE", "1"))
-    issue = GitHub(repo, SubprocessRunner()).view_issue(number)
+    issue = GitHub(repo).view_issue(number)
 
     assert issue.number == number
     assert isinstance(issue.labels, tuple)

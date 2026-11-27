@@ -1,19 +1,22 @@
-"""A thin wrapper over the authenticated ``gh`` CLI and issue-comment helpers.
+"""A thin wrapper over the authenticated GitHub API and issue-comment helpers.
 
-GitHub is only reached through ``gh``; coder-bee never stores or passes a
-personal access token. Methods translate to a single ``gh`` invocation (plus
-the occasional lookup) and parse its JSON output into immutable records.
+GitHub is reached through :mod:`ghapi` using the token the already-authenticated
+``gh`` CLI provides. coder-bee resolves that token in memory for the client and
+never stores or passes a personal access token itself. Methods translate to
+endpoint calls and parse their responses into immutable records.
 """
 
 from __future__ import annotations
 
-import json
 import re
+import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from coder_bee.commands import CommandResult, CommandRunner
+from ghapi.all import GhApi
+from ghapi.page import sync_paged
+
 from coder_bee.config import LabelSet
 from coder_bee.errors import CoderBeeError
 
@@ -28,8 +31,6 @@ AGENT_MARKERS = (
     PARTIAL_MARKER,
 )
 
-_ISSUE_FIELDS = "number,title,body,url,state,labels"
-_ISSUE_SUMMARY_FIELDS = "number,title,url,createdAt"
 _MISSING_LABEL_COLOR = "ededed"
 _PR_URL_RE = re.compile(
     r"^https?://(?:www\.)?github\.com/([^/]+/[^/]+)/pull/(\d+)(?:[/?#].*)?$"
@@ -37,7 +38,7 @@ _PR_URL_RE = re.compile(
 
 
 class GitHubError(CoderBeeError):
-    """Raised when ``gh`` returns output coder-bee cannot interpret."""
+    """Raised when the GitHub API returns output coder-bee cannot interpret."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,65 +117,49 @@ def latest_question_comment(comments: Sequence[Comment]) -> Comment | None:
 class GitHub:
     """Issue, label, comment, and pull-request operations for one repository."""
 
-    def __init__(self, repo: str, runner: CommandRunner) -> None:
+    def __init__(self, repo: str, client: Any | None = None) -> None:
         self.repo = repo
-        self.runner = runner
+        self._client = client
+        self._login: str | None = None
+
+    @property
+    def client(self) -> Any:
+        """Return the injected client, or build the real synchronous one lazily."""
+        if self._client is None:
+            self._client = _default_client(self.repo)
+        return self._client
 
     def view_issue(self, number: int) -> Issue:
-        """Fetch an issue with its labels and comments.
-
-        ``gh issue view --json`` cannot be combined with ``--comments``, so
-        comments are read from the REST endpoint, which also paginates past
-        GitHub's 30-comment default.
-        """
-        data = self._json(
-            "issue",
-            "view",
-            str(number),
-            "--repo",
-            self.repo,
-            "--json",
-            _ISSUE_FIELDS,
+        """Fetch an issue with its labels and comments."""
+        data = _object(
+            self._call(self.client.issues.get, issue_number=number), "issue"
         )
         labels = tuple(
             _text(label.get("name"))
             for label in _object_list(data.get("labels"), "issue labels")
         )
         comments = tuple(
-            _parse_comment(payload) for payload in self._rest_comment_payloads(number)
+            _parse_comment(payload) for payload in self._comments(number)
         )
         return Issue(
             number=int(data.get("number", number)),
             title=_text(data.get("title")),
             body=_text(data.get("body")),
-            url=_text(data.get("url")),
-            state=_text(data.get("state")),
+            url=_text(data.get("html_url")),
+            state=_text(data.get("state")).upper(),
             labels=labels,
             comments=comments,
         )
 
     def list_ready(self, label: str) -> list[IssueSummary]:
         """List open issues carrying ``label``, oldest first."""
-        items = self._json_list(
-            "issue",
-            "list",
-            "--repo",
-            self.repo,
-            "--state",
-            "open",
-            "--label",
-            label,
-            "--limit",
-            "100",
-            "--json",
-            _ISSUE_SUMMARY_FIELDS,
-        )
+        items = self._issue_list(label)
         summaries = [
             IssueSummary(
                 number=int(item["number"]),
                 title=_text(item.get("title")),
-                url=_text(item.get("url")),
-                created_at=_text(item.get("createdAt")),
+                url=_text(item.get("html_url")),
+                created_at=_text(item.get("created_at")),
             )
             for item in items
         ]
@@ -182,47 +167,22 @@ class GitHub:
 
     def list_in_progress(self, label: str) -> list[int]:
         """List the numbers of open issues still marked in progress."""
-        items = self._json_list(
-            "issue",
-            "list",
-            "--repo",
-            self.repo,
-            "--state",
-            "open",
-            "--label",
-            label,
-            "--limit",
-            "100",
-            "--json",
-            "number",
-        )
-        return sorted(int(item["number"]) for item in items)
+        return sorted(int(item["number"]) for item in self._issue_list(label))
 
     def ensure_labels(self, labels: LabelSet) -> None:
         """Create any configured label the repository does not have yet."""
         existing = {
             _text(item.get("name"))
-            for item in self._json_list(
-                "label",
-                "list",
-                "--repo",
-                self.repo,
-                "--json",
-                "name",
-                "--limit",
-                "500",
+            for item in self._paged_objects(
+                self.client.issues.list_labels_for_repo, "repository labels"
             )
         }
         for name in dict.fromkeys(labels.model_dump().values()):
             if name not in existing:
-                self._run(
-                    "label",
-                    "create",
-                    name,
-                    "--repo",
-                    self.repo,
-                    "--color",
-                    _MISSING_LABEL_COLOR,
+                self._call(
+                    self.client.issues.create_label,
+                    name=name,
+                    color=_MISSING_LABEL_COLOR,
                 )
 
     def claim(self, number: int, labels: LabelSet) -> None:
@@ -273,42 +233,30 @@ class GitHub:
 
         Returns the URL of the created or updated comment.
         """
-        target = _last_marker_payload(self._rest_comment_payloads(number), marker)
+        target = _last_marker_payload(self._comments(number), marker)
         if target is not None:
-            return self._patch_comment(target, body)
-        result = self._run(
-            "issue",
-            "comment",
-            str(number),
-            "--repo",
-            self.repo,
-            "--body-file",
-            "-",
-            input=body,
+            return self._update_comment(target, body)
+        data = self._call(
+            self.client.issues.create_comment, issue_number=number, body=body
         )
-        return _printed_url(result, "comment")
+        return _comment_url(data)
 
     def pr_for_branch(self, branch: str) -> str | None:
         """Return the open pull request for ``branch``, if one exists."""
-        items = self._json_list(
-            "pr",
-            "list",
-            "--repo",
-            self.repo,
-            "--head",
-            branch,
-            "--state",
-            "open",
-            "--limit",
-            "1",
-            "--json",
-            "url",
+        items = _object_list(
+            self._call(
+                self.client.pulls.list,
+                head=branch,
+                state="open",
+                per_page=1,
+            ),
+            "pull requests",
         )
         if not items:
             return None
-        url = _text(items[0].get("url"))
+        url = _text(items[0].get("html_url"))
         if not url:
-            raise GitHubError(f"gh pr list returned no URL for branch {branch!r}")
+            raise GitHubError(f"GitHub returned no URL for branch {branch!r}")
         return url
 
     def create_pr(
@@ -321,48 +269,53 @@ class GitHub:
         labels: Sequence[str] = (),
     ) -> str:
         """Open a pull request and return its URL."""
-        args = [
-            "pr",
-            "create",
-            "--repo",
-            self.repo,
-            "--head",
-            branch,
-            "--base",
-            base,
-            "--title",
-            title,
-            "--body-file",
-            "-",
-        ]
-        for label in labels:
-            args += ["--label", label]
-        result = self._run(*args, input=body)
-        return _printed_url(result, "pull request")
+        data = _object(
+            self._call(
+                self.client.pulls.create,
+                head=branch,
+                base=base,
+                title=title,
+                body=body,
+            ),
+            "pull request",
+        )
+        url = _text(data.get("html_url"))
+        if not url:
+            raise GitHubError("GitHub returned no pull request html_url")
+        if labels:
+            number = data.get("number")
+            if not isinstance(number, int) or isinstance(number, bool):
+                raise GitHubError(
+                    "GitHub returned a pull request without a numeric number"
+                )
+            self._call(
+                self.client.issues.add_labels,
+                issue_number=number,
+                labels=list(labels),
+            )
+        return url
 
     def recent_merged_pulls(
         self, limit: int, *, exclude_labels: Sequence[str] = ()
     ) -> list[PullRequestSummary]:
         """Return up to ``limit`` merged PRs without the excluded labels.
 
-        The window is over-fetched and filtered locally so excluded PRs cannot
-        crowd out human ones. A ``gh`` failure yields no examples.
+        The window is over-fetched and filtered locally so unmerged or excluded
+        PRs cannot crowd out human ones. A GitHub failure yields no examples.
         """
         if limit < 1:
             return []
         window = min(limit * 4, 40)
         try:
-            items = self._json_list(
-                "pr",
-                "list",
-                "--repo",
-                self.repo,
-                "--state",
-                "merged",
-                "--limit",
-                str(window),
-                "--json",
-                "number,title,body,labels",
+            items = _object_list(
+                self._call(
+                    self.client.pulls.list,
+                    state="closed",
+                    sort="updated",
+                    direction="desc",
+                    per_page=window,
+                ),
+                "pull requests",
             )
         except CoderBeeError:
             return []
@@ -372,7 +325,8 @@ class GitHub:
             number = item.get("number")
             labels = item.get("labels")
             if (
-                not isinstance(number, int)
+                not item.get("merged_at")
+                or not isinstance(number, int)
                 or isinstance(number, bool)
                 or not isinstance(labels, list)
             ):
@@ -400,22 +354,29 @@ class GitHub:
         issue-comment endpoint performs lookup, update, and creation.
         """
         number = self._pr_number(pr_url)
-        target = _last_marker_payload(self._rest_comment_payloads(number), marker)
+        target = _last_marker_payload(self._comments(number), marker)
         if target is not None:
-            return self._patch_comment(target, body)
+            return self._update_comment(target, body)
 
-        data = self._json(
-            "api",
-            "-X",
-            "POST",
-            f"repos/{self.repo}/issues/{number}/comments",
-            "-f",
-            f"body={body}",
+        data = self._call(
+            self.client.issues.create_comment, issue_number=number, body=body
         )
-        url = _text(data.get("html_url"))
-        if not url:
-            raise GitHubError("gh api returned no comment html_url")
-        return url
+        return _comment_url(data)
+
+    def _issue_list(self, label: str) -> list[dict[str, Any]]:
+        """List open issues for ``label``, excluding pull requests."""
+        items = _object_list(
+            self._call(
+                self.client.issues.list_for_repo,
+                state="open",
+                labels=label,
+                sort="created",
+                direction="desc",
+                per_page=100,
+            ),
+            "issues",
+        )
+        return [item for item in items if "pull_request" not in item]
 
     def _edit_labels(
         self,
@@ -425,51 +386,69 @@ class GitHub:
         remove: Sequence[str] = (),
         assignee: str | None = None,
     ) -> None:
-        args = ["issue", "edit", str(number), "--repo", self.repo]
-        for label in add:
-            args += ["--add-label", label]
-        for label in remove:
-            args += ["--remove-label", label]
+        current = {
+            _text(label.get("name"))
+            for label in self._paged_objects(
+                self.client.issues.list_labels_on_issue,
+                "issue labels",
+                issue_number=number,
+            )
+        }
+        desired = (current | set(add)) - set(remove)
+        if desired != current:
+            self._call(
+                self.client.issues.set_labels,
+                issue_number=number,
+                labels=sorted(desired),
+            )
         if assignee is not None:
-            args += ["--add-assignee", assignee]
-        self._run(*args)
+            login = self._authenticated_login() if assignee == "@me" else assignee
+            self._call(
+                self.client.issues.add_assignees,
+                issue_number=number,
+                assignees=[login],
+            )
 
-    def _rest_comment_payloads(self, number: int) -> list[dict[str, Any]]:
-        """List every comment on an issue or pull request over REST.
+    def _authenticated_login(self) -> str:
+        if self._login is None:
+            data = _object(
+                self._call(self.client.users.get_authenticated),
+                "authenticated user",
+            )
+            login = _text(data.get("login"))
+            if not login:
+                raise GitHubError("GitHub returned no authenticated user login")
+            self._login = login
+        return self._login
 
-        ``--slurp`` makes multi-page output a single JSON document: an array
-        of pages, each an array of comments. A single non-slurped page is
-        accepted too, so callers can rely on one flat list.
-        """
-        data = self._load_json(
-            "api",
-            f"repos/{self.repo}/issues/{number}/comments",
-            "--paginate",
-            "--slurp",
+    def _comments(self, number: int) -> list[dict[str, Any]]:
+        """List every comment on an issue or pull request."""
+        return self._paged_objects(
+            self.client.issues.list_comments,
+            "issue comments",
+            issue_number=number,
         )
-        if not isinstance(data, list):
-            raise GitHubError("gh api did not return a JSON array for issue comments")
-        pages = (
-            data if data and all(isinstance(page, list) for page in data) else [data]
-        )
+
+    def _paged_objects(
+        self, operation: Any, context: str, **kwargs: Any
+    ) -> list[dict[str, Any]]:
         payloads: list[dict[str, Any]] = []
-        for page in pages:
-            payloads.extend(_object_list(page, "issue comments"))
+        try:
+            for page in sync_paged(operation, per_page=100, **kwargs):
+                payloads.extend(_object_list(page, context))
+        except GitHubError:
+            raise
+        except Exception as exc:
+            raise GitHubError(f"GitHub API call failed: {exc}") from exc
         return payloads
 
-    def _patch_comment(self, payload: dict[str, Any], body: str) -> str:
-        data = self._json(
-            "api",
-            "-X",
-            "PATCH",
-            f"repos/{self.repo}/issues/comments/{_comment_id(payload)}",
-            "-f",
-            f"body={body}",
+    def _update_comment(self, payload: dict[str, Any], body: str) -> str:
+        data = self._call(
+            self.client.issues.update_comment,
+            comment_id=_comment_id(payload),
+            body=body,
         )
-        url = _text(data.get("html_url"))
-        if not url:
-            raise GitHubError("gh api returned no comment html_url")
-        return url
+        return _comment_url(data)
 
     def _pr_number(self, pr_url: str) -> int:
         match = _PR_URL_RE.fullmatch(pr_url.strip())
@@ -479,26 +458,48 @@ class GitHub:
             )
         return int(match.group(2))
 
-    def _run(self, *args: str, input: str | None = None) -> CommandResult:
-        return self.runner.run(("gh", *args), input=input)
-
-    def _json(self, *args: str) -> dict[str, Any]:
-        data = self._load_json(*args)
-        if not isinstance(data, dict):
-            raise GitHubError(f"gh {' '.join(args)} did not return a JSON object")
-        return data
-
-    def _json_list(self, *args: str) -> list[dict[str, Any]]:
-        return _object_list(self._load_json(*args), f"gh {' '.join(args)} output")
-
-    def _load_json(self, *args: str) -> Any:
-        result = self._run(*args)
+    def _call(self, operation: Any, *args: Any, **kwargs: Any) -> Any:
         try:
-            return json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise GitHubError(
-                f"gh {' '.join(args)} returned invalid JSON: {exc}"
-            ) from exc
+            return operation(*args, **kwargs)
+        except GitHubError:
+            raise
+        except Exception as exc:
+            raise GitHubError(f"GitHub API call failed: {exc}") from exc
+
+
+def _default_client(repo: str) -> GhApi:
+    """Build a synchronous client authenticated through the ``gh`` CLI."""
+    owner, sep, name = repo.partition("/")
+    if not sep or not owner or not name or "/" in name:
+        raise GitHubError(f"expected a repository in owner/name form, got {repo!r}")
+    return GhApi(owner=owner, repo=name, token=_gh_token(), sync=True)
+
+
+def _gh_token() -> str:
+    """Read the authenticated ``gh`` token into memory, without persisting it."""
+    try:
+        result = subprocess.run(
+            ("gh", "auth", "token"),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise GitHubError(f"cannot run gh to read GitHub credentials: {exc}") from exc
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        message = f"gh auth token failed with exit code {result.returncode}"
+        raise GitHubError(f"{message}: {detail}" if detail else message)
+    token = result.stdout.strip()
+    if not token:
+        raise GitHubError("gh auth token returned no token")
+    return token
+
+
+def _object(value: Any, context: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise GitHubError(f"expected a JSON object for {context}")
+    return value
 
 
 def _object_list(value: Any, context: str) -> list[dict[str, Any]]:
@@ -524,10 +525,17 @@ def _comment_id(payload: dict[str, Any]) -> int:
     comment_id = payload.get("id")
     if not isinstance(comment_id, int) or isinstance(comment_id, bool):
         raise GitHubError(
-            "gh returned a comment without a numeric REST id; "
+            "GitHub returned a comment without a numeric REST id; "
             "GraphQL node IDs cannot be used with the REST comments endpoint"
         )
     return comment_id
+
+
+def _comment_url(payload: Any) -> str:
+    url = _text(_object(payload, "comment").get("html_url"))
+    if not url:
+        raise GitHubError("GitHub returned no comment html_url")
+    return url
 
 
 def _last_marker_index(comments: Sequence[Comment]) -> int | None:
@@ -544,13 +552,6 @@ def _last_marker_payload(
         if marker in _text(payload.get("body")):
             return payload
     return None
-
-
-def _printed_url(result: CommandResult, kind: str) -> str:
-    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    if not lines:
-        raise GitHubError(f"gh did not print a {kind} URL")
-    return lines[-1]
 
 
 def _text(value: object) -> str:

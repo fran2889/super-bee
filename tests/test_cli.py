@@ -18,7 +18,7 @@ from coder_bee.claims import ClaimRecord, ClaimStore
 from coder_bee.commands import SubprocessRunner
 from coder_bee.config import ResolvedConfig
 from coder_bee.errors import CoderBeeError
-from coder_bee.github import GitHub, IssueSummary
+from coder_bee.github import GitHub, GitHubError, IssueSummary
 from coder_bee.gitops import Git
 from coder_bee.recovery import repo_lock
 from coder_bee.targets import IssueSpec, RepoSpec
@@ -149,7 +149,7 @@ def patch_resolution(monkeypatch, repo: Path, *, github=None, graph=None) -> Non
         lambda *args, **kwargs: Git(repo, SubprocessRunner()),
     )
     if github is not None:
-        monkeypatch.setattr(cli, "GitHub", lambda slug, runner: github)
+        monkeypatch.setattr(cli, "GitHub", lambda slug: github)
     if graph is not None:
         monkeypatch.setattr(cli, "build_services", lambda *args, **kwargs: object())
         monkeypatch.setattr(cli, "build_graph", lambda services, cp: graph)
@@ -443,12 +443,16 @@ def test_repository_dry_run_reports_a_missing_gh(capsys, monkeypatch, tmp_path):
         lambda *args, **kwargs: Git(repo, SubprocessRunner()),
     )
 
-    class MissingGhRunner:
-        def run(self, argv, **kwargs):
-            raise FileNotFoundError("gh")
+    class MissingGhClient:
+        class Issues:
+            @staticmethod
+            def list_for_repo(**kwargs):
+                raise GitHubError("gh auth token failed: gh is not authenticated")
+
+        issues = Issues()
 
     monkeypatch.setattr(
-        cli, "GitHub", lambda slug, runner: GitHub(slug, MissingGhRunner())
+        cli, "GitHub", lambda slug: GitHub(slug, client=MissingGhClient())
     )
 
     rc = cli.run([REPO, "--dry-run"])
@@ -614,7 +618,7 @@ def test_repository_dry_run_lists_ready_issues(capsys, monkeypatch, tmp_path):
         IssueSummary(3, "Third", f"https://github.com/{REPO}/issues/3", "2026-01-02"),
         IssueSummary(2, "Second", f"https://github.com/{REPO}/issues/2", "2026-01-01"),
     ]
-    monkeypatch.setattr(cli, "GitHub", lambda slug, runner: github)
+    monkeypatch.setattr(cli, "GitHub", lambda slug: github)
     monkeypatch.setattr(
         cli,
         "prepare_checkout",

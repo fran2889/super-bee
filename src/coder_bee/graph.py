@@ -283,7 +283,7 @@ def _services_from_configurable(configurable: Mapping[str, Any]) -> Services:
     resolved = resolved.model_copy(update={"allowed_commands": allowed_commands})
     return Services(
         config=resolved,
-        github=GitHub(repo.slug, runner),
+        github=GitHub(repo.slug),
         git=git,
         agents=DeepAgentBackend(
             resolved,
