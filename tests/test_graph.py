@@ -325,3 +325,33 @@ def test_raw_repo_config_is_merged_with_the_global_config():
     assert resolved.labels.review == "agent:needs-look"
     assert resolved.base_branch == "develop"
     assert resolved.max_review_rounds == 4
+
+
+def test_services_from_configurable_validates_models_before_checkout(monkeypatch):
+    import coder_bee.graph as graph_module
+    import pytest
+    from coder_bee.config import ResolvedConfig
+
+    calls = []
+    monkeypatch.setattr(
+        graph_module,
+        "_resolved_config",
+        lambda configurable: ResolvedConfig(model="a:b", review_model="c:d"),
+    )
+    monkeypatch.setattr(
+        graph_module,
+        "validate_models",
+        lambda model, review_model: calls.append((model, review_model)),
+    )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("checkout prepared before model validation")
+
+    monkeypatch.setattr(graph_module, "prepare_checkout", forbidden)
+
+    with pytest.raises(AssertionError, match="checkout prepared"):
+        graph_module._services_from_configurable(
+            {"repo": REPO, "config": {}, "global_config": {}}
+        )
+
+    assert calls == [("a:b", "c:d")]

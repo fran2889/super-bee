@@ -26,6 +26,7 @@ from coder_bee.config import GlobalConfig, RepoConfig, ResolvedConfig, resolve_c
 from coder_bee.errors import InputError
 from coder_bee.github import GitHub
 from coder_bee.gitops import prepare_checkout
+from coder_bee.models import validate_models
 from coder_bee.nodes.brainstorm import brainstorm_issue, route_after_brainstorm
 from coder_bee.nodes.claim import claim_issue
 from coder_bee.nodes.design import write_design
@@ -244,6 +245,7 @@ def _services_from_configurable(configurable: Mapping[str, Any]) -> Services:
     if not isinstance(repo, RepoSpec):
         raise InputError("repo must name a GitHub repository")
     resolved = _resolved_config(configurable)
+    validate_models(resolved.model, resolved.review_model)
     data_root = _data_root()
     workspaces = data_root / "workspaces"
     runner = SubprocessRunner()
