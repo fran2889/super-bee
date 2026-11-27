@@ -21,8 +21,9 @@ Anything else is a reported failure, never a silently converted PR.
 - Python 3.12 and [`uv`](https://docs.astral.sh/uv/)
 - An authenticated [`gh`](https://cli.github.com/) CLI with the `repo` scope
   (`gh auth login`); coder-bee never stores a token itself
-- A chat model that supports tool calling and structured output, plus that
-  provider's API key
+- A chat model that supports tool calling, plus that provider's API key. The
+  review model must also support structured output, either natively or through
+  tool calling.
 
 ## Install
 
@@ -138,6 +139,21 @@ the agent's allowlist for that run. Tokens such as `git`, `gh`, `curl`,
 `repo_path` is expanded (`~` included) and must be a clean git checkout whose
 `origin` points at the target repository. A missing or mismatched path exits 2
 with an actionable message.
+
+### Providers
+
+The LangChain integrations for Anthropic, Google Gemini, and OpenAI ship with
+coder-bee, so a plain `uv sync` installs them. Use these model prefixes:
+
+| Provider | Prefix | Environment |
+| --- | --- | --- |
+| Anthropic | `anthropic:` | `ANTHROPIC_API_KEY` |
+| Google Gemini | `google_genai:` | `GOOGLE_API_KEY` |
+| OpenAI | `openai:` | `OPENAI_API_KEY` |
+| OpenCode Go | `opencode-go/` or `opencode-go:` | `OPENCODE_API_KEY` |
+
+`google_genai:` is required for Gemini; `google:` and `gemini:` are not Gemini
+API prefixes.
 
 ### OpenCode Go
 
