@@ -183,14 +183,21 @@ class FakeGit:
         self.branches: set[str] = set()
         self.remote_branches: set[str] = set()
         self._queued_heads: list[str] = []
+        self.statuses: list[str] = []
         self._worktree: Worktree | None = None
 
     def queue_heads(self, values) -> None:
         self._queued_heads.extend(values)
 
+    def queue_statuses(self, values) -> None:
+        self.statuses.extend(values)
+
     def head(self, rev: str = "HEAD") -> str:
         self.heads.append(rev)
         return self._queued_heads.pop(0) if self._queued_heads else BASE_SHA
+
+    def status_porcelain(self) -> str:
+        return self.statuses.pop(0) if self.statuses else ""
 
     def resolve_base(self, base_branch: str) -> str:
         self.resolved_bases.append(base_branch)
@@ -527,6 +534,7 @@ def state(fakes: Fakes) -> GraphState:
                 "returncode": 0,
                 "output": "1 passed",
             },
+            "verified_head": BASE_SHA,
             "review": fakes.agents.review_result.model_dump(),
             "decisions": [decision.model_dump() for decision in settled.decisions],
             "open_questions": [],

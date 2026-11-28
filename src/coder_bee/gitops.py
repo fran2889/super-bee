@@ -310,6 +310,10 @@ class Git:
         """Return the commit SHA that ``rev`` resolves to."""
         return self._run("rev-parse", rev).stdout.strip()
 
+    def status_porcelain(self) -> str:
+        """Return the trimmed porcelain status, empty when the tree is clean."""
+        return self._run("status", "--porcelain").stdout.strip()
+
     def diff(self, base_sha: str) -> str:
         """Return the diff from ``base_sha`` to the worktree's ``HEAD``."""
         return self._run("diff", f"{base_sha}...HEAD").stdout

@@ -22,15 +22,21 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
     """Push the branch, let the agent open the PR, then post the evidence.
 
     An existing PR is reused. A remote branch without an open pull request is
-    refused rather than overwritten. The claim record keeps the PR URL as soon
-    as creation succeeds, so a re-run finds it without a deterministic branch
-    name.
+    refused rather than overwritten, and so is a tree that changed after the
+    verified head. The claim record keeps the PR URL as soon as creation
+    succeeds, so a re-run finds it without a deterministic branch name.
     """
     number = state["issue"]["number"]
     branch = state["branch"]
     pr_url = services.github.pr_for_branch(branch)
 
     if pr_url is None:
+        verified_head = state.get("verified_head")
+        if not verified_head or verified_head != services.git.head():
+            return {
+                "outcome": "failed",
+                "error": "publish: the tree changed after verification; refusing to push",
+            }
         if services.git.remote_branch_exists(branch):
             return {
                 "outcome": "failed",

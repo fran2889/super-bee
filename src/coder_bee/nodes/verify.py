@@ -23,33 +23,48 @@ def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
     Verification has its own failure budget, separate from review findings.
     ``max_review_rounds=N`` allows N implementation attempts to fix a failing
     verify command; the N+1st failure is exhausted. The graph commits no work
-    from this node unless a command or build script moved ``HEAD``; in that
-    case the work is preserved but folded back into the graph-owned commit.
+    from this node unless the command leaves the tracked tree dirty; in that
+    case the changes are preserved in a graph-owned commit and the command is
+    re-run once, so the recorded ``verified_head`` describes the tree the suite
+    actually passed on.
     """
+    number = state["issue"]["number"]
     expected_head = services.git.head()
     evidence = _run_verification(services, state)
-    verify_failures = state.get("verify_failures", 0)
-    if evidence["returncode"] != 0:
-        verify_failures += 1
 
-    if services.git.head() != expected_head:
+    if services.git.status_porcelain():
         services.git.reset_soft(expected_head)
-        message = f"test: preserve changes from issue #{state['issue']['number']}"
         services.git.commit_all(
-            message,
+            f"test: preserve changes from issue #{number}",
             author_name=services.config.git_name,
             author_email=services.config.git_email,
         )
+        settled = services.git.head()
+        evidence = _run_verification(services, state)
+        if services.git.status_porcelain() or services.git.head() != settled:
+            return {
+                "test_evidence": evidence,
+                "verify_failures": _failure_count(state, evidence),
+                "verified_head": "",
+                "error": "verify: the command keeps changing the tree; cannot verify it",
+            }
 
+    verify_failures = _failure_count(state, evidence)
     update: dict[str, Any] = {
         "test_evidence": evidence,
         "verify_failures": verify_failures,
+        "verified_head": services.git.head() if evidence["returncode"] == 0 else "",
         "error": None,
     }
     limit = services.config.max_review_rounds
     if evidence["returncode"] != 0 and verify_failures > limit:
         update["error"] = _exhausted_error(evidence, verify_failures, limit)
     return update
+
+
+def _failure_count(state: GraphState, evidence: TestEvidence) -> int:
+    failures = state.get("verify_failures", 0)
+    return failures + 1 if evidence["returncode"] != 0 else failures
 
 
 def route_after_verify(state: GraphState, max_review_rounds: int = 2) -> str:

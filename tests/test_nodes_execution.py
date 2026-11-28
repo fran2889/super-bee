@@ -250,13 +250,26 @@ def test_verify_records_a_timeout_as_a_failure(fakes, state, monkeypatch):
     assert route_after_verify(out) == "implement"
 
 
-def test_verify_preserves_changes_from_a_moved_head(fakes, state):
-    fakes.git.queue_heads(["expected-sha", "moved-sha"])
+def test_verify_records_the_verified_head(fakes, state):
+    out = verify_issue(fakes.services, state)
+    assert out["verified_head"] == fakes.git.head()
 
-    verify_issue(fakes.services, state)
 
-    assert fakes.git.resets == ["expected-sha"]
+def test_verify_commits_a_dirty_tree_and_reruns_once(fakes, state):
+    fakes.git.queue_statuses([" M tests/snap.py", ""])
+    fakes.runner.queue_returncodes([0, 0])
+    out = verify_issue(fakes.services, state)
     assert fakes.git.commits == ["test: preserve changes from issue #7"]
+    assert len(fakes.runner.calls) == 2
+    assert out["test_evidence"]["returncode"] == 0
+    assert out["verified_head"] == fakes.git.head()
+
+
+def test_verify_fails_when_the_second_run_still_dirties_the_tree(fakes, state):
+    fakes.git.queue_statuses([" M tests/snap.py", " M tests/snap.py"])
+    out = verify_issue(fakes.services, state)
+    assert "keeps changing the tree" in out["error"]
+    assert out["verified_head"] == ""
 
 
 def test_implement_commits_and_passes_review_findings(fakes, state):
@@ -600,6 +613,25 @@ def test_publish_refuses_a_remote_branch_without_a_pr(fakes, state):
     assert "remote branch" in out["error"]
     assert fakes.git.pushes == []
     assert fakes.github.created_prs == []
+
+
+def test_publish_refuses_a_tree_changed_after_verification(fakes, state):
+    register_worktree(fakes, state)
+    state["verified_head"] = "old-sha"
+    out = publish_issue(fakes.services, state)
+    assert out["outcome"] == "failed"
+    assert "changed after verification" in out["error"]
+    assert fakes.git.pushes == []
+    assert fakes.github.created_prs == []
+
+
+def test_publish_reuses_an_existing_pr_without_the_guard(fakes, state):
+    register_worktree(fakes, state)
+    fakes.github.pr_url = "https://x/pull/1"
+    state.pop("verified_head")
+    out = publish_issue(fakes.services, state)
+    assert out["outcome"] == "pr"
+    assert fakes.git.pushes == []
 
 
 def test_existing_pr_does_not_push_or_create(fakes, state):
