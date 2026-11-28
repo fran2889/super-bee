@@ -187,6 +187,7 @@ class FakeGit:
         self.removed: list[Path] = []
         self.heads: list[str] = []
         self.diff_bases: list[str] = []
+        self.worktree_diff_bases: list[str] = []
         self.resolved_bases: list[str] = []
         self.base_shas: list[str] = []
         self.worktrees: list[WorktreeRef] = [WorktreeRef(Path(repo_dir), None)]
@@ -306,6 +307,10 @@ class FakeGit:
 
     def diff(self, base_sha: str) -> str:
         self.diff_bases.append(base_sha)
+        return "diff --git a/a.txt b/a.txt\n"
+
+    def worktree_diff(self, base_sha: str) -> str:
+        self.worktree_diff_bases.append(base_sha)
         return "diff --git a/a.txt b/a.txt\n"
 
     def push(self, branch: str) -> None:

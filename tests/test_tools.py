@@ -12,6 +12,7 @@ from coder_bee.tools import (
     make_open_pull_request_tool,
     make_recent_pull_requests_tool,
     make_run_command_tool,
+    make_worktree_diff_tool,
     sanitized_env,
 )
 
@@ -274,3 +275,26 @@ def test_recent_pull_requests_formats_and_caps_the_examples(monkeypatch):
     assert "Body 7" in text
     assert github.recent_limit == 5
     assert github.excluded == ("agent:generated",)
+
+
+def test_worktree_diff_tool_returns_a_bounded_diff():
+    tool = make_worktree_diff_tool(lambda: "diff --git a/a.txt b/a.txt\n")
+    assert tool.name == "worktree_diff"
+    assert "diff --git" in tool.invoke({})
+
+
+def test_worktree_diff_tool_truncates_a_long_diff():
+    tool = make_worktree_diff_tool(lambda: "a" * 30_000 + "END")
+
+    out = tool.invoke({})
+
+    assert len(out) == 20_000
+    assert "END" in out
+    assert "truncated" in out
+
+
+def test_worktree_diff_tool_leaves_a_short_diff_alone():
+    diff = "diff --git a/a.txt b/a.txt\n"
+    tool = make_worktree_diff_tool(lambda: diff)
+
+    assert tool.invoke({}) == diff

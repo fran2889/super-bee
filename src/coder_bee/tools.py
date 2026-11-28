@@ -25,6 +25,8 @@ from coder_bee.errors import CoderBeeError
 from coder_bee.github import GitHub
 
 _OUTPUT_TAIL_CHARS = 8_000
+_DIFF_MAX_CHARS = 20_000
+_DIFF_TRUNCATION_MARKER = "\n\n[diff truncated: only the tail is shown]\n"
 _DENIED_TOKENS = frozenset({"git", "gh", "ssh", "scp", "curl", "wget"})
 _SHELL_METACHARACTERS = (";", "&", "|", ">", "<", "\n", "\r")
 _STRIPPED_ENV_KEYS = ("GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK")
@@ -105,6 +107,18 @@ def _output_tail(text: str) -> str:
     return text[-_OUTPUT_TAIL_CHARS:]
 
 
+def _bounded_diff(text: str) -> str:
+    """Return ``text`` whole, or its tail plus a truncation marker.
+
+    A truncated diff is capped at ``_DIFF_MAX_CHARS`` characters including the
+    marker, so a large review never overruns the caller's context budget.
+    """
+    if len(text) <= _DIFF_MAX_CHARS:
+        return text
+    keep = _DIFF_MAX_CHARS - len(_DIFF_TRUNCATION_MARKER)
+    return text[-keep:] + _DIFF_TRUNCATION_MARKER
+
+
 def _partial_output(exc: subprocess.TimeoutExpired) -> str:
     """Return any stdout/stderr captured before a command timed out."""
     parts: list[str] = []
@@ -176,6 +190,28 @@ def make_run_command_tool(
         return f"exit_code={result.returncode}\n{_output_tail(combined)}"
 
     return _CallableStructuredTool(**run_command.model_dump())
+
+
+def make_worktree_diff_tool(read_diff: Callable[[], str]) -> StructuredTool:
+    """Return a no-argument, read-only tool exposing the work in progress.
+
+    ``read_diff`` is called with no arguments on every invocation, so the
+    controller always sees the current working-tree diff rather than a snapshot
+    captured when the tool was built. The tool never edits, commits, or pushes.
+    """
+
+    @tool
+    def worktree_diff() -> str:
+        """Read the diff of the worktree against the base commit.
+
+        Use this to review every change made so far, including files that are
+        not yet committed or tracked. The tool takes no arguments and returns
+        the complete diff, or a bounded tail with a truncation marker when the
+        diff is longer than 20,000 characters.
+        """
+        return _bounded_diff(read_diff())
+
+    return worktree_diff
 
 
 def make_open_pull_request_tool(

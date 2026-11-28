@@ -332,6 +332,16 @@ def test_diff_is_base_to_head(tmp_path):
     assert "a.txt" not in diff
 
 
+def test_worktree_diff_includes_uncommitted_and_untracked_files(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    base = g.head()
+    (repo / "a.txt").write_text("changed")
+    (repo / "new.txt").write_text("new")
+    diff = g.worktree_diff(base)
+    assert "a.txt" in diff and "new.txt" in diff
+
+
 def test_reset_soft_keeps_changes_staged(tmp_path):
     repo = make_repo(tmp_path / "repo")
     g = Git(repo, SubprocessRunner())

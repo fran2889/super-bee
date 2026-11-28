@@ -367,6 +367,11 @@ class Git:
         """Return the diff from ``base_sha`` to the worktree's ``HEAD``."""
         return self._run("diff", f"{base_sha}...HEAD").stdout
 
+    def worktree_diff(self, base_sha: str) -> str:
+        """Return the working-tree diff from base, including untracked files."""
+        self._run("add", "-N", "--", ".")
+        return self._run("diff", base_sha, "--", ".").stdout
+
     def push(self, branch: str) -> None:
         """Push ``branch`` and set its upstream; never force-push."""
         self._run("push", "-u", "origin", branch)
