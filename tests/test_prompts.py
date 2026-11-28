@@ -4,6 +4,7 @@ from coder_bee import prompts
 from coder_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
 from coder_bee.prompts import (
     brainstorm_prompt,
+    builder_check_prompt,
     design_prompt,
     fix_prompt,
     implement_prompt,
@@ -187,6 +188,17 @@ def test_design_prompt_lists_open_questions_as_settled_by_recommendation():
     prompt = design_prompt(_issue(), brainstorm, Path("/w/design.md"), "")
     assert "Which ORM?" in prompt
     assert "SQLAlchemy" in prompt
+
+
+def test_builder_check_prompt_points_at_the_skill_and_classifies_questions():
+    prompt = builder_check_prompt(_issue(), Path("/w/design.md"), "PROJECT RULES")
+
+    assert "/skills/brainstorming/builder-check-prompt.md" in prompt
+    assert "/w/design.md" in prompt
+    assert "PROJECT RULES" in prompt
+    assert "answered" in prompt and "minor" in prompt and "theirs" in prompt
+    assert "BuilderCheckResult" in prompt
+    assert "empty list" in prompt
 
 
 def test_plan_prompt_includes_design_document():

@@ -8,23 +8,44 @@ from pathlib import Path
 
 import pytest
 
+from coder_bee import prompts
 from coder_bee.claims import ClaimRecord
 from coder_bee.errors import InputError
+from coder_bee.github import Issue
 from coder_bee.gitops import WorktreeRef
 from coder_bee.nodes._common import issue_from_state
 from coder_bee.nodes.brainstorm import brainstorm_issue
 from coder_bee.nodes.claim import claim_issue
 from coder_bee.nodes.design import write_design
+from coder_bee.nodes.design_check import check_design, route_after_design_check
 from coder_bee.nodes.name import name_branch
 from coder_bee.nodes.plan import write_plan
 from coder_bee.nodes.prepare import prepare_worktree, route_after_prepare
 from coder_bee.nodes.resolve import resolve_issue
-from coder_bee.schemas import NameResult
+from coder_bee.schemas import (
+    BuilderAnswer,
+    BuilderCheckResult,
+    Decision,
+    NameResult,
+    Question,
+)
 from coder_bee.state import initial_state
 
 REPO = "acme/widgets"
 ISSUE_NUMBER = 7
 ISSUE_SLUG = "fix-oauth-redirect-callback"
+
+
+def _issue() -> Issue:
+    return Issue(
+        number=ISSUE_NUMBER,
+        title="Add Postgres support",
+        body="We need a database backend.",
+        url="https://example.test/issues/7",
+        state="OPEN",
+        labels=("agent:ready",),
+        comments=(),
+    )
 
 
 def test_initial_state_sets_the_documented_defaults():
@@ -362,3 +383,47 @@ def test_document_paths_follow_the_skill_layout(fakes, state):
         / "plans"
         / f"{day}-fix-oauth-redirect-callback-plan.md"
     )
+
+
+def test_builder_check_appends_answers_and_commits(fakes, state):
+    fakes.agents.builder_check_result = BuilderCheckResult(
+        answered=[BuilderAnswer(question="Which DB?", answer="Postgres", location="Constraints")],
+        minor_decisions=[Decision(topic="Table name", chosen="oauth_state", rationale="Matches the repo.")],
+    )
+    out = check_design(fakes.services, state)
+    text = Path(state["design_path"]).read_text()
+    assert "## Builder check" in text
+    assert "Which DB?" in text and "Postgres" in text
+    assert any(d["topic"] == "Table name" for d in out["decisions"])
+    assert fakes.git.commits == ["docs: address builder check for issue #7"]
+    assert route_after_design_check({**state, **out}) == "plan"
+
+
+def test_builder_check_blocking_question_routes_to_input(fakes, state):
+    fakes.agents.builder_check_result = BuilderCheckResult(
+        blocking_questions=[Question(
+            question="Which tenant model?", context="It changes the schema.",
+            options=["shared", "per-tenant"], has_clear_best_candidate=False,
+        )]
+    )
+    out = check_design(fakes.services, state)
+    assert out["open_questions"][0]["question"] == "Which tenant model?"
+    assert route_after_design_check({**state, **out}) == "request_input"
+
+
+def test_builder_check_prompt_wraps_the_pinned_prompt():
+    prompt = prompts.builder_check_prompt(_issue(), Path("/w/design.md"))
+    assert "builder-check-prompt" in prompt
+    assert "answered" in prompt and "minor" in prompt and "theirs" in prompt
+
+
+def test_builder_check_with_nothing_to_fold_commits_nothing(fakes, state):
+    original = Path(state["design_path"]).read_text()
+    out = check_design(fakes.services, state)
+    assert Path(state["design_path"]).read_text() == original
+    assert fakes.git.commits == []
+    assert out == {
+        "builder_check": BuilderCheckResult().model_dump(),
+        "decisions": state["decisions"],
+        "open_questions": [],
+    }

@@ -36,6 +36,7 @@ from coder_bee.models import validate_models
 from coder_bee.nodes.brainstorm import brainstorm_issue, route_after_brainstorm
 from coder_bee.nodes.claim import claim_issue
 from coder_bee.nodes.design import write_design
+from coder_bee.nodes.design_check import check_design, route_after_design_check
 from coder_bee.nodes.fail import fail_issue
 from coder_bee.nodes.implement import implement_issue
 from coder_bee.nodes.name import name_branch
@@ -55,6 +56,7 @@ __all__ = [
     "build_graph",
     "make_graph",
     "route_after_brainstorm",
+    "route_after_design_check",
     "route_after_prepare",
     "route_after_review",
     "route_after_verify",
@@ -122,6 +124,12 @@ def build_graph(
         "design", _logged("design", _guard("design", partial(write_design, services)))
     )
     builder.add_node(
+        "design_check",
+        _logged(
+            "design_check", _guard("design_check", partial(check_design, services))
+        ),
+    )
+    builder.add_node(
         "plan", _logged("plan", _guard("plan", partial(write_plan, services)))
     )
     builder.add_node(
@@ -162,7 +170,12 @@ def build_graph(
         route_after_brainstorm,
         {"request_input": "request_input", "design": "design", "failed": "failed"},
     )
-    _forward(builder, "design", "plan")
+    _forward(builder, "design", "design_check")
+    builder.add_conditional_edges(
+        "design_check",
+        route_after_design_check,
+        {"request_input": "request_input", "plan": "plan", "failed": "failed"},
+    )
     _forward(builder, "plan", "implement")
     _forward(builder, "implement", "verify")
     builder.add_conditional_edges(

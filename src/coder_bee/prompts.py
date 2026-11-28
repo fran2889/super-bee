@@ -201,6 +201,49 @@ the plan together with the code. Do not ask for approval.
 """
 
 
+def builder_check_prompt(
+    issue: Issue,
+    design_path: str | Path,
+    instructions: str = "",
+) -> str:
+    """Build the prompt for the fresh-context builder check."""
+    return f"""# Builder check: {issue.title}
+
+You are a fresh-context builder. Follow
+`/skills/brainstorming/builder-check-prompt.md` as written: read
+`{design_path}` and report the questions you would still need answered before
+you could plan this well. You cannot talk to the person who wrote the design,
+and you cannot change it.
+
+{_issue_section(issue)}
+
+{_instructions_section(instructions)}
+
+## Sorting the questions
+
+Sort every question into exactly one of three piles: answered, minor, or
+theirs.
+
+- `answered`: the design already answers it. Record the question, the answer
+  you took from the design, and where it appears. These are folded into the
+  document so a later builder does not re-derive them.
+- `minor_decisions`: a sensible builder can settle it without asking. Record
+  the decision, the choice, and the rationale so the run can continue.
+- `blocking_questions`: theirs to decide. A wrong guess would change what gets
+  built and the design does not settle it, so a human must choose.
+
+Skip wording nitpicks and anything the design explicitly leaves to the builder.
+A blocking question must set `has_clear_best_candidate` to `False`; when one
+option is clearly best, record it as a `minor_decisions` entry instead.
+
+## What to return
+
+Return one `BuilderCheckResult` with `answered`, `minor_decisions`, and
+`blocking_questions`. Every question belongs to exactly one pile. An empty pile
+is an empty list, never prose.
+"""
+
+
 def implement_prompt(
     issue: Issue,
     design: str,

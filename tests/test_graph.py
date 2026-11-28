@@ -9,6 +9,8 @@ from coder_bee.config import GlobalConfig
 from coder_bee.graph import _resolved_config, build_graph, make_graph
 from coder_bee.schemas import (
     BrainstormResult,
+    BuilderAnswer,
+    BuilderCheckResult,
     Decision,
     Finding,
     Question,
@@ -112,6 +114,63 @@ def test_clear_best_questions_become_agent_decisions_on_the_pr(fakes):
     assert "Which ORM?" in comment
     assert "SQLAlchemy" in comment
     assert "asyncpg" in comment
+
+
+def test_builder_check_addendum_is_committed_before_planning(fakes):
+    settled(fakes)
+    fakes.agents.builder_check_result = BuilderCheckResult(
+        answered=[BuilderAnswer(question="Which DB?", answer="Postgres")],
+        minor_decisions=[
+            Decision(topic="Table name", chosen="oauth_state", rationale="Repo style.")
+        ],
+    )
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "pr"
+    assert result["builder_check"]["minor_decisions"][0]["topic"] == "Table name"
+    assert "docs: address builder check for issue #7" in [
+        message for _, message in fakes.git.file_commits
+    ]
+    assert any(
+        decision["topic"] == "Table name" for decision in result["decisions"]
+    )
+    assert fakes.github.needs_input == []
+
+
+def test_blocking_builder_check_reaches_request_input(fakes):
+    settled(fakes)
+    fakes.agents.builder_check_result = BuilderCheckResult(
+        blocking_questions=[
+            Question(
+                question="Which tenant model?",
+                context="It changes the schema.",
+                options=["shared", "per-tenant"],
+                has_clear_best_candidate=False,
+            )
+        ]
+    )
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "needs_input"
+    assert fakes.github.needs_input == [7]
+    assert fakes.agents.implemented == []
+    assert fakes.github.created_prs == []
+    assert "Which tenant model?" in fakes.github.issue_comments[-1].body
+    assert "docs: address builder check for issue #7" not in fakes.git.commits
+
+
+def test_builder_check_exception_routes_to_fail_issue(fakes):
+    settled(fakes)
+    fakes.agents.builder_check_error = RuntimeError("checker exploded")
+
+    result = run_graph(fakes)
+
+    assert result["outcome"] == "failed"
+    assert "checker exploded" in result["error"]
+    assert fakes.github.failed == [7]
+    assert fakes.github.created_prs == []
 
 
 def test_blocking_brainstorm_reaches_request_input(fakes):

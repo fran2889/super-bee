@@ -10,7 +10,13 @@ from langgraph.prebuilt.tool_node import ToolRuntime
 from coder_bee import agents
 from coder_bee.config import ResolvedConfig
 from coder_bee.github import Comment, Issue
-from coder_bee.schemas import BrainstormResult, Finding, NameResult, ReviewResult
+from coder_bee.schemas import (
+    BrainstormResult,
+    BuilderCheckResult,
+    Finding,
+    NameResult,
+    ReviewResult,
+)
 
 
 def cfg(tmp_path) -> ResolvedConfig:
@@ -491,3 +497,58 @@ def test_review_uses_plain_review_model_with_structured_output(monkeypatch, tmp_
     }
     assert "diff --git a/a.py b/a.py" in seen["prompt"]
     assert "exit_code=0" in seen["prompt"]
+
+
+def test_builder_check_reads_the_virtual_path_without_writing(monkeypatch, tmp_path):
+    seen = {}
+    result = BuilderCheckResult()
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"structured_response": result}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    path = tmp_path / "docs" / "specs" / "design.md"
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    out = backend.builder_check(ctx(tmp_path), "# Design", path)
+
+    assert out is result
+    assert seen["response_format"].__name__ == "BuilderCheckResult"
+    assert [
+        (p.mode, tuple(p.operations), tuple(p.paths)) for p in seen["permissions"]
+    ] == [
+        ("deny", ("write",), ("/skills/**",)),
+        ("deny", ("write",), ("/**",)),
+    ]
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "/docs/specs/design.md" in prompt
+    assert "builder-check-prompt" in prompt
+    assert str(path) not in prompt
+
+
+def test_builder_check_requires_a_structured_response(monkeypatch, tmp_path):
+    class FakeAgent:
+        def invoke(self, payload):
+            return {"messages": [AIMessage(content="nothing important left")]}
+
+    def fake_create(**kw):
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    path = tmp_path / "docs" / "specs" / "design.md"
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    with pytest.raises(agents.AgentError, match="builder check"):
+        backend.builder_check(ctx(tmp_path), "# Design", path)

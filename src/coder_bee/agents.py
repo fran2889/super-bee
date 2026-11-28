@@ -28,7 +28,13 @@ from coder_bee.config import ResolvedConfig
 from coder_bee.errors import CoderBeeError
 from coder_bee.github import Comment, Issue
 from coder_bee.models import build_chat_model
-from coder_bee.schemas import BrainstormResult, Finding, NameResult, ReviewResult
+from coder_bee.schemas import (
+    BrainstormResult,
+    BuilderCheckResult,
+    Finding,
+    NameResult,
+    ReviewResult,
+)
 from coder_bee.tools import CommandPolicy, make_run_command_tool
 
 SKILLS_PATH = "/skills/"
@@ -80,6 +86,10 @@ class AgentBackend(Protocol):
         path: Path,
         previous_error: str = "",
     ) -> None: ...
+
+    def builder_check(
+        self, ctx: AgentContext, design: str, path: Path
+    ) -> BuilderCheckResult: ...
 
     def implement(
         self,
@@ -183,6 +193,25 @@ class DeepAgentBackend:
             previous_error,
         )
         self._invoke(self._agent(ctx, writable_path=path), prompt)
+
+    def builder_check(
+        self, ctx: AgentContext, design: str, path: Path
+    ) -> BuilderCheckResult:
+        prompt = prompts.builder_check_prompt(
+            ctx.issue,
+            _virtual_path(ctx.worktree, path),
+            ctx.instructions,
+        )
+        agent = self._agent(
+            ctx,
+            response_format=BuilderCheckResult,
+            read_only_worktree=True,
+        )
+        result = self._invoke(agent, prompt)
+        structured = result.get("structured_response")
+        if not isinstance(structured, BuilderCheckResult):
+            raise AgentError("builder check agent returned no structured response")
+        return structured
 
     def implement(
         self,

@@ -23,6 +23,7 @@ from coder_bee.github import Comment, GitHubError, Issue, PullRequestSummary
 from coder_bee.gitops import Worktree, WorktreeRef
 from coder_bee.schemas import (
     BrainstormResult,
+    BuilderCheckResult,
     Decision,
     NameResult,
     Question,
@@ -350,6 +351,9 @@ class FakeAgents:
         self.plan_calls: list[tuple] = []
         self.design_paths: list[Path] = []
         self.plan_paths: list[Path] = []
+        self.builder_check_result = BuilderCheckResult()
+        self.builder_check_calls: list[tuple] = []
+        self.builder_check_error: Exception | None = None
         self.implemented: list[tuple] = []
         self.implement_error: Exception | None = None
         self.reviews: list[tuple] = []
@@ -411,6 +415,18 @@ class FakeAgents:
         self.plan_paths.append(Path(path))
         if self.plan_writes_file:
             write_document(path, self.plan_document)
+
+    def builder_check(
+        self,
+        ctx: AgentContext,
+        design: str,
+        path: Path,
+    ) -> BuilderCheckResult:
+        if self.builder_check_error is not None:
+            raise self.builder_check_error
+        self.calls.append(("builder_check", ctx, design))
+        self.builder_check_calls.append((ctx, design, Path(path)))
+        return self.builder_check_result
 
     def implement(
         self,
