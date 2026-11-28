@@ -1,7 +1,7 @@
 # coder-bee × superpowers integration — design
 
 Date: 2026-11-28
-Status: draft — pending builder check and approval
+Status: awaiting approval
 
 ## Intent
 
@@ -253,12 +253,12 @@ Two frictions motivated the change:
   - Make: `make`.
   - JVM: `./gradlew test`, `./gradlew check`, `./gradlew build`,
     `./mvnw test`, `./mvnw verify`, `./mvnw package`.
-- When no family is detected, the run falls back to the built-in defaults.
-- Whether a detected family *replaces* the built-in defaults or *extends* them is
-  the one open policy decision. Replace keeps the surface tight and relevant and
-  drops `uv sync`/`npm run` from a Rust or Go repo; extend never removes a
-  capability but carries every family's broad prefixes and keeps the network
-  installs. The recommendation is replace with a no-family fallback.
+- When the list was not explicit and at least one family is detected, the run
+  replaces the built-in defaults with the union of the family prefixes. When no
+  family is detected, it falls back to the built-in defaults. This keeps the
+  surface tight: a Rust or Go repo does not carry `uv sync` or `npm run`, and a
+  polyglot repo carries only the families its markers and verify command
+  actually name.
 - Replace the bare `yarn` and `pnpm` defaults with `yarn test`, `yarn run`,
   `pnpm test`, and `pnpm run`, closing `yarn publish` and `pnpm publish`.
 - Keep token-prefix matching, denied tokens, and no-shell validation. The
@@ -320,8 +320,8 @@ resolve -> claim -> prepare
   needed.
 - Deferring declined-to-judge lines to the PR is a deviation; the alternative is
   a graph adjudication node.
-- Family allowlist augmentation broadens the command surface; the trusted-repo
-  model applies.
+- Family replacement can drop a default a mis-detected repo needed; the
+  no-family fallback and the marker-plus-command union bound it.
 - The `verified_head` re-run can oscillate on a verify command that rewrites
   tracked files; one retry, then fail.
 
@@ -349,5 +349,6 @@ resolve -> claim -> prepare
   check.
 - The PR comment shows per-task test evidence, implementation rulings, and any
   declined-to-judge lines.
+- A red suite ends in `failed`; no pull request is created or pushed.
 - The suite gate cannot publish a tree that changed after verification.
 - A mid-sized issue's logs show per-task implementer and reviewer subagent calls.
