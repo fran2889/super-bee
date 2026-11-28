@@ -9,6 +9,7 @@ built-in default``.
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Literal
@@ -373,8 +374,9 @@ def resolve_allowed_commands(
 
     An explicit ``allowed_commands`` list always wins. Otherwise detected
     families replace the built-in defaults with their curated prefixes; with no
-    detected family the defaults apply. The verify command's first token is
-    always permitted, so the gate the graph must run is never denied.
+    detected family the defaults apply. The canonical verify command is always
+    permitted as a whole command prefix, so the gate the graph must run is never
+    denied and nothing wider is added.
     """
     if config.allowed_commands_explicit:
         commands = config.allowed_commands
@@ -385,14 +387,14 @@ def resolve_allowed_commands(
             for command in FAMILY_COMMANDS[family]
         )
     else:
-        commands = config.allowed_commands
+        commands = config.allowed_commands or DEFAULT_ALLOWED_COMMANDS
     return _augment_with_verify(commands, verify_argv)
 
 
 def _augment_with_verify(
     commands: Sequence[str], verify_argv: Sequence[str]
 ) -> tuple[str, ...]:
-    """Add the verify command's first token when no prefix already covers it."""
+    """Add the canonical verify command when no prefix already covers it."""
     # Imported lazily: tools imports github, which imports this module.
     from coder_bee.tools import CommandPolicy
 
@@ -400,4 +402,4 @@ def _augment_with_verify(
     tokens = tuple(verify_argv)
     if any(tokens[: len(prefix)] == prefix for prefix in prefixes):
         return tuple(commands)
-    return (*commands, tokens[0])
+    return (*commands, shlex.join(tokens))

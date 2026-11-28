@@ -569,6 +569,50 @@ def test_implement_fix_mode_includes_findings_and_the_prior_report(monkeypatch, 
     assert "Do not dispatch a task reviewer" in prompt
 
 
+def test_implement_verification_failure_selects_fix_mode(monkeypatch, tmp_path):
+    seen = {}
+    report = ImplementationReport(mode="fix", summary="fixed")
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"structured_response": report}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    out = backend.implement(
+        ctx(tmp_path),
+        design="# Design",
+        plan="# Plan",
+        implement_base_sha="base-sha",
+        diff=lambda: "",
+        verification_failure={
+            "command": "pytest -q",
+            "returncode": 1,
+            "output": "FAILED tests/test_db.py::test_x",
+        },
+    )
+
+    assert out is report
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "## Fix mode" in prompt
+    assert "## Plan mode" not in prompt
+    assert "### Failing verification" in prompt
+    assert "pytest -q" in prompt
+    assert "FAILED tests/test_db.py::test_x" in prompt
+
+
 def test_implement_uses_plan_mode_when_only_a_prior_report_is_present(
     monkeypatch, tmp_path
 ):

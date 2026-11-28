@@ -483,11 +483,40 @@ def test_no_family_falls_back_to_the_defaults():
     )
 
 
-def test_verify_first_token_is_appended_when_not_covered():
+def test_no_family_with_a_direct_config_falls_back_to_defaults():
+    config = ResolvedConfig(model="a:b", review_model="a:b")
+    assert resolve_allowed_commands(config, frozenset(), ("pytest", "-q")) == (
+        *DEFAULT_ALLOWED_COMMANDS,
+    )
+
+
+def test_verify_command_is_appended_whole_when_not_covered():
     config = _resolved(("pytest",), explicit=True)
     assert resolve_allowed_commands(
         config, frozenset(), ("tool", "--check")
-    ) == ("pytest", "tool")
+    ) == ("pytest", "tool --check")
+
+
+def test_mvn_verify_command_does_not_add_a_bare_mvn_prefix():
+    from coder_bee.tools import CommandPolicy, CommandRejected
+
+    config = _resolved(("pytest",), explicit=True)
+    commands = resolve_allowed_commands(config, frozenset(), ("mvn", "test"))
+
+    assert "mvn test" in commands
+    assert "mvn" not in commands
+    policy = CommandPolicy.from_commands(commands)
+    policy.validate(("mvn", "test"))
+    with pytest.raises(CommandRejected):
+        policy.validate(("mvn", "deploy"))
+
+
+def test_npx_verify_command_does_not_add_a_bare_npx_prefix():
+    config = _resolved(("pytest",), explicit=True)
+    commands = resolve_allowed_commands(config, frozenset(), ("npx", "jest"))
+
+    assert "npx jest" in commands
+    assert "npx" not in commands
 
 
 def test_allowed_commands_explicitness_is_recorded():

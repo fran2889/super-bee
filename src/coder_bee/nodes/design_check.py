@@ -40,7 +40,12 @@ def check_design(services: Services, state: GraphState) -> dict[str, Any]:
         *[decision.model_dump() for decision in result.minor_decisions],
     ]
     open_questions = [
-        question.model_dump() for question in result.blocking_questions
+        # The blocking pile is authoritative: a question there stops the run even
+        # when the agent mislabels it as having a clear best candidate.
+        question.model_copy(
+            update={"has_clear_best_candidate": False}
+        ).model_dump()
+        for question in result.blocking_questions
     ]
     return {
         "builder_check": result.model_dump(),

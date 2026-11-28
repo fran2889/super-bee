@@ -6,7 +6,6 @@ from coder_bee.prompts import (
     brainstorm_prompt,
     builder_check_prompt,
     design_prompt,
-    fix_prompt,
     implement_prompt,
     name_prompt,
     plan_prompt,
@@ -16,6 +15,7 @@ from coder_bee.prompts import (
 )
 from coder_bee.schemas import (
     BrainstormResult,
+    CommandEvidence,
     Decision,
     Finding,
     ImplementationReport,
@@ -257,6 +257,16 @@ def test_implement_prompt_builds_the_sdd_controller():
     assert "Dispatch one implementer per plan task" in prompt
     assert "Dispatch exactly one fresh implementer" not in prompt
     assert "Do not commit" in prompt
+    assert "### Dispatching `task-implementer`" in prompt
+    assert "task text from the plan" in prompt
+    assert "relevant design excerpt" in prompt
+    assert "Interfaces and Global Constraints" in prompt
+    assert "report path" in prompt
+    assert "no-subagents and no-commit rules" in prompt
+    assert "### Dispatching `task-reviewer`" in prompt
+    assert "task brief" in prompt
+    assert "implementer's report" in prompt
+    assert "`TaskReviewResult`\ncontract" in prompt
 
 
 def test_implement_prompt_fix_mode_carries_findings_and_the_prior_report():
@@ -288,6 +298,38 @@ def test_implement_prompt_fix_mode_carries_findings_and_the_prior_report():
     assert "Do not dispatch a task reviewer" in prompt
     assert "Dispatch one implementer per plan task" not in prompt
     assert "## Plan mode" not in prompt
+    assert "/skills/receiving-code-review/SKILL.md" in prompt
+    assert "verify each finding against the" in prompt
+    assert "push back with a technical reason" in prompt
+    assert "write or update a failing test" in prompt
+
+
+def test_implement_prompt_fix_mode_includes_a_verification_failure():
+    prompt = implement_prompt(
+        _issue(),
+        "DESIGN BODY",
+        "PLAN BODY",
+        mode="fix",
+        verification_failure={
+            "command": "mvn test",
+            "returncode": 2,
+            "output": "Tests run: 3, Failures: 1",
+        },
+    )
+
+    assert "## Fix mode" in prompt
+    assert "### Failing verification" in prompt
+    assert "mvn test" in prompt
+    assert "Tests run: 3, Failures: 1" in prompt
+    assert "fix the failing suite" in prompt.lower()
+    assert "do not redo completed tasks" in prompt.lower()
+
+
+def test_implement_prompt_plan_mode_has_no_fix_section():
+    prompt = implement_prompt(_issue(), "DESIGN BODY", "PLAN BODY")
+
+    assert "### Failing verification" not in prompt
+    assert "## Fix mode" not in prompt
 
 
 def test_task_implementer_prompt_forbids_subagents_and_commits():
@@ -352,22 +394,29 @@ def test_review_prompt_uses_a_fence_longer_than_triple_backticks():
     assert "`````\ntests pass" in prompt
 
 
-def test_fix_prompt_includes_findings():
-    finding = Finding(
-        severity="major",
-        title="Missing test for the new branch",
-        detail="The new code path has no test.",
-        file="src/x.py",
-        line=3,
-        suggested_fix="Add a test that exercises the new branch.",
+def test_review_prompt_renders_unfinished_work_and_task_commands():
+    report = ImplementationReport(
+        tasks=[
+            TaskEvidence(
+                title="Add the table",
+                status="done",
+                commands=[
+                    CommandEvidence(
+                        command="pytest tests/test_db.py -q", returncode=0
+                    )
+                ],
+                files=["app/db.py"],
+            )
+        ],
+        unfinished="The migration is not wired into CI.",
     )
-    prompt = fix_prompt(_issue(), [finding], "PROJECT RULES")
-    assert "Missing test for the new branch" in prompt
-    assert "The new code path has no test." in prompt
-    assert "src/x.py:3" in prompt
-    assert "Add a test that exercises the new branch." in prompt
-    assert "PROJECT RULES" in prompt
-    assert "/skills/receiving-code-review/SKILL.md" in prompt
+
+    prompt = review_prompt(_issue(), "D", "P", "diff", "ok", report=report)
+
+    assert "pytest tests/test_db.py -q" in prompt
+    assert "app/db.py" in prompt
+    assert "### Unfinished work" in prompt
+    assert "The migration is not wired into CI." in prompt
 
 
 def test_publish_prompt_pre_answers_the_skill_and_forbids_cleanup():

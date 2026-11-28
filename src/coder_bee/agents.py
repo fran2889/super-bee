@@ -39,6 +39,7 @@ from coder_bee.schemas import (
     ReviewResult,
     TaskReviewResult,
 )
+from coder_bee.state import TestEvidence
 from coder_bee.tools import (
     CommandPolicy,
     make_run_command_tool,
@@ -111,6 +112,7 @@ class AgentBackend(Protocol):
         diff: Callable[[], str],
         findings: Sequence[Finding] = (),
         prior_report: ImplementationReport | None = None,
+        verification_failure: TestEvidence | None = None,
     ) -> ImplementationReport: ...
 
     def review(
@@ -238,6 +240,7 @@ class DeepAgentBackend:
         diff: Callable[[], str],
         findings: Sequence[Finding] = (),
         prior_report: ImplementationReport | None = None,
+        verification_failure: TestEvidence | None = None,
     ) -> ImplementationReport:
         """Run implementation as an SDD controller over two isolated subagents.
 
@@ -246,12 +249,12 @@ class DeepAgentBackend:
         ``/ledger/`` outside the worktree. ``implement_base_sha`` is the commit
         the implement node recorded; the node builds ``diff`` from it, so this
         method carries the value through the interface rather than using it.
-        Blocking ``findings`` select fix mode; a prior report alone is context,
-        not a reason to relabel the pass as a fix.
+        Blocking ``findings`` or a ``verification_failure`` select fix mode; a
+        prior report alone is context, not a reason to relabel the pass as a fix.
         """
         if self.runner is None:
             raise AgentError("implement requires a command runner")
-        mode = "fix" if findings else "plan"
+        mode = "fix" if findings or verification_failure is not None else "plan"
         prompt = prompts.implement_prompt(
             ctx.issue,
             design,
@@ -260,6 +263,7 @@ class DeepAgentBackend:
             mode,
             findings,
             prior_report,
+            verification_failure=verification_failure,
             max_review_rounds=self.config.max_review_rounds,
             ledger_path=LEDGER_PROGRESS_PATH,
         )

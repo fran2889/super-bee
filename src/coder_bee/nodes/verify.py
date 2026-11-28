@@ -23,17 +23,19 @@ def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
     Verification has its own failure budget, separate from review findings.
     ``max_review_rounds=N`` allows N implementation attempts to fix a failing
     verify command; the N+1st failure is exhausted. The graph commits no work
-    from this node unless the command leaves the tracked tree dirty; in that
-    case the tracked changes are preserved in a graph-owned commit and the
-    command is re-run once, so the recorded ``verified_head`` describes the
-    tree the suite actually passed on.
+    from this node unless the command changes the tracked tree or moves HEAD; in
+    that case the changes are preserved in a graph-owned commit and the command
+    is re-run once, so the recorded ``verified_head`` describes the tree the
+    suite actually passed on.
     """
     number = state["issue"]["number"]
     expected_head = services.git.head()
     evidence = _run_verification(services, state)
 
-    if services.git.status_porcelain():
-        services.git.reset_soft(expected_head)
+    current_head = services.git.head()
+    if current_head != expected_head or services.git.status_porcelain():
+        if current_head != expected_head:
+            services.git.reset_soft(expected_head)
         services.git.commit_tracked(
             f"test: preserve changes from issue #{number}",
             author_name=services.config.git_name,
@@ -41,7 +43,7 @@ def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
         )
         settled = services.git.head()
         evidence = _run_verification(services, state)
-        if services.git.status_porcelain() or services.git.head() != settled:
+        if services.git.head() != settled or services.git.status_porcelain():
             return {
                 "test_evidence": evidence,
                 "verify_failures": _failure_count(state, evidence),

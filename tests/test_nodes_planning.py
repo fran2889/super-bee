@@ -411,6 +411,31 @@ def test_builder_check_blocking_question_routes_to_input(fakes, state):
     assert route_after_design_check({**state, **out}) == "request_input"
 
 
+def test_builder_check_blocking_pile_wins_over_a_mis_flagged_question(fakes, state):
+    fakes.agents.builder_check_result = BuilderCheckResult(
+        answered=[BuilderAnswer(question="Which DB?", answer="Postgres")],
+        minor_decisions=[
+            Decision(topic="Table name", chosen="oauth_state", rationale="Matches.")
+        ],
+        blocking_questions=[
+            Question(
+                question="Which tenant model?",
+                context="It changes the schema.",
+                options=["shared", "per-tenant"],
+                has_clear_best_candidate=True,
+            )
+        ],
+    )
+
+    out = check_design(fakes.services, state)
+
+    assert [q["question"] for q in out["open_questions"]] == [
+        "Which tenant model?"
+    ]
+    assert out["open_questions"][0]["has_clear_best_candidate"] is False
+    assert route_after_design_check({**state, **out}) == "request_input"
+
+
 def test_builder_check_prompt_wraps_the_pinned_prompt():
     prompt = prompts.builder_check_prompt(_issue(), Path("/w/design.md"))
     assert "builder-check-prompt" in prompt

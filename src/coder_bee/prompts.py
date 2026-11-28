@@ -23,6 +23,7 @@ from coder_bee.schemas import (
     Question,
     TaskEvidence,
 )
+from coder_bee.state import TestEvidence
 
 NOTHING = "(none)"
 
@@ -259,6 +260,7 @@ def implement_prompt(
     mode: str = "plan",
     findings: Sequence[Finding] = (),
     prior_report: ImplementationReport | None = None,
+    verification_failure: TestEvidence | None = None,
     *,
     max_review_rounds: int = 2,
     ledger_path: str = "/ledger/progress.md",
@@ -266,36 +268,56 @@ def implement_prompt(
     """Build the prompt for the SDD controller.
 
     The controller drives subagents and never edits code itself. ``mode`` is
-    ``plan`` for the initial pass and ``fix`` for a graph review round; in fix
-    mode the findings and the prior report are carried in so the same
-    controller can return a merged report.
+    ``plan`` for the initial pass and ``fix`` for a graph review round or a
+    failing verification run; in fix mode the findings, the failing evidence,
+    and the prior report are carried in so the same controller can return a
+    merged report.
     """
     if mode == "fix":
         mode_section = f"""## Fix mode
 
 The graph reviewed the implementation so far and returned the findings below.
+A failing canonical verification run, when there is one, is included too.
 
 ### Findings
 
 {_findings_section(findings)}
 
-### Prior report
+{_verification_failure_section(verification_failure)}### Prior report
 
 {_prior_report_section(prior_report)}
 
-Dispatch exactly one fresh implementer with these findings and the prior
-report. Do not dispatch a task reviewer; the graph's review is the re-review.
-Return a merged report: keep the prior task evidence, add the fix evidence, and
-record any rulings and deferred minors.
+Follow `/skills/receiving-code-review/SKILL.md`: verify each finding against the
+code before changing anything, push back with a technical reason when it is
+wrong, and write or update a failing test before each fix. Fix the failing suite
+when there is one. Keep the change scoped to the findings and the failing
+suite; do not redo completed tasks.
+
+Dispatch exactly one fresh implementer with these findings, any verification
+failure, and the prior report. Do not dispatch a task reviewer; the graph's
+review is the re-review. Return a merged report: keep the prior task evidence,
+add the fix evidence, and record any rulings and deferred minors.
 """
     else:
         mode_section = f"""## Plan mode
 
 Work through the plan one task at a time. Dispatch one implementer per plan task,
-then one `task-reviewer` once it reports: give the reviewer the task, the
-implementer's report, and the current diff. When the reviewer returns changes,
-dispatch a fresh implementer with its findings and the prior report. The
-per-task cap is `{max_review_rounds}` fix rounds.
+then one `task-reviewer` once it reports.
+
+### Dispatching `task-implementer`
+
+Send the implementer the task text from the plan, the relevant design excerpt,
+the plan's Interfaces and Global Constraints, the report path, and the
+no-subagents and no-commit rules.
+
+### Dispatching `task-reviewer`
+
+Send the reviewer the task brief, the implementer's report, the current
+`worktree_diff`, the plan's Global Constraints, and the `TaskReviewResult`
+contract.
+
+When the reviewer returns changes, dispatch a fresh implementer with its findings
+and the prior report. The per-task cap is `{max_review_rounds}` fix rounds.
 
 A task whose review still has a critical or major finding after
 `{max_review_rounds}` fix rounds is `blocked`; record why.
@@ -502,46 +524,6 @@ and a concrete suggested fix when one is obvious.
 """
 
 
-def fix_prompt(
-    issue: Issue,
-    findings: Sequence[Finding],
-    instructions: str = "",
-) -> str:
-    """Build the prompt for a review-fix round."""
-    return f"""# Fix review findings: {issue.title}
-
-You are the coder-bee fix agent. Follow
-`/skills/receiving-code-review/SKILL.md` and
-`/skills/test-driven-development/SKILL.md`.
-
-{_issue_section(issue)}
-
-## Findings to address
-
-{_findings_section(findings)}
-
-{_instructions_section(instructions)}
-
-## Rules
-
-- Verify each finding against the code before changing anything. Address every
-  critical and major finding; reject a finding only with a reason that holds up
-  against the code.
-- Write or update a failing test that exposes each real defect before fixing it.
-- Keep the change scoped to the findings; do not refactor unrelated code.
-- Work only inside the worktree. Do not commit, branch, push, label, or comment:
-  the harness owns git and GitHub.
-- Use the `run_command` tool for tests and builds. It runs one allowlisted
-  command without a shell; you cannot run `git` or `gh`.
-
-## What to return
-
-Return a concise report of how each finding was addressed or why it was
-rejected, the exact commands you ran with their results, and anything
-unfinished.
-"""
-
-
 def publish_prompt(
     issue: Issue,
     instructions: str = "",
@@ -742,10 +724,24 @@ def _findings_section(findings: Sequence[Finding]) -> str:
     return "\n\n".join(blocks)
 
 
+def _verification_failure_section(evidence: TestEvidence | None) -> str:
+    if evidence is None:
+        return ""
+    output = evidence.get("output", "").strip()
+    return f"""### Failing verification
+
+- Command: `{evidence.get("command", "")}`
+- Exit code: {evidence.get("returncode", "")}
+
+{_fenced(output or "(no output)")}
+
+"""
+
+
 def _review_report_section(report: ImplementationReport | None) -> str:
     if report is None:
         return """No implementation report was recorded for this change."""
-    return f"""### Summary
+    section = f"""### Summary
 
 {_text_or_none(report.summary, NOTHING)}
 
@@ -760,6 +756,14 @@ def _review_report_section(report: ImplementationReport | None) -> str:
 ### Deferred minors
 
 {_findings_section(report.deferred_minors)}"""
+    unfinished = report.unfinished.strip()
+    if unfinished:
+        section += f"""
+
+### Unfinished work
+
+{unfinished}"""
+    return section
 
 
 def _task_evidence_section(tasks: Sequence[TaskEvidence]) -> str:
@@ -772,6 +776,14 @@ def _task_evidence_section(tasks: Sequence[TaskEvidence]) -> str:
         if task.status == "blocked" and reason:
             line += f": {reason}"
         lines.append(line)
+        for command in task.commands:
+            lines.append(
+                f"  - Command: `{command.command}` — exit code {command.returncode}"
+            )
+        if task.files:
+            lines.append(
+                "  - Files: " + ", ".join(f"`{path}`" for path in task.files)
+            )
     return "\n".join(lines)
 
 

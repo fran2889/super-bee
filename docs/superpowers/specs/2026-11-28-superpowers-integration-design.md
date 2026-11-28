@@ -146,8 +146,8 @@ Two frictions motivated the change:
     the implementer report, the cumulative diff, and the global constraints. It
     returns spec compliance, quality verdict, findings, and declined-to-judge
     lines.
-- Controller tools: filesystem, `run_command`, a read-only `worktree_diff` tool,
-  and a writable `/ledger/` mount outside the worktree for `progress.md`.
+- Controller tools: filesystem access and a read-only `worktree_diff` tool, plus
+  a writable `/ledger/` mount outside the worktree for `progress.md`.
 - `worktree_diff` returns the working-tree diff from the commit the implement
   node started on (`implement_base_sha`, recorded by the node), plus untracked
   files. `Git.diff` is `git diff <base>...HEAD` and would miss uncommitted
@@ -189,8 +189,8 @@ Two frictions motivated the change:
 
 - The `verify` node remains the canonical gate. It runs the resolved suite on
   the branch.
-- If the command changes the tracked tree, the node commits the changes and
-  re-runs once on the settled tree; a second change fails the run.
+- If the command changes the tracked tree or moves HEAD, the node commits the
+  changes and re-runs once on the settled tree; a second change fails the run.
 - On a green, settled run it records `verified_head` (the HEAD the suite passed
   on) and keeps the existing fix-round budget.
 - The node attaches the controller's per-task evidence to state for the review
@@ -213,15 +213,18 @@ Two frictions motivated the change:
   the evidence comment as "Reviewer declined to judge — human decision." This is
   the deferred-approval adaptation; nothing is dropped silently.
 - The fix prompt keeps `receiving-code-review`: verify each finding, push back
-  with a reason, test each fix.
+  with a reason, test each fix, and fix the failing suite without redoing
+  completed tasks. A verification failure re-enters `implement` in fix mode with
+  the failing command and output tail.
 
 ### Publication
 
 - `publish` asserts `git.head() == verified_head` before pushing; a mismatch
   fails with "tree changed after verification."
 - The evidence comment gains per-task test evidence, implementation rulings,
-  deferred minors, and the reviewer's declined-to-judge lines, alongside the
-  existing verification output, review summary, and decision table.
+  deferred minors, unfinished work, and the reviewer's declined-to-judge lines,
+  alongside the existing verification output, review summary, and decision
+  table.
 - The publish agent remains read-only on the worktree and does not re-run the
   suite.
 - The worktree is still removed after publication. This is the documented
@@ -240,8 +243,8 @@ Two frictions motivated the change:
 - `ResolvedConfig` records whether `allowed_commands` was explicitly configured;
   the resolved value alone cannot tell, because `GlobalConfig` defaults to the
   built-in list.
-- An explicit `allowed_commands` list wins. The canonical verify command's first
-  token is still added as today.
+- An explicit `allowed_commands` list wins. The canonical verify command is always
+  added as a whole command prefix, so nothing wider is permitted.
 - When the list was not explicit, the run uses the detected families' curated
   prefixes:
   - Python: `uv run`, `pytest`, `python -m pytest`, `ruff`, `mypy`.

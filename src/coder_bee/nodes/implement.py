@@ -13,7 +13,7 @@ from coder_bee.nodes._common import (
 )
 from coder_bee.schemas import ImplementationReport, TaskEvidence
 from coder_bee.services import Services
-from coder_bee.state import GraphState
+from coder_bee.state import GraphState, TestEvidence
 
 
 def implement_issue(services: Services, state: GraphState) -> dict[str, Any]:
@@ -21,6 +21,7 @@ def implement_issue(services: Services, state: GraphState) -> dict[str, Any]:
     number = state["issue"]["number"]
     findings = blocking_findings(review_from_state(state))
     prior_report = _prior_report(state)
+    verification_failure = _verification_failure(state)
     implement_base = services.git.head()
     report = services.agents.implement(
         agent_context(services, state),
@@ -30,11 +31,12 @@ def implement_issue(services: Services, state: GraphState) -> dict[str, Any]:
         diff=lambda: services.git.worktree_diff(implement_base),
         findings=findings,
         prior_report=prior_report,
+        verification_failure=verification_failure,
     )
     problems = validate_report(report)
     if problems:
         return {"error": f"implement: invalid report: {'; '.join(problems)}"}
-    if findings:
+    if findings or verification_failure is not None:
         message = f"fix: address review findings for issue #{number}"
     else:
         message = f"feat: implement issue #{number}"
@@ -87,6 +89,13 @@ def _has_command_evidence(task: TaskEvidence) -> bool:
 def _prior_report(state: GraphState) -> ImplementationReport | None:
     report = state.get("implementation_report")
     return ImplementationReport.model_validate(report) if report else None
+
+
+def _verification_failure(state: GraphState) -> TestEvidence | None:
+    evidence = state.get("test_evidence")
+    if evidence and evidence.get("returncode") != 0:
+        return evidence
+    return None
 
 
 def _merge_rulings(

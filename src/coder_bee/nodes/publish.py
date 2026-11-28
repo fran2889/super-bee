@@ -123,6 +123,9 @@ def _evidence_comment(state: GraphState) -> str | None:
     if report is not None and report.tasks:
         sections.append(_task_verification_section(report.tasks))
 
+    if report is not None and report.unfinished.strip():
+        sections.append(_unfinished_section(report.unfinished))
+
     review = review_from_state(state)
     if review is not None:
         block = [
@@ -222,6 +225,14 @@ def _task_verification_section(tasks: list[TaskEvidence]) -> str:
         if task.notes:
             lines.append(f"  - Notes: {_single_line(task.notes)}")
     return "\n".join(lines)
+
+
+def _unfinished_section(unfinished: str) -> str:
+    return f"""## Unfinished work
+
+The implementation report records work left undone:
+
+{unfinished.strip()}"""
 
 
 def _deferred_minors_section(minors: list[Finding]) -> str:

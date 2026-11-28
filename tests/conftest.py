@@ -459,6 +459,7 @@ class FakeAgents:
         diff,
         findings=(),
         prior_report: ImplementationReport | None = None,
+        verification_failure=None,
     ) -> ImplementationReport:
         if self.implement_error is not None:
             raise self.implement_error
@@ -473,6 +474,7 @@ class FakeAgents:
                 "diff_output": diff(),
                 "findings": list(findings),
                 "prior_report": prior_report,
+                "verification_failure": verification_failure,
             }
         )
         return self.implementation_report

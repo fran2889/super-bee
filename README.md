@@ -145,8 +145,9 @@ shell syntax, are rejected.
 2. Otherwise, the detected stack families' curated prefixes replace the
    built-in defaults; several families union their prefixes.
 3. A repository with no detected family falls back to the built-in defaults.
-4. In every case, the canonical verify command's first argv token is permitted,
-   so the gate the graph must run is never denied.
+4. In every case, the canonical verify command is added as a whole command
+   prefix, so the gate the graph must run is never denied and nothing wider
+   (for example `mvn deploy` from a `mvn test` gate) is permitted.
 
 Family detection reads repo markers and the verify command's first token:
 
@@ -373,7 +374,12 @@ dedicated tool. The `task-implementer` gets a filesystem backend rooted at the
 worktree plus one allowlisted command tool; neither subagent has `git` or `gh`
 access. The graph validates the report before committing: every task needs a
 title and a status, every `done` task needs command evidence with an integer
-return code, and a `blocked` task fails the phase. The vendored `/skills/` route
+return code, and a `blocked` task fails the phase. A blocking review finding or
+a failing verification run re-enters `implement` in fix mode: one fresh
+implementer gets the findings or the failing command and output tail, plus the
+prior report, following `receiving-code-review` to verify each finding, push back
+with a technical reason when it is wrong, and write or update a failing test
+before each fix. Completed tasks are not redone. The vendored `/skills/` route
 is mounted read-only with a Deep Agents filesystem permission, so no agent
 phase can edit it. All git history and GitHub writes belong to the graph.
 
@@ -407,8 +413,11 @@ are graded by their effect on a reasonable user.
 
 Every judgment call made without the user is recorded and listed in a PR
 comment. The comment has sections for the canonical verification output,
-per-task verification evidence, review findings, deferred minors, reviewer
-declined-to-judge lines, and the decision table. The branch is only ever pushed
+per-task verification evidence, unfinished work, review findings, deferred
+minors, reviewer declined-to-judge lines, and the decision table. When the
+implementation report records work left undone, the comment lists it under
+`## Unfinished work`; the graph does not fail the run for it, so it stays
+visible to the PR reviewer. The branch is only ever pushed
 with `git push -u origin <branch>`; coder-bee never force-pushes or deletes a
 remote branch.
 

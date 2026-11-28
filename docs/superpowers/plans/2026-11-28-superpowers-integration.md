@@ -21,7 +21,7 @@
 - Plan path: `docs/superpowers/plans/YYYY-MM-DD-<slug>-plan.md`.
 - Vendored skills stay untouched; no new skill is vendored.
 - The canonical verify command is never chosen by the model.
-- An explicit `allowed_commands` list always wins. When it is not explicit, detected families replace the built-in defaults; when no family is detected, the defaults apply. The canonical verify command's first token is always permitted.
+- An explicit `allowed_commands` list always wins. When it is not explicit, detected families replace the built-in defaults; when no family is detected, the defaults apply. The canonical verify command is always permitted as a whole command prefix.
 
 ## Review Focus
 
@@ -247,11 +247,11 @@ def test_no_family_falls_back_to_the_defaults():
     )
 
 
-def test_verify_first_token_is_appended_when_not_covered():
+def test_verify_command_is_appended_whole_when_not_covered():
     config = _resolved(("pytest",), explicit=True)
     assert resolve_allowed_commands(
         config, frozenset(), ("tool", "--check")
-    ) == ("pytest", "tool")
+    ) == ("pytest", "tool --check")
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**

@@ -297,6 +297,32 @@ def test_verify_fails_when_the_second_run_still_dirties_the_tree(fakes, state):
     assert out["verified_head"] == ""
 
 
+def test_verify_preserves_changes_from_a_moved_head(fakes, state):
+    fakes.git.queue_heads(
+        ["expected-sha", "moved-sha", "graph-sha", "graph-sha", "graph-sha"]
+    )
+    fakes.runner.queue_returncodes([0, 0])
+
+    out = verify_issue(fakes.services, state)
+
+    assert fakes.git.resets == ["expected-sha"]
+    assert fakes.git.tracked_commits == ["test: preserve changes from issue #7"]
+    assert len(fakes.runner.calls) == 2
+    assert out["error"] is None
+    assert out["verified_head"] == "graph-sha"
+
+
+def test_verify_fails_when_the_second_run_moves_the_head_again(fakes, state):
+    fakes.git.queue_heads(
+        ["expected-sha", "moved-sha", "graph-sha", "moved-again"]
+    )
+
+    out = verify_issue(fakes.services, state)
+
+    assert "keeps changing the tree" in out["error"]
+    assert out["verified_head"] == ""
+
+
 def test_implement_commits_and_passes_review_findings(fakes, state):
     finding = Finding(
         severity="major",
@@ -393,6 +419,29 @@ def test_implement_fix_mode_passes_findings_and_the_prior_report(fakes, state):
     assert call["findings"][0].title == "Bug"
     assert call["prior_report"].summary == "first"
     assert fakes.git.commits == ["fix: address review findings for issue #7"]
+
+
+def test_implement_passes_a_verification_failure_and_commits_a_fix(fakes, state):
+    state["test_evidence"] = {
+        "command": "pytest -q",
+        "returncode": 1,
+        "output": "FAILED tests/test_db.py::test_x",
+    }
+
+    implement_issue(fakes.services, state)
+
+    call = fakes.agents.implement_calls[-1]
+    assert call["findings"] == []
+    assert call["verification_failure"]["command"] == "pytest -q"
+    assert call["verification_failure"]["returncode"] == 1
+    assert fakes.git.commits == ["fix: address review findings for issue #7"]
+
+
+def test_implement_omits_a_green_verification_failure(fakes, state):
+    implement_issue(fakes.services, state)
+
+    assert fakes.agents.implement_calls[-1]["verification_failure"] is None
+    assert fakes.git.commits == ["feat: implement issue #7"]
 
 
 def test_implement_deduplicates_rulings_already_in_the_decision_log(fakes, state):
@@ -741,6 +790,21 @@ def test_evidence_comment_lists_task_verification(fakes, state):
     assert "pytest tests/test_db.py -q" in comment
 
 
+def test_evidence_comment_lists_unfinished_work(fakes, state):
+    register_worktree(fakes, state)
+    state["implementation_report"] = ImplementationReport(
+        tasks=[TaskEvidence(title="Add the table", status="done",
+                            commands=[CommandEvidence(command="pytest -q", returncode=0)])],
+        unfinished="The migration is not wired into CI.",
+    ).model_dump()
+
+    publish_issue(fakes.services, state)
+
+    comment = fakes.github.pr_comments[-1]
+    assert "## Unfinished work" in comment
+    assert "The migration is not wired into CI." in comment
+
+
 def test_evidence_comment_lists_deferred_minors_and_declined_lines(fakes, state):
     register_worktree(fakes, state)
     state["implementation_report"] = ImplementationReport(
@@ -770,6 +834,7 @@ def test_publish_omits_empty_task_and_deferral_sections(fakes, state):
     assert "## Task verification" not in comment
     assert "## Deferred minors" not in comment
     assert "## Reviewer declined to judge" not in comment
+    assert "## Unfinished work" not in comment
 
 
 def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
