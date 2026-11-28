@@ -13,8 +13,10 @@ from coder_bee.schemas import (
     BuilderCheckResult,
     Decision,
     Finding,
+    ImplementationReport,
     Question,
     ReviewResult,
+    TaskEvidence,
 )
 from coder_bee.state import initial_state
 
@@ -160,6 +162,45 @@ def test_blocking_builder_check_reaches_request_input(fakes):
     assert fakes.github.created_prs == []
     assert "Which tenant model?" in fakes.github.issue_comments[-1].body
     assert "docs: address builder check for issue #7" not in fakes.git.commits
+
+
+def test_clean_builder_check_reaches_publish(fakes):
+    settled(fakes)
+    result = run_graph(fakes)
+    assert result["outcome"] == "pr"
+    assert fakes.agents.builder_check_calls  # the node ran
+
+
+def test_blocking_builder_check_reaches_needs_input(fakes):
+    settled(fakes)
+    fakes.agents.builder_check_result = BuilderCheckResult(
+        blocking_questions=[
+            Question(
+                question="Which tenant model?",
+                context="Schema changes.",
+                options=["shared", "per-tenant"],
+                has_clear_best_candidate=False,
+            )
+        ]
+    )
+    result = run_graph(fakes)
+    assert result["outcome"] == "needs_input"
+    assert fakes.github.created_prs == []
+    assert fakes.github.needs_input == [7]
+
+
+def test_blocked_task_report_fails_without_a_pr(fakes):
+    settled(fakes)
+    fakes.agents.implementation_report = ImplementationReport(
+        tasks=[
+            TaskEvidence(title="Add the table", status="blocked", reason="Ambiguous")
+        ]
+    )
+    result = run_graph(fakes)
+    assert result["outcome"] == "failed"
+    assert fakes.github.created_prs == []
+    assert [m for m in fakes.git.commits if not m.startswith("docs:")] == []
+    assert fakes.git.pushes == []
 
 
 def test_builder_check_exception_routes_to_fail_issue(fakes):
