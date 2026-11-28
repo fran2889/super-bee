@@ -74,6 +74,11 @@ _DETECTION_FILES = (
     "Cargo.toml",
     "go.mod",
     "Makefile",
+    "gradlew",
+    "build.gradle",
+    "build.gradle.kts",
+    "mvnw",
+    "pom.xml",
 )
 
 

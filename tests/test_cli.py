@@ -1007,3 +1007,25 @@ def test_dry_run_allowlist_comes_from_detected_families(monkeypatch, tmp_path):
     assert resolution.verify.command == "cargo test --quiet"
     assert "cargo clippy" in resolution.config.allowed_commands
     assert "uv sync" not in resolution.config.allowed_commands
+
+
+def test_jvm_marker_survives_a_non_jvm_verify_command(monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "pyproject.toml").unlink()
+    (repo / "uv.lock").unlink()
+    (repo / "gradlew").write_text("#!/bin/sh\n")
+    (repo / "Makefile").write_text("test:\n\t./gradlew test\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "jvm")
+    git(repo, "push", "origin", "main")
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo, "verify_command: make test\n")
+    args = cli._parser().parse_args(
+        [ISSUE_URL, "--config", str(repo_config), "--dry-run"]
+    )
+
+    resolution = cli._resolve(args, cli.parse_target(ISSUE_URL))
+
+    assert resolution.verify.command == "make test"
+    assert "make" in resolution.config.allowed_commands
+    assert "./gradlew test" in resolution.config.allowed_commands
