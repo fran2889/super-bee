@@ -303,6 +303,27 @@ class Git:
         """
         return self._commit(("add", "-u"), message, author_name, author_email)
 
+    def commit_file(
+        self,
+        path: Path,
+        message: str,
+        *,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> str | None:
+        """Commit exactly one file and leave every other change alone.
+
+        ``path`` must live inside the current worktree, so an agent-written
+        stray file cannot ride into the graph-owned commit.
+        """
+        try:
+            relative = Path(path).resolve().relative_to(self._cwd().resolve())
+        except ValueError as exc:
+            raise GitError(f"{path} is outside the worktree {self._cwd()}") from exc
+        return self._commit(
+            ("add", "--", relative.as_posix()), message, author_name, author_email
+        )
+
     def _commit(
         self,
         add_args: tuple[str, ...],

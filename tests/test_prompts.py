@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from coder_bee import prompts
 from coder_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
 from coder_bee.prompts import (
@@ -141,14 +143,31 @@ def test_prompts_render_empty_sections():
 
 
 def test_design_prompt_includes_issue_and_brainstorm():
-    prompt = design_prompt(_issue(), _brainstorm(), "PROJECT RULES")
+    prompt = design_prompt(_issue(), _brainstorm(), Path("/w/design.md"), "PROJECT RULES")
     assert "Add Postgres support" in prompt
     assert "Store widgets durably." in prompt
     assert "Add a repository layer over Postgres." in prompt
     assert "Postgres" in prompt
     assert "PROJECT RULES" in prompt
     assert "/skills/brainstorming/SKILL.md" in prompt
-    assert "Return only the complete design document" in prompt
+    assert "/w/design.md" in prompt
+
+
+def test_design_prompt_gives_the_path_and_the_no_human_override():
+    prompt = prompts.design_prompt(_issue(), _brainstorm(), Path("/w/design.md"))
+    assert "/w/design.md" in prompt
+    assert "write" in prompt.lower()
+    assert "pull request" in prompt.lower()
+
+
+def test_design_prompt_carries_a_previous_error():
+    prompt = design_prompt(
+        _issue(),
+        _brainstorm(),
+        Path("/w/design.md"),
+        previous_error="the design file is missing or empty",
+    )
+    assert "the design file is missing or empty" in prompt
 
 
 def test_design_prompt_lists_open_questions_as_settled_by_recommendation():
@@ -165,18 +184,28 @@ def test_design_prompt_lists_open_questions_as_settled_by_recommendation():
             ]
         }
     )
-    prompt = design_prompt(_issue(), brainstorm, "")
+    prompt = design_prompt(_issue(), brainstorm, Path("/w/design.md"), "")
     assert "Which ORM?" in prompt
     assert "SQLAlchemy" in prompt
 
 
 def test_plan_prompt_includes_design_document():
-    prompt = plan_prompt(_issue(), _brainstorm(), "DESIGN BODY", "PROJECT RULES")
+    prompt = plan_prompt(
+        _issue(), _brainstorm(), "DESIGN BODY", Path("/w/plan.md"), "PROJECT RULES"
+    )
     assert "DESIGN BODY" in prompt
     assert "Store widgets durably." in prompt
     assert "PROJECT RULES" in prompt
     assert "/skills/writing-plans/SKILL.md" in prompt
-    assert "Return only the complete plan document" in prompt
+    assert "/w/plan.md" in prompt
+
+
+def test_plan_prompt_preselects_the_execution_method():
+    prompt = plan_prompt(_issue(), _brainstorm(), "DESIGN BODY", Path("/w/plan.md"))
+
+    assert "subagent-driven" in prompt
+    assert "pull request is the review" in prompt
+    assert "Do not write any\nother file." in prompt
 
 
 def test_implement_prompt_includes_design_plan_and_rules():

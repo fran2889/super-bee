@@ -136,18 +136,15 @@ def test_name_uses_structured_output_and_denies_writes(monkeypatch, tmp_path):
     assert "already exists" in prompt
 
 
-def test_design_returns_last_message_over_worktree_and_skill_roots(
-    monkeypatch, tmp_path
-):
+def test_design_lets_the_agent_write_the_document(monkeypatch, tmp_path):
     seen = {}
     skills_dir = tmp_path / "skills"
+    path = tmp_path / "docs" / "specs" / "design.md"
 
     class FakeAgent:
         def invoke(self, payload):
             seen["payload"] = payload
-            return {
-                "messages": [AIMessage(content="draft"), AIMessage(content="# Design")]
-            }
+            return {"messages": [AIMessage(content="wrote the design")]}
 
     def fake_create(**kw):
         seen.update(kw)
@@ -159,14 +156,40 @@ def test_design_returns_last_message_over_worktree_and_skill_roots(
     backend = agents.DeepAgentBackend(
         cfg(tmp_path), skills_dir=skills_dir, runner=None, session_id="s"
     )
-    out = backend.design(ctx(tmp_path), brainstorm_result())
+    out = backend.design(
+        ctx(tmp_path), brainstorm_result(), path, "the design file is missing"
+    )
 
-    assert out == "# Design"
+    assert out is None
     assert seen["skills"] == ["/skills/"]
     assert seen["backend"].default.cwd == tmp_path.resolve()
     assert seen["backend"].routes["/skills/"].cwd == skills_dir.resolve()
+    assert [
+        (p.mode, tuple(p.operations), tuple(p.paths)) for p in seen["permissions"]
+    ] == [
+        ("allow", ("write",), ("/docs/specs/design.md",)),
+        ("deny", ("write",), ("/skills/**",)),
+        ("deny", ("write",), ("/**",)),
+    ]
     prompt = seen["payload"]["messages"][-1]["content"]
     assert "# Design: Add widgets" in prompt
+    assert str(path) in prompt
+    assert "the design file is missing" in prompt
+
+
+def test_design_rejects_a_path_outside_the_worktree(monkeypatch, tmp_path):
+    def no_agent(**kw):
+        raise AssertionError("an out-of-worktree path must not build an agent")
+
+    monkeypatch.setattr(agents, "create_deep_agent", no_agent)
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    with pytest.raises(agents.AgentError, match="outside the worktree"):
+        backend.design(
+            ctx(tmp_path), brainstorm_result(), tmp_path.parent / "design.md"
+        )
 
 
 def test_skills_are_read_only_for_every_agent_phase(monkeypatch, tmp_path):
@@ -192,7 +215,7 @@ def test_skills_are_read_only_for_every_agent_phase(monkeypatch, tmp_path):
     backend = agents.DeepAgentBackend(
         cfg(tmp_path), skills_dir=skills_dir, runner=None, session_id="s"
     )
-    backend.design(ctx(worktree), brainstorm_result())
+    backend.design(ctx(worktree), brainstorm_result(), worktree / "design.md")
 
     permissions = seen["permissions"]
     assert any(
@@ -224,13 +247,14 @@ def test_skills_are_read_only_for_every_agent_phase(monkeypatch, tmp_path):
     assert skill_file.read_text() == original
 
 
-def test_plan_returns_last_message_text(monkeypatch, tmp_path):
+def test_plan_lets_the_agent_write_the_document(monkeypatch, tmp_path):
     seen = {}
+    path = tmp_path / "docs" / "plans" / "plan.md"
 
     class FakeAgent:
         def invoke(self, payload):
             seen["payload"] = payload
-            return {"messages": [AIMessage(content="# Plan")]}
+            return {"messages": [AIMessage(content="wrote the plan")]}
 
     def fake_create(**kw):
         seen.update(kw)
@@ -242,12 +266,20 @@ def test_plan_returns_last_message_text(monkeypatch, tmp_path):
     backend = agents.DeepAgentBackend(
         cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
     )
-    out = backend.plan(ctx(tmp_path), brainstorm_result(), "# Design")
+    out = backend.plan(ctx(tmp_path), brainstorm_result(), "# Design", path)
 
-    assert out == "# Plan"
+    assert out is None
+    assert [
+        (p.mode, tuple(p.operations), tuple(p.paths)) for p in seen["permissions"]
+    ] == [
+        ("allow", ("write",), ("/docs/plans/plan.md",)),
+        ("deny", ("write",), ("/skills/**",)),
+        ("deny", ("write",), ("/**",)),
+    ]
     prompt = seen["payload"]["messages"][-1]["content"]
     assert "writing-plans" in prompt
     assert "# Design" in prompt
+    assert str(path) in prompt
 
 
 def test_implement_adds_run_command_tool(monkeypatch, tmp_path):

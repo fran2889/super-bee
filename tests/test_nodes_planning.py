@@ -275,45 +275,90 @@ def test_brainstorm_forwards_issue_discussion_comments(fakes, state):
     assert [comment.body for comment in ctx.issue.comments] == bodies
 
 
-def test_design_and_plan_write_and_commit(fakes, state):
+def test_design_agent_writes_the_file_and_the_graph_commits_it(fakes, state):
     out = write_design(fakes.services, state)
-    state.update(out)
-    design_path = Path(state["design_path"])
+    assert Path(out["design_path"]).read_text() == fakes.agents.design_document
+    assert fakes.git.commits == ["docs: add design for issue #7"]
+    assert fakes.agents.design_paths[-1] == Path(out["design_path"])
+    assert fakes.git.file_commits == [
+        (Path(out["design_path"]), "docs: add design for issue #7")
+    ]
 
+
+def test_design_retries_once_when_the_agent_writes_nothing(fakes, state):
+    fakes.agents.design_writes_file = False
+    with pytest.raises(Exception, match="design"):
+        write_design(fakes.services, state)
+    assert len(fakes.agents.design_calls) == 2
+
+
+def test_design_retry_carries_the_corrective_error_and_commits_nothing(fakes, state):
+    fakes.agents.design_writes_file = False
+    with pytest.raises(Exception, match="design"):
+        write_design(fakes.services, state)
+    first, second = fakes.agents.design_calls
+    assert first[-1] == ""
+    assert "missing or empty" in second[-1]
+    assert fakes.git.commits == []
+
+
+def test_design_treats_an_empty_document_as_missing(fakes, state):
+    fakes.agents.design_document = "   \n"
+    with pytest.raises(Exception, match="design"):
+        write_design(fakes.services, state)
+    assert len(fakes.agents.design_calls) == 2
+
+
+def test_plan_agent_writes_the_file_and_reads_the_design(fakes, state):
+    state.update(write_design(fakes.services, state))
+    out = write_plan(fakes.services, state)
+    assert Path(out["plan_path"]).read_text() == fakes.agents.plan_document
+    assert fakes.agents.calls[-1][-1] == Path(state["design_path"]).read_text()
+    assert fakes.git.file_commits[-1] == (
+        Path(out["plan_path"]),
+        "docs: add plan for issue #7",
+    )
+
+
+def test_plan_retries_once_when_the_agent_writes_nothing(fakes, state):
+    state.update(write_design(fakes.services, state))
+    fakes.agents.plan_writes_file = False
+    with pytest.raises(Exception, match="plan"):
+        write_plan(fakes.services, state)
+    assert len(fakes.agents.plan_calls) == 2
+
+
+def test_plan_retry_carries_the_corrective_error_and_commits_nothing(fakes, state):
+    state.update(write_design(fakes.services, state))
+    fakes.git.commits.clear()
+    fakes.agents.plan_writes_file = False
+    with pytest.raises(Exception, match="plan"):
+        write_plan(fakes.services, state)
+    first, second = fakes.agents.plan_calls
+    assert first[-1] == ""
+    assert "missing or empty" in second[-1]
+    assert fakes.git.commits == []
+
+
+def test_document_paths_follow_the_skill_layout(fakes, state):
     day = datetime.now(UTC).date().isoformat()
-    assert design_path == (
-        Path(state["worktree_path"])
+    worktree = Path(state["worktree_path"])
+
+    design = Path(write_design(fakes.services, state)["design_path"])
+    state.update(write_plan(fakes.services, state))
+    plan = Path(state["plan_path"])
+
+    assert design == (
+        worktree
         / "docs"
         / "superpowers"
         / "specs"
         / f"{day}-fix-oauth-redirect-callback-design.md"
     )
-    assert design_path.read_text() == fakes.agents.design_document
-    assert fakes.git.commits == ["docs: add design for issue #7"]
-
-    out = write_plan(fakes.services, state)
-    state.update(out)
-    plan_path = Path(state["plan_path"])
-
-    assert plan_path == (
-        Path(state["worktree_path"])
+    assert plan == (
+        worktree
         / "docs"
         / "superpowers"
         / "plans"
         / f"{day}-fix-oauth-redirect-callback-plan.md"
     )
-    assert plan_path.read_text() == fakes.agents.plan_document
-    assert fakes.git.commits == [
-        "docs: add design for issue #7",
-        "docs: add plan for issue #7",
-    ]
-
-
-def test_write_plan_passes_the_written_design_to_the_agent(fakes, state):
-    state.update(write_design(fakes.services, state))
-
-    written_design = Path(state["design_path"]).read_text()
-    write_plan(fakes.services, state)
-
-    _, _, _, design = fakes.agents.calls[-1]
-    assert design == written_design

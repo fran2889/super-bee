@@ -35,6 +35,9 @@ SKILLS_PATH = "/skills/"
 SKILLS_READ_ONLY = (
     FilesystemPermission(operations=["write"], paths=[f"{SKILLS_PATH}**"], mode="deny"),
 )
+WORKTREE_READ_ONLY = FilesystemPermission(
+    operations=["write"], paths=["/**"], mode="deny"
+)
 
 
 class AgentError(CoderBeeError):
@@ -61,11 +64,22 @@ class AgentBackend(Protocol):
 
     def brainstorm(self, ctx: AgentContext) -> BrainstormResult: ...
 
-    def design(self, ctx: AgentContext, brainstorm: BrainstormResult) -> str: ...
+    def design(
+        self,
+        ctx: AgentContext,
+        brainstorm: BrainstormResult,
+        path: Path,
+        previous_error: str = "",
+    ) -> None: ...
 
     def plan(
-        self, ctx: AgentContext, brainstorm: BrainstormResult, design: str
-    ) -> str: ...
+        self,
+        ctx: AgentContext,
+        brainstorm: BrainstormResult,
+        design: str,
+        path: Path,
+        previous_error: str = "",
+    ) -> None: ...
 
     def implement(
         self,
@@ -136,13 +150,30 @@ class DeepAgentBackend:
             raise AgentError("brainstorm agent returned no structured response")
         return structured
 
-    def design(self, ctx: AgentContext, brainstorm: BrainstormResult) -> str:
-        prompt = prompts.design_prompt(ctx.issue, brainstorm, ctx.instructions)
-        return _last_text(self._invoke(self._agent(ctx), prompt))
+    def design(
+        self,
+        ctx: AgentContext,
+        brainstorm: BrainstormResult,
+        path: Path,
+        previous_error: str = "",
+    ) -> None:
+        prompt = prompts.design_prompt(
+            ctx.issue, brainstorm, path, ctx.instructions, previous_error
+        )
+        self._invoke(self._agent(ctx, writable_path=path), prompt)
 
-    def plan(self, ctx: AgentContext, brainstorm: BrainstormResult, design: str) -> str:
-        prompt = prompts.plan_prompt(ctx.issue, brainstorm, design, ctx.instructions)
-        return _last_text(self._invoke(self._agent(ctx), prompt))
+    def plan(
+        self,
+        ctx: AgentContext,
+        brainstorm: BrainstormResult,
+        design: str,
+        path: Path,
+        previous_error: str = "",
+    ) -> None:
+        prompt = prompts.plan_prompt(
+            ctx.issue, brainstorm, design, path, ctx.instructions, previous_error
+        )
+        self._invoke(self._agent(ctx, writable_path=path), prompt)
 
     def implement(
         self,
@@ -213,12 +244,25 @@ class DeepAgentBackend:
         response_format: type[Any] | None = None,
         tools: Sequence[Any] | None = None,
         read_only_worktree: bool = False,
+        writable_path: Path | None = None,
     ) -> Any:
         permissions = list(SKILLS_READ_ONLY)
-        if read_only_worktree:
-            permissions.append(
-                FilesystemPermission(operations=["write"], paths=["/**"], mode="deny")
+        if writable_path is not None:
+            try:
+                relative = "/" + writable_path.relative_to(ctx.worktree).as_posix()
+            except ValueError as exc:
+                raise AgentError(
+                    f"{writable_path} is outside the worktree {ctx.worktree}"
+                ) from exc
+            permissions.insert(
+                0,
+                FilesystemPermission(
+                    operations=["write"], paths=[relative], mode="allow"
+                ),
             )
+            permissions.append(WORKTREE_READ_ONLY)
+        if read_only_worktree:
+            permissions.append(WORKTREE_READ_ONLY)
         kwargs: dict[str, Any] = {
             "model": self._chat_model(self.config.model),
             "backend": self._backend(ctx.worktree),

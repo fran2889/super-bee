@@ -267,6 +267,60 @@ def test_commit_tracked_leaves_untracked_files_alone(tmp_path):
     assert git(repo, "show", "--name-only", "--format=", sha) == "a.txt"
 
 
+def test_commit_file_commits_only_the_named_path(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    target = repo / "docs" / "design.md"
+    target.parent.mkdir()
+    target.write_text("design")
+    (repo / "a.txt").write_text("changed")
+    (repo / "stray.txt").write_text("stray")
+
+    sha = g.commit_file(target, "docs: add design")
+
+    assert sha is not None
+    assert git(repo, "show", "--name-only", "--format=", sha) == "docs/design.md"
+    assert git(repo, "status", "--porcelain").splitlines() == [
+        "M a.txt",
+        "?? stray.txt",
+    ]
+
+
+def test_commit_file_returns_none_for_an_unchanged_file(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+
+    assert g.commit_file(repo / "a.txt", "docs: no change") is None
+    assert git(repo, "log", "--format=%s") == "init"
+
+
+def test_commit_file_uses_explicit_identity(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    target = repo / "design.md"
+    target.write_text("design")
+
+    g.commit_file(
+        target,
+        "docs: design",
+        author_name="Coder Bee",
+        author_email="coder-bee@example.com",
+    )
+
+    assert git(repo, "log", "-1", "--format=%an <%ae>") == (
+        "Coder Bee <coder-bee@example.com>"
+    )
+
+
+def test_commit_file_rejects_a_path_outside_the_worktree(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    outside = tmp_path / "outside.md"
+    outside.write_text("design")
+
+    with pytest.raises(GitError, match="outside the worktree"):
+        Git(repo, SubprocessRunner()).commit_file(outside, "docs: outside")
+
+
 def test_diff_is_base_to_head(tmp_path):
     repo = make_repo(tmp_path / "repo")
     g = Git(repo, SubprocessRunner())

@@ -43,6 +43,13 @@ DISCUSSION_BODY = "The callback fails only in production."
 BASE_SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
+def write_document(path: Path, text: str) -> None:
+    """Materialize a document as the real agent backend would."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
 class FakeGitHub:
     """A GitHub double for one issue, recording label and comment effects."""
 
@@ -173,6 +180,7 @@ class FakeGit:
         self.repo_dir = repo_dir
         self.commits: list[str] = []
         self.tracked_commits: list[str] = []
+        self.file_commits: list[tuple[Path, str]] = []
         self.pushes: list[str] = []
         self.resets: list[str] = []
         self.removed: list[Path] = []
@@ -283,6 +291,18 @@ class FakeGit:
         self.tracked_commits.append(message)
         return f"tracked-commit-{len(self.tracked_commits)}"
 
+    def commit_file(
+        self,
+        path: Path,
+        message: str,
+        *,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> str | None:
+        self.file_commits.append((Path(path), message))
+        self.commits.append(message)
+        return f"commit-{len(self.commits)}"
+
     def diff(self, base_sha: str) -> str:
         self.diff_bases.append(base_sha)
         return "diff --git a/a.txt b/a.txt\n"
@@ -324,6 +344,12 @@ class FakeAgents:
         self.plan_document = (
             "# Plan\n\n1. Add the state table.\n2. Verify the callback.\n"
         )
+        self.design_writes_file = True
+        self.plan_writes_file = True
+        self.design_calls: list[tuple] = []
+        self.plan_calls: list[tuple] = []
+        self.design_paths: list[Path] = []
+        self.plan_paths: list[Path] = []
         self.implemented: list[tuple] = []
         self.implement_error: Exception | None = None
         self.reviews: list[tuple] = []
@@ -359,13 +385,32 @@ class FakeAgents:
         self.calls.append(("brainstorm", ctx))
         return self.brainstorm_result
 
-    def design(self, ctx: AgentContext, brainstorm: BrainstormResult) -> str:
+    def design(
+        self,
+        ctx: AgentContext,
+        brainstorm: BrainstormResult,
+        path: Path,
+        previous_error: str = "",
+    ) -> None:
         self.calls.append(("design", ctx, brainstorm))
-        return self.design_document
+        self.design_calls.append((ctx, brainstorm, Path(path), previous_error))
+        self.design_paths.append(Path(path))
+        if self.design_writes_file:
+            write_document(path, self.design_document)
 
-    def plan(self, ctx: AgentContext, brainstorm: BrainstormResult, design: str) -> str:
+    def plan(
+        self,
+        ctx: AgentContext,
+        brainstorm: BrainstormResult,
+        design: str,
+        path: Path,
+        previous_error: str = "",
+    ) -> None:
         self.calls.append(("plan", ctx, brainstorm, design))
-        return self.plan_document
+        self.plan_calls.append((ctx, brainstorm, design, Path(path), previous_error))
+        self.plan_paths.append(Path(path))
+        if self.plan_writes_file:
+            write_document(path, self.plan_document)
 
     def implement(
         self,

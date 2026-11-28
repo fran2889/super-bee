@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from pathlib import Path
 
 from coder_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
 from coder_bee.schemas import BrainstormResult, Decision, Finding, Question
@@ -106,7 +107,9 @@ Return one `BrainstormResult` object:
 def design_prompt(
     issue: Issue,
     brainstorm: BrainstormResult,
+    path: Path,
     instructions: str = "",
+    previous_error: str = "",
 ) -> str:
     """Build the prompt for the design phase."""
     return f"""# Design: {issue.title}
@@ -136,23 +139,20 @@ read the worktree so the design is grounded in the real code.
 
 ## Rules
 
-There is no human approval gate in this run: the pull request reviewer approves
-the design together with the code. Do not implement the change; produce the
-design document only.
-
-Follow the decisions above. If the code contradicts a decision, say so in the
-document instead of silently changing direction. A question with a clear best
-candidate is settled: design for the recommended option and record it as a
-decision.
+Do not implement the change. Follow the decisions above. If the code contradicts
+a decision, say so in the document instead of silently changing direction. A
+question with a clear best candidate is settled: design for the recommended
+option and record it as a decision.
 
 {_instructions_section(instructions)}
 
-## What to return
+{_retry_section(previous_error)}
 
-Return only the complete design document in Markdown as your final message. Do
-not write files. Start with a level-one heading and cover the problem, the
-constraints, the chosen approach, the decisions, the interfaces that change, how
-the change will be tested, and the risks that remain.
+## Writing the document
+
+Write the complete document to `{path}` in the worktree. Do not write any
+other file. There is no human in this run: the pull request reviewer approves
+the design together with the code. Do not ask for approval.
 """
 
 
@@ -160,7 +160,9 @@ def plan_prompt(
     issue: Issue,
     brainstorm: BrainstormResult,
     design: str,
+    path: Path,
     instructions: str = "",
+    previous_error: str = "",
 ) -> str:
     """Build the prompt for the planning phase."""
     return f"""# Implementation plan: {issue.title}
@@ -181,16 +183,21 @@ and read the worktree.
 
 {_instructions_section(instructions)}
 
+{_retry_section(previous_error)}
+
 ## Rules
 
-Write a plan another agent can execute without re-deriving the design. Break the
-work into ordered tasks, each naming the files it touches and the failing test
-to write first. Keep every task independently reviewable. Do not implement code.
+Write a plan another agent can execute without re-deriving the design. Do not
+implement code.
 
-## What to return
+The execution method is already chosen: subagent-driven. Do not ask the human
+to review the plan or choose an execution method; the pull request is the review.
 
-Return only the complete plan document in Markdown as your final message. Do not
-write files.
+## Writing the document
+
+Write the complete document to `{path}` in the worktree. Do not write any
+other file. There is no human in this run: the pull request reviewer approves
+the plan together with the code. Do not ask for approval.
 """
 
 
@@ -467,6 +474,15 @@ def _instructions_section(instructions: str) -> str:
     return f"""## Project instructions
 
 {_text_or_none(instructions, "(none provided)")}"""
+
+
+def _retry_section(previous_error: str) -> str:
+    if not previous_error.strip():
+        return ""
+    return f"""## Previous attempt failed
+
+{previous_error.strip()}
+"""
 
 
 def _decisions_section(decisions: Sequence[Decision]) -> str:
