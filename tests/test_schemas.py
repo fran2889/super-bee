@@ -5,13 +5,50 @@ from pydantic import ValidationError
 
 from coder_bee.schemas import (
     BrainstormResult,
+    BuilderAnswer,
+    BuilderCheckResult,
+    CommandEvidence,
     Decision,
     Finding,
+    ImplementationReport,
     Question,
     ReviewResult,
+    TaskEvidence,
+    TaskReviewResult,
 )
 
 MODEL_FIELDS = [
+    (BuilderAnswer, ("question", "answer", "location")),
+    (
+        BuilderCheckResult,
+        ("answered", "minor_decisions", "blocking_questions"),
+    ),
+    (CommandEvidence, ("command", "returncode", "output_tail")),
+    (
+        TaskEvidence,
+        ("title", "status", "commands", "files", "notes", "reason"),
+    ),
+    (
+        TaskReviewResult,
+        (
+            "spec_compliance",
+            "quality",
+            "summary",
+            "findings",
+            "declined_to_judge",
+        ),
+    ),
+    (
+        ImplementationReport,
+        (
+            "mode",
+            "tasks",
+            "rulings",
+            "deferred_minors",
+            "summary",
+            "unfinished",
+        ),
+    ),
     (
         Decision,
         ("topic", "chosen", "rationale", "alternatives", "made_without_user_input"),
@@ -28,7 +65,7 @@ MODEL_FIELDS = [
     ),
     (BrainstormResult, ("summary", "approach", "decisions", "open_questions")),
     (Finding, ("severity", "title", "file", "line", "detail", "suggested_fix")),
-    (ReviewResult, ("verdict", "summary", "findings")),
+    (ReviewResult, ("verdict", "summary", "findings", "declined_to_judge")),
 ]
 
 
@@ -104,3 +141,30 @@ def test_every_field_has_a_description(model, fields):
     for name in fields:
         description = model.model_fields[name].description
         assert description, f"{model.__name__}.{name} has no description"
+
+
+def test_review_result_defaults_declined_to_judge_to_empty():
+    result = ReviewResult(verdict="approve", summary="ok", findings=[])
+    assert result.declined_to_judge == []
+
+
+def test_implementation_report_round_trips():
+    report = ImplementationReport(
+        tasks=[
+            TaskEvidence(
+                title="Add the table",
+                status="done",
+                commands=[CommandEvidence(command="pytest -q", returncode=0)],
+            )
+        ],
+        summary="done",
+    )
+    again = ImplementationReport.model_validate(report.model_dump())
+    assert again.tasks[0].status == "done"
+    assert again.mode == "plan"
+
+
+def test_builder_check_result_defaults_to_empty_lists():
+    result = BuilderCheckResult()
+    assert result.answered == [] and result.minor_decisions == []
+    assert result.blocking_questions == []

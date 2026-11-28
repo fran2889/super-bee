@@ -38,7 +38,10 @@ class GraphState(TypedDict, total=False):
     design_path: str
     plan_path: str
     brainstorm: dict[str, Any]
+    builder_check: dict[str, Any]
+    implementation_report: dict[str, Any]
     test_evidence: TestEvidence
+    verified_head: str
     review: dict[str, Any]
     review_round: int
     verify_failures: int
@@ -70,6 +73,9 @@ def initial_state(
         "thread_id": thread_id,
         "decisions": [],
         "open_questions": [],
+        "builder_check": {},
+        "implementation_report": {},
+        "verified_head": "",
         "pr_url": None,
         "comment_url": None,
         "outcome": None,

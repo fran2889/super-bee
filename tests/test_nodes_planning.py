@@ -36,6 +36,9 @@ def test_initial_state_sets_the_documented_defaults():
     assert state["review_round"] == 0
     assert state["decisions"] == []
     assert state["open_questions"] == []
+    assert state["builder_check"] == {}
+    assert state["implementation_report"] == {}
+    assert state["verified_head"] == ""
     assert state["pr_url"] is None
     assert state["comment_url"] is None
     assert state["outcome"] is None
