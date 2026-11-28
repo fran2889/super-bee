@@ -158,7 +158,11 @@ class DeepAgentBackend:
         previous_error: str = "",
     ) -> None:
         prompt = prompts.design_prompt(
-            ctx.issue, brainstorm, path, ctx.instructions, previous_error
+            ctx.issue,
+            brainstorm,
+            _virtual_path(ctx.worktree, path),
+            ctx.instructions,
+            previous_error,
         )
         self._invoke(self._agent(ctx, writable_path=path), prompt)
 
@@ -171,7 +175,12 @@ class DeepAgentBackend:
         previous_error: str = "",
     ) -> None:
         prompt = prompts.plan_prompt(
-            ctx.issue, brainstorm, design, path, ctx.instructions, previous_error
+            ctx.issue,
+            brainstorm,
+            design,
+            _virtual_path(ctx.worktree, path),
+            ctx.instructions,
+            previous_error,
         )
         self._invoke(self._agent(ctx, writable_path=path), prompt)
 
@@ -248,12 +257,7 @@ class DeepAgentBackend:
     ) -> Any:
         permissions = list(SKILLS_READ_ONLY)
         if writable_path is not None:
-            try:
-                relative = "/" + writable_path.relative_to(ctx.worktree).as_posix()
-            except ValueError as exc:
-                raise AgentError(
-                    f"{writable_path} is outside the worktree {ctx.worktree}"
-                ) from exc
+            relative = _virtual_path(ctx.worktree, writable_path)
             permissions.insert(
                 0,
                 FilesystemPermission(
@@ -298,6 +302,19 @@ class DeepAgentBackend:
     @staticmethod
     def _invoke(agent: Any, prompt: str) -> dict[str, Any]:
         return agent.invoke({"messages": [{"role": "user", "content": prompt}]})
+
+
+def _virtual_path(worktree: Path, path: Path) -> str:
+    """Return the workspace path the filesystem backend and rules address.
+
+    The backend is rooted at the worktree, so agents see and write
+    worktree-relative paths, never host-absolute ones. The prompt and the
+    matching allow rule must name this same path.
+    """
+    try:
+        return "/" + Path(path).relative_to(worktree).as_posix()
+    except ValueError as exc:
+        raise AgentError(f"{path} is outside the worktree {worktree}") from exc
 
 
 def _with_documents(prompt: str, design: str, plan: str) -> str:

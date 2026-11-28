@@ -1,3 +1,4 @@
+import re
 import shutil
 from pathlib import Path
 
@@ -65,6 +66,33 @@ def patch_model(monkeypatch, model, seen=None):
 class FakeRunner:
     def run(self, argv, **kw):
         raise AssertionError("the tool must not run during a composition test")
+
+
+def _document_path_named_in(prompt: str) -> str:
+    match = re.search(r"Write the complete document to `([^`]+)`", prompt)
+    assert match is not None, "the prompt must name the document path"
+    return match.group(1)
+
+
+def _write_through_permissions(seen, path: str, content: str):
+    middleware = FilesystemMiddleware(
+        backend=seen["backend"], permissions=seen["permissions"]
+    )
+    write_tool = next(tool for tool in middleware.tools if tool.name == "write_file")
+
+    class Stream:
+        def write(self, _chunk):
+            pass
+
+    runtime = ToolRuntime(
+        state={},
+        context=None,
+        config={},
+        stream_writer=Stream(),
+        tool_call_id="call-1",
+        store=None,
+    )
+    return write_tool.func(path, content, runtime)
 
 
 def test_brainstorm_uses_structured_output_and_skill_route(monkeypatch, tmp_path):
@@ -173,8 +201,14 @@ def test_design_lets_the_agent_write_the_document(monkeypatch, tmp_path):
     ]
     prompt = seen["payload"]["messages"][-1]["content"]
     assert "# Design: Add widgets" in prompt
-    assert str(path) in prompt
     assert "the design file is missing" in prompt
+
+    result = _write_through_permissions(
+        seen, _document_path_named_in(prompt), "# Design\n"
+    )
+
+    assert result.status == "success"
+    assert path.read_text() == "# Design\n"
 
 
 def test_design_rejects_a_path_outside_the_worktree(monkeypatch, tmp_path):
@@ -279,7 +313,13 @@ def test_plan_lets_the_agent_write_the_document(monkeypatch, tmp_path):
     prompt = seen["payload"]["messages"][-1]["content"]
     assert "writing-plans" in prompt
     assert "# Design" in prompt
-    assert str(path) in prompt
+
+    result = _write_through_permissions(
+        seen, _document_path_named_in(prompt), "# Plan\n"
+    )
+
+    assert result.status == "success"
+    assert path.read_text() == "# Plan\n"
 
 
 def test_implement_adds_run_command_tool(monkeypatch, tmp_path):

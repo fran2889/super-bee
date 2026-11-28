@@ -107,7 +107,7 @@ Return one `BrainstormResult` object:
 def design_prompt(
     issue: Issue,
     brainstorm: BrainstormResult,
-    path: Path,
+    path: str | Path,
     instructions: str = "",
     previous_error: str = "",
 ) -> str:
@@ -160,7 +160,7 @@ def plan_prompt(
     issue: Issue,
     brainstorm: BrainstormResult,
     design: str,
-    path: Path,
+    path: str | Path,
     instructions: str = "",
     previous_error: str = "",
 ) -> str:
