@@ -7,8 +7,9 @@ deterministic LangGraph workflow. It accepts either one issue or one repository:
 - **Repository target:** process every open issue carrying the ready label.
 
 Each issue runs the [obra/superpowers](https://github.com/obra/superpowers)
-development loop — brainstorm, design, plan, implement, verify, review — inside
-its own git worktree. Every run ends in exactly one terminal state:
+development loop — brainstorm, design, builder check, plan, implement, verify,
+review — inside its own git worktree. Every run ends in exactly one terminal
+state:
 
 1. a ready-to-review pull request, or
 2. an issue comment with genuine open questions and the `agent:needs-input`
@@ -90,7 +91,8 @@ labels:
 `workers` resolves as `--workers` → `CODER_BEE_WORKERS` → repo `workers` →
 global `workers` → `1`. Values outside `1..8` are an error.
 `max_review_rounds=N` allows N fix attempts for verification failures and N fix
-attempts for blocking review findings, independently.
+attempts for blocking review findings, independently. It is also the per-task
+fix cap inside `implement`.
 
 `git_name` and `git_email` set the identity used for commits in the cached
 clone/worktree. Set both or neither; the repo file may override either field.
@@ -131,10 +133,36 @@ pipeline or `&&` chain.
 that commit's files, not a possibly stale working tree. The resolved verify
 command and its source are printed for real runs as well as `--dry-run`.
 
-The resolved verify command is always permitted: if no `allowed_commands`
-prefix already covers it, its first argv token is added to the policy and to
-the agent's allowlist for that run. Tokens such as `git`, `gh`, `curl`,
-`wget`, `ssh`, and `scp`, and all shell syntax, are still rejected.
+### Commands
+
+The agent runs commands through a token-prefix allowlist. Commands run without a
+shell, and the tokens `git`, `gh`, `curl`, `wget`, `ssh`, and `scp`, plus all
+shell syntax, are rejected.
+
+`allowed_commands` resolves in this order:
+
+1. An explicit `allowed_commands` in the repo or global config wins.
+2. Otherwise, the detected stack families' curated prefixes replace the
+   built-in defaults; several families union their prefixes.
+3. A repository with no detected family falls back to the built-in defaults.
+4. In every case, the canonical verify command's first argv token is permitted,
+   so the gate the graph must run is never denied.
+
+Family detection reads repo markers and the verify command's first token:
+
+| Family | Markers | Prefixes |
+| --- | --- | --- |
+| Python | `uv.lock`, `pyproject.toml`, `pytest.ini`, `tox.ini`, `conftest.py` | `uv run`, `pytest`, `python -m pytest`, `ruff`, `mypy` |
+| Node | `package.json` | `npm test`, `npm run`, `pnpm test`, `pnpm run`, `yarn test`, `yarn run` |
+| Rust | `Cargo.toml` | `cargo test`, `cargo clippy`, `cargo fmt`, `cargo build`, `cargo check` |
+| Go | `go.mod` | `go test`, `go vet`, `go build` |
+| Make | `Makefile` with a `test:` target | `make` |
+| JVM | `gradlew`, `build.gradle`, `build.gradle.kts`, `mvnw`, `pom.xml` | `./gradlew test`, `./gradlew check`, `./gradlew build`, `./mvnw test`, `./mvnw verify`, `./mvnw package` |
+
+The Node family permits exactly these prefixes: bare `yarn` and `pnpm` are not
+allowed, so `yarn publish` and `pnpm publish` cannot match. The built-in
+defaults are the mixed list (the Python and Node prefixes above plus `uv sync`,
+`cargo test`, `go test`, `make`, and `./scripts/verify.sh`).
 
 `repo_path` is expanded (`~` included) and must be a clean git checkout whose
 `origin` points at the target repository. A missing or mismatched path exits 2
@@ -226,9 +254,9 @@ adds `agent:in-progress`. A successful run ends on `agent:review`; the failure
 and needs-input paths remove the in-progress label. Missing labels are created
 with `gh label create` on the first mutating run.
 
-When brainstorming finds a question with no clear best candidate, coder-bee
-posts a comment ending in `<!-- coder-bee:needs-input -->` and adds
-`agent:needs-input`. To continue:
+When brainstorming or the builder check after design finds a question with no
+clear best candidate, coder-bee posts a comment ending in
+`<!-- coder-bee:needs-input -->` and adds `agent:needs-input`. To continue:
 
 1. Answer in a new comment on the issue.
 2. Re-add `agent:ready` (or target the issue URL explicitly).
@@ -248,8 +276,8 @@ Every run logs phase transitions to stdout by default:
 ```
 
 The phases are `resolve`, `claim`, `prepare`, `name`, `brainstorm`, `design`,
-`plan`, `implement`, `verify`, `review`, `publish`, `request_input`, and
-`failed`.
+`design_check`, `plan`, `implement`, `verify`, `review`, `publish`,
+`request_input`, and `failed`.
 No `--verbose` flag is needed; redirect or `tee` the command to keep a log.
 
 All state is local. Under `$XDG_DATA_HOME/coder-bee` (default
@@ -311,35 +339,78 @@ summary (`processed=N pr=… needs_input=… failed=… partial=…`).
 The graph is deterministic; the model only does the open-ended work:
 
 ```
-resolve -> claim -> prepare_worktree
+resolve -> claim -> prepare
   -> publish (END)                when an open PR already exists
   -> name -> brainstorm
-       -> needs_input (END)       when a question has no clear best candidate
-       -> design -> plan -> implement -> verify
-            -> review -> publish (END)
-            -> implement          while that phase's fix rounds remain
-            -> failed (END)       when tests or review findings exhaust them
+       -> request_input (END)     when a question has no clear best candidate
+       -> design -> design_check
+            -> request_input (END)  when the builder check has a "theirs" question
+            -> plan -> implement -> verify
+                 -> review -> publish (END)
+                 -> implement          while verify or review fix rounds remain
+                 -> failed (END)       when tests or review findings exhaust them
 ```
 
-The design and plan are committed as
-`docs/superpowers/specs/YYYY-MM-DD-<slug>-design.md` and
-`docs/superpowers/plans/YYYY-MM-DD-<slug>-plan.md`. Neither document is cited in
-the PR body; the agent reads them only as context.
-The implementer gets a filesystem backend rooted at the worktree plus one
-allowlisted command tool; it has no `git` or `gh` access. The vendored
-`/skills/` route is mounted read-only with a Deep Agents filesystem permission,
-so no agent phase can edit it. All git history and GitHub writes belong to the
-graph.
+The design agent follows `brainstorming` and writes
+`docs/superpowers/specs/YYYY-MM-DD-<slug>-design.md`; the plan agent follows
+`writing-plans` and writes `docs/superpowers/plans/YYYY-MM-DD-<slug>-plan.md`.
+The graph checks each file exists and is non-empty (one retry, then fail) and
+commits only that path. After the design, `design_check` runs the
+`brainstorming` builder check from a fresh context: questions the document
+already answers and calls a sensible builder can settle are appended to the
+design as an addendum and committed, while a question a human must decide stops
+through the needs-input path. That stop removes the worktree, so the next run
+starts the design again.
 
-**Deviation from superpowers:** `brainstorming` normally gates implementation on
-human approval of the design. coder-bee replaces that gate with deferred
-approval at pull-request review, so the reviewer approves the design, plan, and
-code together. The only early stop is the needs-input path above.
+Neither document is cited in the PR body; the agent reads them only as context.
+`implement` is a subagent-driven controller. It cannot edit the worktree; it
+dispatches one `task-implementer` per plan task, then one `task-reviewer` for
+that task, and records the result in a structured `ImplementationReport`. The
+controller and implementers use `model`; the task and final reviewers use
+`review_model`. The controller can read the worktree, write only its
+`/ledger/` mount outside the worktree, and read a working-tree diff through a
+dedicated tool. The `task-implementer` gets a filesystem backend rooted at the
+worktree plus one allowlisted command tool; neither subagent has `git` or `gh`
+access. The graph validates the report before committing: every task needs a
+title and a status, every `done` task needs command evidence with an integer
+return code, and a `blocked` task fails the phase. The vendored `/skills/` route
+is mounted read-only with a Deep Agents filesystem permission, so no agent
+phase can edit it. All git history and GitHub writes belong to the graph.
+
+`verify` runs the resolved canonical command. If the command leaves the tracked
+tree dirty, the graph commits those changes and re-runs once on the settled
+tree; a second change fails the run. A green run records `verified_head`, the
+HEAD the suite passed on, and `publish` refuses to push unless HEAD is still
+that commit, so a tree that changed after verification never ships.
+
+The reviewer returns a verdict, findings, and `declined_to_judge` lines for
+behavior it set aside as outside the design or plan; a human decides each line.
+The spec is a vision document: its silence is not permission, and such findings
+are graded by their effect on a reasonable user.
+
+**Deviations from superpowers:**
+
+- `brainstorming` normally gates implementation on human approval of the design.
+  coder-bee defers that approval to pull-request review, so the reviewer approves
+  the design, plan, and code together.
+- The builder check's "theirs" pile stops the run through the needs-input path
+  instead of an inline conversation; that stop removes the worktree.
+- The reviewer's declined-to-judge lines are surfaced to the PR reviewer instead
+  of being ruled on by the executor.
+- The per-task fix cap is `max_review_rounds`, not `subagent-driven-development`'s
+  fixed five. Each round dispatches a fresh implementer with the prior report,
+  because Deep Agents' `task` tool has no child-session resume.
+- The worktree is removed after publication instead of kept for PR feedback;
+  coder-bee has no PR-feedback loop, and a rerun recreates it.
+- `finishing-a-development-branch`'s final suite run is represented by
+  `verified_head`, not a literal second run.
 
 Every judgment call made without the user is recorded and listed in a PR
-comment; the same PR comment lists non-blocking review findings and verification
-evidence. The branch is only ever pushed with `git push -u origin <branch>`;
-coder-bee never force-pushes or deletes a remote branch.
+comment. The comment has sections for the canonical verification output,
+per-task verification evidence, review findings, deferred minors, reviewer
+declined-to-judge lines, and the decision table. The branch is only ever pushed
+with `git push -u origin <branch>`; coder-bee never force-pushes or deletes a
+remote branch.
 
 The branch name, pull request title, and body are written by the agents, which
 read the repository's `AGENTS.md`, `CONTRIBUTING.md`, and pull request template.
