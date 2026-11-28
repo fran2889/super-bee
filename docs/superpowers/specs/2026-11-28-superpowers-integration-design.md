@@ -1,7 +1,7 @@
 # coder-bee × superpowers integration — design
 
 Date: 2026-11-28
-Status: awaiting approval
+Status: approved (2026-11-28)
 
 ## Intent
 
