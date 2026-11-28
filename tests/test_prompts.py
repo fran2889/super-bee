@@ -249,11 +249,13 @@ def test_implement_prompt_builds_the_sdd_controller():
     assert "/skills/test-driven-development/SKILL.md" in prompt
     assert "/skills/verification-before-completion/SKILL.md" in prompt
     assert "/ledger/progress.md" in prompt
-    assert "at most `3` fix rounds" in prompt
+    assert "per-task cap is `3` fix rounds" in prompt
     assert "task-implementer" in prompt and "task-reviewer" in prompt
     assert "worktree_diff" in prompt
     assert "subagent" in prompt.lower()
     assert "## Plan mode" in prompt
+    assert "Dispatch one implementer per plan task" in prompt
+    assert "Dispatch exactly one fresh implementer" not in prompt
     assert "Do not commit" in prompt
 
 
@@ -281,8 +283,11 @@ def test_implement_prompt_fix_mode_carries_findings_and_the_prior_report():
     assert "The fix has no test." in prompt
     assert "first pass summary" in prompt
     assert "## Fix mode" in prompt
+    assert "Dispatch exactly one fresh implementer" in prompt
     assert "merged report" in prompt
     assert "Do not dispatch a task reviewer" in prompt
+    assert "Dispatch one implementer per plan task" not in prompt
+    assert "## Plan mode" not in prompt
 
 
 def test_task_implementer_prompt_forbids_subagents_and_commits():

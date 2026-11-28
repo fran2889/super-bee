@@ -282,17 +282,22 @@ The graph reviewed the implementation so far and returned the findings below.
 
 {_prior_report_section(prior_report)}
 
-Dispatch one fresh implementer with these findings and the prior report, then
-return a merged report: keep the prior task evidence, add the fix evidence, and
-record any rulings and deferred minors. Do not dispatch a task reviewer; the
-graph's review is the re-review.
+Dispatch exactly one fresh implementer with these findings and the prior
+report. Do not dispatch a task reviewer; the graph's review is the re-review.
+Return a merged report: keep the prior task evidence, add the fix evidence, and
+record any rulings and deferred minors.
 """
     else:
-        mode_section = """## Plan mode
+        mode_section = f"""## Plan mode
 
-Work through the plan one task at a time: dispatch one `task-implementer` with
-the task, the design, and the plan's interfaces and constraints; dispatch one
-`task-reviewer` once it reports; then apply the fix loop above.
+Work through the plan one task at a time. Dispatch one implementer per plan task,
+then one `task-reviewer` once it reports: give the reviewer the task, the
+implementer's report, and the current diff. When the reviewer returns changes,
+dispatch a fresh implementer with its findings and the prior report. The
+per-task cap is `{max_review_rounds}` fix rounds.
+
+A task whose review still has a critical or major finding after
+`{max_review_rounds}` fix rounds is `blocked`; record why.
 """
 
     return f"""# Implement: {issue.title}
@@ -329,14 +334,8 @@ the target repository checked out on the run's branch.
 
 - You cannot edit code: the worktree is read-only to you. Your only tool is
   `worktree_diff`, which shows the work in progress since the node started.
-- Dispatch one implementer per plan task, then one task reviewer for that task.
-  Give the reviewer the task, the implementer's report, and the current diff.
-  When the reviewer returns changes, dispatch a fresh implementer with its
-  findings and the prior report. Repeat at most `{max_review_rounds}` fix rounds
-  per task.
-- A task whose review still has a critical or major finding after
-  `{max_review_rounds}` fix rounds is `blocked`; record why. A `done` task needs
-  at least one command evidence entry.
+- A `done` task needs at least one command evidence entry; a `blocked` task
+  needs a reason.
 - Record every judgment call you settle as a ruling, and every non-blocking
   minor the reviewer raises as a deferred minor.
 - Keep the ledger at `{ledger_path}`: write progress and per-task notes there.
@@ -416,6 +415,57 @@ report, the cumulative diff, and the global constraints.
 
 Return one `TaskReviewResult` with `spec_compliance`, `quality`, a summary,
 every finding, and the declined-to-judge lines.
+"""
+
+
+def _legacy_implement_prompt(
+    issue: Issue,
+    design: str,
+    plan: str,
+    instructions: str = "",
+) -> str:
+    """Build the pre-SDD prompt for the old string-returning ``implement``.
+
+    Private and temporary: Task 9 removes the old method and this builder
+    together. It must never mention the ledger, subagents, or ``worktree_diff``,
+    because that path has none of them and would write a ledger file into the
+    worktree.
+    """
+    return f"""# Implement: {issue.title}
+
+You are the coder-bee implementation agent. Follow
+`/skills/executing-plans/SKILL.md` and `/skills/test-driven-development/SKILL.md`.
+The worktree already contains the target repository checked out on the run's
+branch.
+
+{_issue_section(issue)}
+
+## Design document
+
+{_text_or_none(design, "(empty)")}
+
+## Implementation plan
+
+{_text_or_none(plan, "(empty)")}
+
+{_instructions_section(instructions)}
+
+## Rules
+
+- Follow the plan task by task. Write the failing test first, run it, implement
+  until it passes, then refactor.
+- Work only inside the worktree. Do not commit, branch, push, label, or comment:
+  the harness owns git and GitHub.
+- Use the `run_command` tool for tests and builds. It runs one allowlisted
+  command without a shell; you cannot run `git` or `gh`.
+- Do not weaken, skip, or delete existing tests to make the suite pass.
+- If the plan is wrong or blocked by something it did not foresee, make the
+  smallest defensible change and report it instead of stopping silently.
+
+## What to return
+
+Return a concise report of what changed, the exact commands you ran with their
+results, and anything unfinished.
 """
 
 

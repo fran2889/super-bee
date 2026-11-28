@@ -249,7 +249,9 @@ class DeepAgentBackend:
                 prompts.fix_prompt(ctx.issue, findings, ctx.instructions), design, plan
             )
         else:
-            prompt = prompts.implement_prompt(ctx.issue, design, plan, ctx.instructions)
+            prompt = prompts._legacy_implement_prompt(
+                ctx.issue, design, plan, ctx.instructions
+            )
         tool = make_run_command_tool(
             ctx.worktree,
             CommandPolicy.from_commands(self.config.allowed_commands),

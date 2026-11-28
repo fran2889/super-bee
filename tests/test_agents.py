@@ -408,6 +408,43 @@ def test_implement_uses_fix_prompt_for_review_findings(monkeypatch, tmp_path):
     assert "Write the failing test first." in prompt
 
 
+def test_implement_keeps_a_legacy_prompt_without_controller_instructions(
+    monkeypatch, tmp_path
+):
+    seen = {}
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"messages": [AIMessage(content="implemented")]}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    out = backend.implement(ctx(tmp_path), design="# Design", plan="# Plan")
+
+    assert out == "implemented"
+    assert [tool.name for tool in seen["tools"]] == ["run_command"]
+    assert "subagents" not in seen
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "# Design" in prompt and "# Plan" in prompt
+    assert "run_command" in prompt
+    assert "failing test first" in prompt.lower()
+    assert "/ledger" not in prompt
+    assert "subagent-driven-development" not in prompt
+    assert "worktree_diff" not in prompt
+
+
 def test_implement_requires_a_command_runner(monkeypatch, tmp_path):
     def no_agent(**kw):
         raise AssertionError("implement must not build an agent without a runner")
