@@ -484,10 +484,11 @@ class FakeAgents:
         plan: str,
         diff: str,
         verification_output: str,
+        report: ImplementationReport | None = None,
     ) -> ReviewResult:
         if self.review_error is not None:
             raise self.review_error
-        self.reviews.append((ctx, design, plan, diff, verification_output))
+        self.reviews.append((ctx, design, plan, diff, verification_output, report))
         return self.review_result
 
 

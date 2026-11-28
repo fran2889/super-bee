@@ -120,6 +120,7 @@ class AgentBackend(Protocol):
         plan: str,
         diff: str,
         verification_output: str,
+        report: ImplementationReport | None = None,
     ) -> ReviewResult: ...
 
     def publish(
@@ -333,6 +334,7 @@ class DeepAgentBackend:
         plan: str,
         diff: str,
         verification_output: str,
+        report: ImplementationReport | None = None,
     ) -> ReviewResult:
         prompt = prompts.review_prompt(
             ctx.issue,
@@ -341,6 +343,7 @@ class DeepAgentBackend:
             diff,
             verification_output,
             ctx.instructions,
+            report,
         )
         model = self._chat_model(
             self.config.review_model,

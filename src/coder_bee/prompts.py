@@ -21,6 +21,7 @@ from coder_bee.schemas import (
     Finding,
     ImplementationReport,
     Question,
+    TaskEvidence,
 )
 
 NOTHING = "(none)"
@@ -425,12 +426,14 @@ def review_prompt(
     diff: str,
     verification_output: str,
     instructions: str = "",
+    report: ImplementationReport | None = None,
 ) -> str:
     """Build the prompt for the review phase."""
     return f"""# Review: {issue.title}
 
-You are a fresh-context reviewer. You have no tools and you cannot run tests;
-judge the change from the evidence below.
+You are a fresh-context reviewer. Follow
+`/skills/requesting-code-review/code-reviewer.md` as written. You have no tools
+and you cannot run tests; judge the change from the evidence below.
 
 {_issue_section(issue)}
 
@@ -442,6 +445,10 @@ judge the change from the evidence below.
 
 {_text_or_none(plan, "(empty)")}
 
+## Implementation report
+
+{_review_report_section(report)}
+
 ## Diff
 
 {_fenced(diff.strip() or "(empty diff)", "diff")}
@@ -451,6 +458,15 @@ judge the change from the evidence below.
 {_fenced(verification_output.strip() or "(no verification output)")}
 
 {_instructions_section(instructions)}
+
+## The spec is a vision document
+
+The design and plan say what the software must do. They do not enumerate every
+input, environment, or condition the software will meet. For behavior the spec
+is silent on, judge by what a reasonable person using this software would
+expect: a reasonable person's expectation is a requirement, and the spec's
+silence is not permission. Grade such findings by their effect on that person,
+not by whether the spec mentions the trigger.
 
 ## Severity
 
@@ -462,16 +478,27 @@ judge the change from the evidence below.
 
 ## Rules
 
-- Check the diff against the design and the plan, not against your own taste.
+- Check the diff against the design, the plan, and the implementation report,
+  not against your own taste. The report is evidence, not a verdict: verify its
+  claims against the diff.
 - A missing, weak, or irrelevant test is itself a finding.
 - `changes_requested` requires at least one critical or major finding.
 - `approve` is correct when only minor findings remain.
+- Your review is read-only: do not edit, commit, or dispatch subagents.
+- Before your verdict, list every behavior you considered and set aside as
+  outside the design or plan, one line each, with the reason. A human rules on
+  each line; nothing you set aside is dropped silently.
+
+## Declined to judge
+
+Return every set-aside behavior in `declined_to_judge`, one line each. An empty
+list means you set nothing aside.
 
 ## What to return
 
-Return one `ReviewResult` object with a verdict, a summary, and every finding.
-Include file and line when you can point at them, and a concrete suggested fix
-when one is obvious.
+Return one `ReviewResult` object with a verdict, a summary, every finding, and
+the declined-to-judge lines. Include file and line when you can point at them,
+and a concrete suggested fix when one is obvious.
 """
 
 
@@ -713,6 +740,39 @@ def _findings_section(findings: Sequence[Finding]) -> str:
             block += f"\n\nSuggested fix: {finding.suggested_fix}"
         blocks.append(block)
     return "\n\n".join(blocks)
+
+
+def _review_report_section(report: ImplementationReport | None) -> str:
+    if report is None:
+        return """No implementation report was recorded for this change."""
+    return f"""### Summary
+
+{_text_or_none(report.summary, NOTHING)}
+
+### Tasks
+
+{_task_evidence_section(report.tasks)}
+
+### Rulings
+
+{_decisions_section(report.rulings)}
+
+### Deferred minors
+
+{_findings_section(report.deferred_minors)}"""
+
+
+def _task_evidence_section(tasks: Sequence[TaskEvidence]) -> str:
+    if not tasks:
+        return NOTHING
+    lines = []
+    for task in tasks:
+        line = f"- **{task.title}** — {task.status}"
+        reason = task.reason.strip()
+        if task.status == "blocked" and reason:
+            line += f": {reason}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def _prior_report_section(report: ImplementationReport | None) -> str:

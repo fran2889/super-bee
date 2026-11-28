@@ -464,14 +464,30 @@ def test_validate_report_rejects_a_blank_command_evidence_entry():
 def test_review_forwards_the_diff_and_verification_evidence(fakes, state):
     out = review_issue(fakes.services, state)
 
-    _, design, plan, diff, verification = fakes.agents.reviews[-1]
+    _, design, plan, diff, verification, report = fakes.agents.reviews[-1]
     assert design == Path(state["design_path"]).read_text(encoding="utf-8")
     assert plan == Path(state["plan_path"]).read_text(encoding="utf-8")
     assert diff == "diff --git a/a.txt b/a.txt\n"
     assert verification == "1 passed"
+    assert report is None
     assert fakes.git.diff_bases == [state["worktree_base_sha"]]
     assert out["review"]["verdict"] == "approve"
     assert out["review_round"] == 0
+
+
+def test_review_passes_the_report_to_the_agent(fakes, state):
+    state["implementation_report"] = ImplementationReport(summary="report").model_dump()
+    review_issue(fakes.services, state)
+    assert fakes.agents.reviews[-1][-1].summary == "report"
+
+
+def test_review_keeps_declined_to_judge_lines(fakes, state):
+    fakes.agents.review_result = ReviewResult(
+        verdict="approve", summary="ok", findings=[],
+        declined_to_judge=["Concurrency is outside the spec."],
+    )
+    out = review_issue(fakes.services, state)
+    assert out["review"]["declined_to_judge"] == ["Concurrency is outside the spec."]
 
 
 def test_review_increments_only_for_critical_or_major_findings(fakes, state):

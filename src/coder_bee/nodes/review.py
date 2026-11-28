@@ -12,6 +12,7 @@ from coder_bee.nodes._common import (
     minor_findings,
     review_from_state,
 )
+from coder_bee.schemas import ImplementationReport
 from coder_bee.services import Services
 from coder_bee.state import GraphState
 
@@ -37,6 +38,7 @@ def review_issue(services: Services, state: GraphState) -> dict[str, Any]:
         Path(state["plan_path"]).read_text(encoding="utf-8"),
         services.git.diff(state["worktree_base_sha"]),
         evidence["output"],
+        report=_implementation_report(state),
     )
     blocking = blocking_findings(result)
     if blocking:
@@ -70,3 +72,9 @@ def _exhausted_error(findings, review_round: int, limit: int) -> str:
         f"review: blocking findings remain after {limit} fix round(s) "
         f"(max_review_rounds={limit}); final blocking findings:\n{details}"
     )
+
+
+def _implementation_report(state: GraphState) -> ImplementationReport | None:
+    """Revalidate the implementation report carried in ``state``, if any."""
+    report = state.get("implementation_report")
+    return ImplementationReport.model_validate(report) if report else None

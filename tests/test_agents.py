@@ -399,6 +399,7 @@ def test_review_uses_plain_review_model_with_structured_output(monkeypatch, tmp_
         plan="# Plan",
         diff="diff --git a/a.py b/a.py",
         verification_output="exit_code=0",
+        report=ImplementationReport(summary="task evidence"),
     )
 
     assert out is result
@@ -411,6 +412,7 @@ def test_review_uses_plain_review_model_with_structured_output(monkeypatch, tmp_
     }
     assert "diff --git a/a.py b/a.py" in seen["prompt"]
     assert "exit_code=0" in seen["prompt"]
+    assert "task evidence" in seen["prompt"]
 
 
 def test_builder_check_reads_the_virtual_path_without_writing(monkeypatch, tmp_path):
