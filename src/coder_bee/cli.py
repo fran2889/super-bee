@@ -37,6 +37,7 @@ from coder_bee.config import (
     load_global,
     load_repo,
     load_repo_text,
+    resolve_allowed_commands,
     resolve_config,
 )
 from coder_bee.errors import CoderBeeError, InputError
@@ -55,7 +56,12 @@ from coder_bee.services import Services
 from coder_bee.state import initial_state
 from coder_bee.targets import IssueSpec, RepoSpec, Target, parse_target
 from coder_bee.tools import CommandPolicy
-from coder_bee.verify import VerifyCommand, VerifyError, resolve_verify_command
+from coder_bee.verify import (
+    VerifyCommand,
+    VerifyError,
+    detect_families,
+    resolve_verify_command,
+)
 
 _CODER_BEE_DIR = "coder-bee"
 _DETECTION_FILES = (
@@ -336,7 +342,8 @@ def _resolve(args: argparse.Namespace, target: Target) -> _Resolution:
             repo_config.verify_command,
             detection_root,
         )
-    allowed_commands = _augment_allowed_commands(config.allowed_commands, verify.argv)
+        families = detect_families(detection_root, verify.argv)
+        allowed_commands = resolve_allowed_commands(config, families, verify.argv)
     CommandPolicy.from_commands(allowed_commands).validate(verify.argv)
     config = config.model_copy(update={"allowed_commands": allowed_commands})
 
@@ -398,23 +405,6 @@ def _base_checkout(
         repo_path=repo_path,
         runner=runner,
     )
-
-
-def _augment_allowed_commands(
-    commands: Sequence[str], verify_argv: Sequence[str]
-) -> tuple[str, ...]:
-    """Add the verify command's first token when no prefix already covers it.
-
-    The resolved verify command must always be runnable by the graph, even when
-    the user forgot to list it in ``allowed_commands``. The config model is not
-    mutated; the augmented tuple is passed to the policy and to the agent.
-    Denied tokens and shell syntax are still rejected by validation.
-    """
-    prefixes = CommandPolicy.from_commands(commands).allowed_prefixes
-    tokens = tuple(verify_argv)
-    if any(tokens[: len(prefix)] == prefix for prefix in prefixes):
-        return tuple(commands)
-    return (*commands, tokens[0])
 
 
 def _run(resolution: _Resolution, stop: threading.Event) -> int:

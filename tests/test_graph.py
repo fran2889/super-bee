@@ -355,3 +355,40 @@ def test_services_from_configurable_validates_models_before_checkout(monkeypatch
         )
 
     assert calls == [("a:b", "c:d")]
+
+
+def test_services_from_configurable_applies_detected_family_commands(
+    monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+
+    import coder_bee.graph as graph_module
+    from coder_bee.config import DEFAULT_ALLOWED_COMMANDS, ResolvedConfig
+
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    (repo_dir / "Cargo.toml").write_text('[package]\nname = "widgets"\n')
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setattr(
+        graph_module,
+        "_resolved_config",
+        lambda configurable: ResolvedConfig(
+            model="a:b",
+            review_model="a:b",
+            allowed_commands=DEFAULT_ALLOWED_COMMANDS,
+        ),
+    )
+    monkeypatch.setattr(graph_module, "validate_models", lambda *args: None)
+    monkeypatch.setattr(
+        graph_module,
+        "prepare_checkout",
+        lambda *args, **kwargs: SimpleNamespace(repo_dir=repo_dir),
+    )
+
+    services = graph_module._services_from_configurable(
+        {"repo": REPO, "config": {}, "global_config": {}, "thread_id": f"{REPO}:7"}
+    )
+
+    assert services.verify.command == "cargo test --quiet"
+    assert "cargo clippy" in services.config.allowed_commands
+    assert "uv sync" not in services.config.allowed_commands

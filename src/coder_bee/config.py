@@ -9,7 +9,7 @@ built-in default``.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -23,6 +23,8 @@ from pydantic import (
     field_validator,
 )
 
+from coder_bee.verify import FAMILY_COMMANDS, Family
+
 PROFILE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _LABEL_MAX_LENGTH = 50
 
@@ -33,8 +35,10 @@ DEFAULT_ALLOWED_COMMANDS = (
     "python -m pytest",
     "npm test",
     "npm run",
-    "pnpm",
-    "yarn",
+    "pnpm test",
+    "pnpm run",
+    "yarn test",
+    "yarn run",
     "cargo test",
     "go test",
     "make",
@@ -176,6 +180,7 @@ class ResolvedConfig(BaseModel):
     repo_path: Path | None = None
     verify_command: str | None = None
     allowed_commands: tuple[CommandPrefix, ...] = ()
+    allowed_commands_explicit: bool = False
     max_review_rounds: int = Field(default=2, ge=1, le=5)
     workers: int = Field(default=1, ge=1, le=8)
     labels: LabelSet = Field(default_factory=LabelSet)
@@ -314,6 +319,10 @@ def resolve_config(
         if repo_config.allowed_commands is not None
         else global_config.allowed_commands
     )
+    allowed_commands_explicit = (
+        repo_config.allowed_commands is not None
+        or "allowed_commands" in global_config.model_fields_set
+    )
 
     labels = (
         LabelSet().merged_with(global_config.labels).merged_with(repo_config.labels)
@@ -343,6 +352,7 @@ def resolve_config(
             repo_path=repo_path,
             verify_command=repo_config.verify_command,
             allowed_commands=allowed_commands,
+            allowed_commands_explicit=allowed_commands_explicit,
             max_review_rounds=max_review_rounds,
             workers=workers,
             labels=labels,
@@ -352,3 +362,42 @@ def resolve_config(
         )
     except ValidationError as exc:
         raise ConfigError(f"invalid resolved configuration:\n{exc}") from exc
+
+
+def resolve_allowed_commands(
+    config: ResolvedConfig,
+    families: frozenset[Family],
+    verify_argv: Sequence[str],
+) -> tuple[str, ...]:
+    """Return the command allowlist for a run.
+
+    An explicit ``allowed_commands`` list always wins. Otherwise detected
+    families replace the built-in defaults with their curated prefixes; with no
+    detected family the defaults apply. The verify command's first token is
+    always permitted, so the gate the graph must run is never denied.
+    """
+    if config.allowed_commands_explicit:
+        commands = config.allowed_commands
+    elif families:
+        commands = tuple(
+            command
+            for family in sorted(families)
+            for command in FAMILY_COMMANDS[family]
+        )
+    else:
+        commands = config.allowed_commands
+    return _augment_with_verify(commands, verify_argv)
+
+
+def _augment_with_verify(
+    commands: Sequence[str], verify_argv: Sequence[str]
+) -> tuple[str, ...]:
+    """Add the verify command's first token when no prefix already covers it."""
+    # Imported lazily: tools imports github, which imports this module.
+    from coder_bee.tools import CommandPolicy
+
+    prefixes = CommandPolicy.from_commands(commands).allowed_prefixes
+    tokens = tuple(verify_argv)
+    if any(tokens[: len(prefix)] == prefix for prefix in prefixes):
+        return tuple(commands)
+    return (*commands, tokens[0])

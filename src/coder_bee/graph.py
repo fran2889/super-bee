@@ -22,7 +22,13 @@ from langgraph.graph.state import CompiledStateGraph
 from coder_bee.agents import DeepAgentBackend
 from coder_bee.claims import ClaimStore
 from coder_bee.commands import SubprocessRunner
-from coder_bee.config import GlobalConfig, RepoConfig, ResolvedConfig, resolve_config
+from coder_bee.config import (
+    GlobalConfig,
+    RepoConfig,
+    ResolvedConfig,
+    resolve_allowed_commands,
+    resolve_config,
+)
 from coder_bee.errors import InputError
 from coder_bee.github import GitHub
 from coder_bee.gitops import prepare_checkout
@@ -43,7 +49,7 @@ from coder_bee.nodes.verify import route_after_verify, verify_issue
 from coder_bee.services import Services
 from coder_bee.state import GraphState
 from coder_bee.targets import IssueSpec, RepoSpec, parse_target
-from coder_bee.verify import resolve_verify_command
+from coder_bee.verify import detect_families, resolve_verify_command
 
 __all__ = [
     "build_graph",
@@ -258,6 +264,10 @@ def _services_from_configurable(configurable: Mapping[str, Any]) -> Services:
     session_id = str(
         configurable.get("thread_id") or f"{repo.slug}:{configurable['issue_url']}"
     )
+    verify = resolve_verify_command(resolved.verify_command, git.repo_dir)
+    families = detect_families(git.repo_dir, verify.argv)
+    allowed_commands = resolve_allowed_commands(resolved, families, verify.argv)
+    resolved = resolved.model_copy(update={"allowed_commands": allowed_commands})
     return Services(
         config=resolved,
         github=GitHub(repo.slug, runner),
@@ -268,7 +278,7 @@ def _services_from_configurable(configurable: Mapping[str, Any]) -> Services:
             runner=runner,
             session_id=session_id,
         ),
-        verify=resolve_verify_command(resolved.verify_command, git.repo_dir),
+        verify=verify,
         worktree_root=workspaces / f"{repo.owner}__{repo.name}",
         claim_store=ClaimStore(data_root / "claims"),
         runner=runner,

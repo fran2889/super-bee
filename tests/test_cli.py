@@ -986,3 +986,24 @@ def test_a_second_run_starts_from_a_fresh_checkpoint_thread(tmp_path):
 
     assert result.outcome == "pr"
     assert seen[-1].get("worktree_base_sha") is None
+
+
+def test_dry_run_allowlist_comes_from_detected_families(monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "pyproject.toml").unlink()
+    (repo / "uv.lock").unlink()
+    (repo / "Cargo.toml").write_text('[package]\nname = "widgets"\n')
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "rust")
+    git(repo, "push", "origin", "main")
+    write_global_config(tmp_path, monkeypatch)
+    repo_config = write_repo_config(tmp_path, repo)
+    args = cli._parser().parse_args(
+        [ISSUE_URL, "--config", str(repo_config), "--dry-run"]
+    )
+
+    resolution = cli._resolve(args, cli.parse_target(ISSUE_URL))
+
+    assert resolution.verify.command == "cargo test --quiet"
+    assert "cargo clippy" in resolution.config.allowed_commands
+    assert "uv sync" not in resolution.config.allowed_commands

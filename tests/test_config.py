@@ -447,3 +447,68 @@ def test_git_identity_resolves_and_requires_both_fields():
             repo_config=RepoConfig(),
             env={},
         )
+
+
+from coder_bee.config import (
+    DEFAULT_ALLOWED_COMMANDS,
+    ResolvedConfig,
+    resolve_allowed_commands,
+)
+
+
+def _resolved(commands, *, explicit):
+    return ResolvedConfig(
+        model="a:b", review_model="a:b", allowed_commands=commands,
+        allowed_commands_explicit=explicit,
+    )
+
+
+def test_explicit_commands_win_over_detected_families():
+    config = _resolved(("custom test",), explicit=True)
+    assert resolve_allowed_commands(
+        config, frozenset({"rust"}), ("custom", "test")
+    ) == ("custom test",)
+
+
+def test_detected_families_replace_the_defaults():
+    config = _resolved(DEFAULT_ALLOWED_COMMANDS, explicit=False)
+    commands = resolve_allowed_commands(config, frozenset({"go"}), ("go", "test"))
+    assert commands == ("go test", "go vet", "go build")
+
+
+def test_no_family_falls_back_to_the_defaults():
+    config = _resolved(DEFAULT_ALLOWED_COMMANDS, explicit=False)
+    assert resolve_allowed_commands(config, frozenset(), ("pytest", "-q")) == (
+        *DEFAULT_ALLOWED_COMMANDS,
+    )
+
+
+def test_verify_first_token_is_appended_when_not_covered():
+    config = _resolved(("pytest",), explicit=True)
+    assert resolve_allowed_commands(
+        config, frozenset(), ("tool", "--check")
+    ) == ("pytest", "tool")
+
+
+def test_allowed_commands_explicitness_is_recorded():
+    assert (
+        resolve_config(global_config=g(), repo_config=RepoConfig(), env={})
+        .allowed_commands_explicit
+        is False
+    )
+    assert (
+        resolve_config(
+            global_config=g(allowed_commands=["pytest"]),
+            repo_config=RepoConfig(),
+            env={},
+        ).allowed_commands_explicit
+        is True
+    )
+    assert (
+        resolve_config(
+            global_config=g(),
+            repo_config=RepoConfig(allowed_commands=[]),
+            env={},
+        ).allowed_commands_explicit
+        is True
+    )
