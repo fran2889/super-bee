@@ -15,7 +15,13 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from coder_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
-from coder_bee.schemas import BrainstormResult, Decision, Finding, Question
+from coder_bee.schemas import (
+    BrainstormResult,
+    Decision,
+    Finding,
+    ImplementationReport,
+    Question,
+)
 
 NOTHING = "(none)"
 
@@ -249,14 +255,54 @@ def implement_prompt(
     design: str,
     plan: str,
     instructions: str = "",
+    mode: str = "plan",
+    findings: Sequence[Finding] = (),
+    prior_report: ImplementationReport | None = None,
+    *,
+    max_review_rounds: int = 2,
+    ledger_path: str = "/ledger/progress.md",
 ) -> str:
-    """Build the prompt for the implementation phase."""
+    """Build the prompt for the SDD controller.
+
+    The controller drives subagents and never edits code itself. ``mode`` is
+    ``plan`` for the initial pass and ``fix`` for a graph review round; in fix
+    mode the findings and the prior report are carried in so the same
+    controller can return a merged report.
+    """
+    if mode == "fix":
+        mode_section = f"""## Fix mode
+
+The graph reviewed the implementation so far and returned the findings below.
+
+### Findings
+
+{_findings_section(findings)}
+
+### Prior report
+
+{_prior_report_section(prior_report)}
+
+Dispatch one fresh implementer with these findings and the prior report, then
+return a merged report: keep the prior task evidence, add the fix evidence, and
+record any rulings and deferred minors. Do not dispatch a task reviewer; the
+graph's review is the re-review.
+"""
+    else:
+        mode_section = """## Plan mode
+
+Work through the plan one task at a time: dispatch one `task-implementer` with
+the task, the design, and the plan's interfaces and constraints; dispatch one
+`task-reviewer` once it reports; then apply the fix loop above.
+"""
+
     return f"""# Implement: {issue.title}
 
-You are the coder-bee implementation agent. Follow
-`/skills/executing-plans/SKILL.md` and `/skills/test-driven-development/SKILL.md`.
-The worktree already contains the target repository checked out on the run's
-branch.
+You are the coder-bee implementation controller. You drive the implementation;
+you never write code yourself. Follow
+`/skills/subagent-driven-development/SKILL.md`,
+`/skills/test-driven-development/SKILL.md`, and
+`/skills/verification-before-completion/SKILL.md`. The worktree already contains
+the target repository checked out on the run's branch.
 
 {_issue_section(issue)}
 
@@ -268,24 +314,108 @@ branch.
 
 {_text_or_none(plan, "(empty)")}
 
+## Your subagents
+
+- `task-implementer` writes the code for exactly one plan task. It follows
+  `/skills/executing-plans/SKILL.md` and
+  `/skills/test-driven-development/SKILL.md`: it writes the failing test first,
+  runs it with the `run_command` tool, implements until it passes, then
+  refactors. It cannot dispatch subagents.
+- `task-reviewer` reviews one finished task against its brief. It is read-only,
+  cannot run commands or edit files, and cannot dispatch subagents. It returns a
+  `TaskReviewResult`.
+
+## Rules
+
+- You cannot edit code: the worktree is read-only to you. Your only tool is
+  `worktree_diff`, which shows the work in progress since the node started.
+- Dispatch one implementer per plan task, then one task reviewer for that task.
+  Give the reviewer the task, the implementer's report, and the current diff.
+  When the reviewer returns changes, dispatch a fresh implementer with its
+  findings and the prior report. Repeat at most `{max_review_rounds}` fix rounds
+  per task.
+- A task whose review still has a critical or major finding after
+  `{max_review_rounds}` fix rounds is `blocked`; record why. A `done` task needs
+  at least one command evidence entry.
+- Record every judgment call you settle as a ruling, and every non-blocking
+  minor the reviewer raises as a deferred minor.
+- Keep the ledger at `{ledger_path}`: write progress and per-task notes there.
+  It is the only path you may write.
+- Do not commit, branch, push, label, or comment: the harness owns git and
+  GitHub. Do not weaken, skip, or delete existing tests to make the suite pass.
+
+{mode_section}
+{_instructions_section(instructions)}
+
+## What to return
+
+Return one `ImplementationReport` with `mode`, the per-task evidence (status,
+commands with exit codes, changed files, notes), your rulings, deferred minors,
+a summary, and any unfinished work.
+"""
+
+
+def task_implementer_prompt(issue: Issue, instructions: str = "") -> str:
+    """Build the system prompt for one ``task-implementer`` subagent."""
+    return f"""# Task implementer: {issue.title}
+
+You implement exactly one plan task in the worktree. Follow
+`/skills/executing-plans/SKILL.md` and `/skills/test-driven-development/SKILL.md`.
+The controller sends the task, the design, the plan's interfaces and global
+constraints, and the report it needs from you.
+
+{_issue_section(issue)}
+
 {_instructions_section(instructions)}
 
 ## Rules
 
-- Follow the plan task by task. Write the failing test first, run it, implement
-  until it passes, then refactor.
-- Work only inside the worktree. Do not commit, branch, push, label, or comment:
-  the harness owns git and GitHub.
-- Use the `run_command` tool for tests and builds. It runs one allowlisted
-  command without a shell; you cannot run `git` or `gh`.
+- Write the failing test first, run it, implement until it passes, then
+  refactor. Run tests and builds with the `run_command` tool; it runs one
+  allowlisted command without a shell, so you cannot run `git` or `gh`.
+- Work only inside the worktree, on the one task you were given. Do not start
+  another task.
+- You are a subagent: do not dispatch subagents. If a decision is genuinely
+  yours, settle it and report it instead of asking.
+- Do not commit, branch, push, label, or comment: the harness owns git and
+  GitHub.
 - Do not weaken, skip, or delete existing tests to make the suite pass.
-- If the plan is wrong or blocked by something it did not foresee, make the
-  smallest defensible change and report it instead of stopping silently.
 
 ## What to return
 
-Return a concise report of what changed, the exact commands you ran with their
-results, and anything unfinished.
+Return a concise report: what changed, the exact commands you ran with their
+exit codes, any judgment call you settled, and anything unfinished.
+"""
+
+
+def task_reviewer_prompt(issue: Issue, instructions: str = "") -> str:
+    """Build the system prompt for one ``task-reviewer`` subagent."""
+    return f"""# Task reviewer: {issue.title}
+
+You are a fresh-context reviewer of one finished plan task. The worktree is
+read-only to you: you can read it, but you cannot edit it, run commands, or
+dispatch subagents. The controller sends the task brief, the implementer's
+report, the cumulative diff, and the global constraints.
+
+{_issue_section(issue)}
+
+{_instructions_section(instructions)}
+
+## Rules
+
+- Judge the task against its brief, not against your own taste.
+- `spec_compliance` is `pass` only when the task does what its brief asked.
+- `quality` is `approve` only when no critical or major finding remains. Minor
+  findings do not block; report them in `findings` anyway.
+- A missing, weak, or irrelevant test is itself a finding.
+- List questions outside the task's spec in `declined_to_judge`; a human decides
+  them.
+- You are a subagent: do not dispatch subagents.
+
+## What to return
+
+Return one `TaskReviewResult` with `spec_compliance`, `quality`, a summary,
+every finding, and the declined-to-judge lines.
 """
 
 
@@ -584,6 +714,12 @@ def _findings_section(findings: Sequence[Finding]) -> str:
             block += f"\n\nSuggested fix: {finding.suggested_fix}"
         blocks.append(block)
     return "\n\n".join(blocks)
+
+
+def _prior_report_section(report: ImplementationReport | None) -> str:
+    if report is None:
+        return NOTHING
+    return _fenced(report.model_dump_json(indent=2), "json")
 
 
 def _strip_marker(text: str) -> str:

@@ -11,8 +11,17 @@ from coder_bee.prompts import (
     name_prompt,
     plan_prompt,
     review_prompt,
+    task_implementer_prompt,
+    task_reviewer_prompt,
 )
-from coder_bee.schemas import BrainstormResult, Decision, Finding, Question
+from coder_bee.schemas import (
+    BrainstormResult,
+    Decision,
+    Finding,
+    ImplementationReport,
+    Question,
+    TaskEvidence,
+)
 
 
 def _issue(*comments: Comment) -> Issue:
@@ -229,6 +238,73 @@ def test_implement_prompt_includes_design_plan_and_rules():
     assert "run_command" in prompt
     assert "Do not commit" in prompt
     assert "failing test first" in prompt.lower()
+
+
+def test_implement_prompt_builds_the_sdd_controller():
+    prompt = implement_prompt(
+        _issue(), "DESIGN BODY", "PLAN BODY", "PROJECT RULES", max_review_rounds=3
+    )
+
+    assert "/skills/subagent-driven-development/SKILL.md" in prompt
+    assert "/skills/test-driven-development/SKILL.md" in prompt
+    assert "/skills/verification-before-completion/SKILL.md" in prompt
+    assert "/ledger/progress.md" in prompt
+    assert "at most `3` fix rounds" in prompt
+    assert "task-implementer" in prompt and "task-reviewer" in prompt
+    assert "worktree_diff" in prompt
+    assert "subagent" in prompt.lower()
+    assert "## Plan mode" in prompt
+    assert "Do not commit" in prompt
+
+
+def test_implement_prompt_fix_mode_carries_findings_and_the_prior_report():
+    prior = ImplementationReport(
+        tasks=[TaskEvidence(title="Add the table", status="done")],
+        summary="first pass summary",
+    )
+    finding = Finding(
+        severity="major",
+        title="Missing regression test",
+        detail="The fix has no test.",
+    )
+
+    prompt = implement_prompt(
+        _issue(),
+        "DESIGN BODY",
+        "PLAN BODY",
+        mode="fix",
+        findings=[finding],
+        prior_report=prior,
+    )
+
+    assert "Missing regression test" in prompt
+    assert "The fix has no test." in prompt
+    assert "first pass summary" in prompt
+    assert "## Fix mode" in prompt
+    assert "merged report" in prompt
+    assert "Do not dispatch a task reviewer" in prompt
+
+
+def test_task_implementer_prompt_forbids_subagents_and_commits():
+    prompt = task_implementer_prompt(_issue(), "PROJECT RULES")
+
+    assert "PROJECT RULES" in prompt
+    assert "/skills/executing-plans/SKILL.md" in prompt
+    assert "run_command" in prompt
+    assert "failing test first" in prompt.lower()
+    assert "do not dispatch subagents" in prompt.lower()
+    assert "Do not commit" in prompt
+
+
+def test_task_reviewer_prompt_is_read_only_and_returns_a_task_review():
+    prompt = task_reviewer_prompt(_issue(), "PROJECT RULES")
+
+    assert "PROJECT RULES" in prompt
+    assert "read-only" in prompt.lower()
+    assert "TaskReviewResult" in prompt
+    assert "spec_compliance" in prompt
+    assert "declined_to_judge" in prompt
+    assert "do not dispatch subagents" in prompt.lower()
 
 
 def test_review_prompt_includes_evidence_and_severities():

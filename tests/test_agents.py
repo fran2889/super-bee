@@ -14,8 +14,10 @@ from coder_bee.schemas import (
     BrainstormResult,
     BuilderCheckResult,
     Finding,
+    ImplementationReport,
     NameResult,
     ReviewResult,
+    TaskReviewResult,
 )
 
 
@@ -80,10 +82,8 @@ def _document_path_named_in(prompt: str) -> str:
     return match.group(1)
 
 
-def _write_through_permissions(seen, path: str, content: str):
-    middleware = FilesystemMiddleware(
-        backend=seen["backend"], permissions=seen["permissions"]
-    )
+def _write_through(backend, permissions, path: str, content: str):
+    middleware = FilesystemMiddleware(backend=backend, permissions=permissions)
     write_tool = next(tool for tool in middleware.tools if tool.name == "write_file")
 
     class Stream:
@@ -99,6 +99,10 @@ def _write_through_permissions(seen, path: str, content: str):
         store=None,
     )
     return write_tool.func(path, content, runtime)
+
+
+def _write_through_permissions(seen, path: str, content: str):
+    return _write_through(seen["backend"], seen["permissions"], path, content)
 
 
 def test_brainstorm_uses_structured_output_and_skill_route(monkeypatch, tmp_path):
@@ -552,3 +556,251 @@ def test_builder_check_requires_a_structured_response(monkeypatch, tmp_path):
     )
     with pytest.raises(agents.AgentError, match="builder check"):
         backend.builder_check(ctx(tmp_path), "# Design", path)
+
+
+def test_implement_builds_the_sdd_controller_and_subagents(monkeypatch, tmp_path):
+    seen = {}
+    report = ImplementationReport(summary="done")
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"structured_response": report}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    out = backend.implement_sdd(
+        ctx(tmp_path),
+        design="# Design",
+        plan="# Plan",
+        implement_base_sha="base-sha",
+        diff=lambda: "diff --git a/a b/a\n",
+    )
+
+    assert out is report
+    assert seen["response_format"] is ImplementationReport
+    assert [s["name"] for s in seen["subagents"]] == [
+        "task-implementer",
+        "task-reviewer",
+    ]
+    implementer, reviewer = seen["subagents"]
+    assert implementer["model"] is not None
+    assert [t.name for t in implementer["tools"]] == ["run_command"]
+    assert reviewer["response_format"] is TaskReviewResult
+    assert any(
+        p.mode == "deny" and "/**" in p.paths for p in reviewer["permissions"]
+    )
+    assert "/ledger/" in seen["backend"].routes
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "subagent-driven-development" in prompt
+    assert "verification-before-completion" in prompt
+
+
+def test_implement_fix_mode_includes_findings_and_the_prior_report(monkeypatch, tmp_path):
+    seen = {}
+    report = ImplementationReport(mode="fix", summary="fixed")
+    prior = ImplementationReport(summary="first pass")
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"structured_response": report}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    out = backend.implement_sdd(
+        ctx(tmp_path),
+        design="# Design",
+        plan="# Plan",
+        implement_base_sha="base-sha",
+        diff=lambda: "",
+        findings=[
+            Finding(
+                severity="major",
+                title="Missing regression test",
+                detail="The fix has no test.",
+            )
+        ],
+        prior_report=prior,
+    )
+
+    assert out is report
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "Missing regression test" in prompt
+    assert "The fix has no test." in prompt
+    assert "first pass" in prompt
+    assert "merged report" in prompt
+    assert "Do not dispatch a task reviewer" in prompt
+
+
+def test_implement_sdd_controller_has_only_the_diff_and_a_ledger(monkeypatch, tmp_path):
+    seen = {}
+    specs = []
+    report = ImplementationReport(summary="done")
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"structured_response": report}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    def fake_build(spec, *, session_id, **kwargs):
+        specs.append(spec)
+        return object()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    monkeypatch.setattr(agents, "build_chat_model", fake_build)
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    backend.implement_sdd(
+        ctx(tmp_path),
+        design="# Design",
+        plan="# Plan",
+        implement_base_sha="base-sha",
+        diff=lambda: "",
+    )
+
+    assert [tool.name for tool in seen["tools"]] == ["worktree_diff"]
+    assert [
+        (p.mode, tuple(p.operations), tuple(p.paths)) for p in seen["permissions"]
+    ] == [
+        ("allow", ("write",), ("/ledger/**",)),
+        ("deny", ("write",), ("/**",)),
+    ]
+    implementer, reviewer = seen["subagents"]
+    assert implementer["skills"] == ["/skills/"]
+    assert implementer["permissions"] == list(agents.SKILLS_READ_ONLY)
+    assert reviewer["skills"] == ["/skills/"]
+    assert reviewer["tools"] == []
+    assert [
+        (p.mode, tuple(p.operations), tuple(p.paths)) for p in reviewer["permissions"]
+    ] == [
+        ("deny", ("write",), ("/skills/**",)),
+        ("deny", ("write",), ("/**",)),
+    ]
+    assert specs.count("test:main") == 2
+    assert "test:reviewer" in specs
+
+    ledger_root = seen["backend"].routes["/ledger/"].cwd
+    assert not ledger_root.exists()
+
+
+def test_implement_sdd_controller_can_write_only_the_ledger(monkeypatch, tmp_path):
+    seen = {}
+    report = ImplementationReport(summary="done")
+
+    class FakeAgent:
+        def invoke(self, payload):
+            def write(path):
+                return _write_through(
+                    seen["backend"], seen["permissions"], path, "notes"
+                )
+
+            seen["ledger_write"] = write("/ledger/progress.md")
+            seen["code_write"] = write("/src/app.py")
+            seen["skill_write"] = write("/skills/brainstorming/SKILL.md")
+            return {"structured_response": report}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    backend.implement_sdd(
+        ctx(tmp_path),
+        design="# Design",
+        plan="# Plan",
+        implement_base_sha="base-sha",
+        diff=lambda: "",
+    )
+
+    assert seen["ledger_write"].status == "success"
+    assert seen["code_write"].status == "error"
+    assert "permission denied" in seen["code_write"].content
+    assert seen["skill_write"].status == "error"
+    assert "permission denied" in seen["skill_write"].content
+    assert not (tmp_path / "src" / "app.py").exists()
+
+
+def test_implement_sdd_requires_a_structured_response(monkeypatch, tmp_path):
+    class FakeAgent:
+        def invoke(self, payload):
+            return {"messages": [AIMessage(content="implemented")]}
+
+    def fake_create(**kw):
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    with pytest.raises(agents.AgentError, match="controller"):
+        backend.implement_sdd(
+            ctx(tmp_path),
+            design="# Design",
+            plan="# Plan",
+            implement_base_sha="base-sha",
+            diff=lambda: "",
+        )
+
+
+def test_implement_sdd_requires_a_command_runner(monkeypatch, tmp_path):
+    def no_agent(**kw):
+        raise AssertionError("implement_sdd must not build an agent without a runner")
+
+    monkeypatch.setattr(agents, "create_deep_agent", no_agent)
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
+    )
+    with pytest.raises(agents.AgentError):
+        backend.implement_sdd(
+            ctx(tmp_path),
+            design="# Design",
+            plan="# Plan",
+            implement_base_sha="base-sha",
+            diff=lambda: "",
+        )

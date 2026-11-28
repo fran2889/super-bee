@@ -12,12 +12,14 @@ changing it.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import shutil
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from deepagents import FilesystemPermission, create_deep_agent
+from deepagents import FilesystemPermission, SubAgent, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
@@ -32,12 +34,20 @@ from coder_bee.schemas import (
     BrainstormResult,
     BuilderCheckResult,
     Finding,
+    ImplementationReport,
     NameResult,
     ReviewResult,
+    TaskReviewResult,
 )
-from coder_bee.tools import CommandPolicy, make_run_command_tool
+from coder_bee.tools import (
+    CommandPolicy,
+    make_run_command_tool,
+    make_worktree_diff_tool,
+)
 
 SKILLS_PATH = "/skills/"
+LEDGER_PATH = "/ledger/"
+LEDGER_PROGRESS_PATH = f"{LEDGER_PATH}progress.md"
 SKILLS_READ_ONLY = (
     FilesystemPermission(operations=["write"], paths=[f"{SKILLS_PATH}**"], mode="deny"),
 )
@@ -98,6 +108,18 @@ class AgentBackend(Protocol):
         plan: str,
         findings: Sequence[Finding] = (),
     ) -> str: ...
+
+    def implement_sdd(
+        self,
+        ctx: AgentContext,
+        design: str,
+        plan: str,
+        *,
+        implement_base_sha: str,
+        diff: Callable[[], str],
+        findings: Sequence[Finding] = (),
+        prior_report: ImplementationReport | None = None,
+    ) -> ImplementationReport: ...
 
     def review(
         self,
@@ -235,6 +257,103 @@ class DeepAgentBackend:
         )
         return _last_text(self._invoke(self._agent(ctx, tools=[tool]), prompt))
 
+    def implement_sdd(
+        self,
+        ctx: AgentContext,
+        design: str,
+        plan: str,
+        *,
+        implement_base_sha: str,
+        diff: Callable[[], str],
+        findings: Sequence[Finding] = (),
+        prior_report: ImplementationReport | None = None,
+    ) -> ImplementationReport:
+        """Run implementation as an SDD controller over two isolated subagents.
+
+        The controller cannot edit code: the worktree is read-only to it, its
+        only tool is the read-only diff, and the sole writable mount is
+        ``/ledger/`` outside the worktree. ``implement_base_sha`` is the commit
+        the implement node recorded; the node builds ``diff`` from it, so this
+        method carries the value through the interface rather than using it.
+        """
+        if self.runner is None:
+            raise AgentError("implement_sdd requires a command runner")
+        mode = "fix" if findings or prior_report is not None else "plan"
+        prompt = prompts.implement_prompt(
+            ctx.issue,
+            design,
+            plan,
+            ctx.instructions,
+            mode,
+            findings,
+            prior_report,
+            max_review_rounds=self.config.max_review_rounds,
+            ledger_path=LEDGER_PROGRESS_PATH,
+        )
+        implementer_tool = make_run_command_tool(
+            ctx.worktree,
+            CommandPolicy.from_commands(self.config.allowed_commands),
+            self.runner,
+        )
+        implementer: SubAgent = {
+            "name": "task-implementer",
+            "description": (
+                "Implement exactly one plan task in the worktree with tests and "
+                "command evidence. It cannot dispatch subagents."
+            ),
+            "model": self._chat_model(self.config.model),
+            "tools": [implementer_tool],
+            "skills": [SKILLS_PATH],
+            "permissions": list(SKILLS_READ_ONLY),
+            "system_prompt": prompts.task_implementer_prompt(
+                ctx.issue, ctx.instructions
+            ),
+        }
+        reviewer: SubAgent = {
+            "name": "task-reviewer",
+            "description": (
+                "Review one finished plan task against its brief and return a "
+                "TaskReviewResult. It has no tools beyond reading the worktree."
+            ),
+            "model": self._chat_model(
+                self.config.review_model,
+                needs_tools=False,
+                needs_structured_output=True,
+            ),
+            "tools": [],
+            "skills": [SKILLS_PATH],
+            "permissions": [*SKILLS_READ_ONLY, WORKTREE_READ_ONLY],
+            "response_format": TaskReviewResult,
+            "system_prompt": prompts.task_reviewer_prompt(
+                ctx.issue, ctx.instructions
+            ),
+        }
+        controller_permissions = [
+            FilesystemPermission(
+                operations=["write"], paths=[f"{LEDGER_PATH}**"], mode="allow"
+            ),
+            WORKTREE_READ_ONLY,
+        ]
+        ledger = Path(tempfile.mkdtemp(prefix="coder-bee-ledger-"))
+        try:
+            agent = self._agent(
+                ctx,
+                response_format=ImplementationReport,
+                tools=[make_worktree_diff_tool(diff)],
+                subagents=[implementer, reviewer],
+                permissions=controller_permissions,
+                routes={LEDGER_PATH: FilesystemBackend(root_dir=ledger)},
+            )
+            result = self._invoke(agent, prompt)
+        finally:
+            shutil.rmtree(ledger, ignore_errors=True)
+        structured = result.get("structured_response")
+        if not isinstance(structured, ImplementationReport):
+            raise AgentError(
+                "implementation controller returned no structured response"
+            )
+        return structured
+
     def review(
         self,
         ctx: AgentContext,
@@ -283,29 +402,35 @@ class DeepAgentBackend:
         tools: Sequence[Any] | None = None,
         read_only_worktree: bool = False,
         writable_path: Path | None = None,
+        subagents: Sequence[SubAgent] | None = None,
+        permissions: Sequence[FilesystemPermission] | None = None,
+        routes: Mapping[str, FilesystemBackend] | None = None,
     ) -> Any:
-        permissions = list(SKILLS_READ_ONLY)
-        if writable_path is not None:
-            relative = _virtual_path(ctx.worktree, writable_path)
-            permissions.insert(
-                0,
-                FilesystemPermission(
-                    operations=["write"], paths=[relative], mode="allow"
-                ),
-            )
-            permissions.append(WORKTREE_READ_ONLY)
-        if read_only_worktree:
-            permissions.append(WORKTREE_READ_ONLY)
+        if permissions is None:
+            permissions = list(SKILLS_READ_ONLY)
+            if writable_path is not None:
+                relative = _virtual_path(ctx.worktree, writable_path)
+                permissions.insert(
+                    0,
+                    FilesystemPermission(
+                        operations=["write"], paths=[relative], mode="allow"
+                    ),
+                )
+                permissions.append(WORKTREE_READ_ONLY)
+            if read_only_worktree:
+                permissions.append(WORKTREE_READ_ONLY)
         kwargs: dict[str, Any] = {
             "model": self._chat_model(self.config.model),
-            "backend": self._backend(ctx.worktree),
+            "backend": self._backend(ctx.worktree, routes),
             "skills": [SKILLS_PATH],
-            "permissions": permissions,
+            "permissions": list(permissions),
         }
         if response_format is not None:
             kwargs["response_format"] = response_format
         if tools:
             kwargs["tools"] = list(tools)
+        if subagents:
+            kwargs["subagents"] = list(subagents)
         return create_deep_agent(**kwargs)
 
     def _chat_model(
@@ -322,10 +447,17 @@ class DeepAgentBackend:
             needs_structured_output=needs_structured_output,
         )
 
-    def _backend(self, worktree: Path) -> CompositeBackend:
+    def _backend(
+        self,
+        worktree: Path,
+        routes: Mapping[str, FilesystemBackend] | None = None,
+    ) -> CompositeBackend:
+        mounted = {SKILLS_PATH: FilesystemBackend(root_dir=self.skills_dir)}
+        if routes:
+            mounted.update(routes)
         return CompositeBackend(
             default=FilesystemBackend(root_dir=worktree),
-            routes={SKILLS_PATH: FilesystemBackend(root_dir=self.skills_dir)},
+            routes=mounted,
         )
 
     @staticmethod
