@@ -3,7 +3,13 @@ from pathlib import Path
 
 import pytest
 
-from coder_bee.verify import VerifyCommand, VerifyError, resolve_verify_command
+from coder_bee.verify import (
+    FAMILY_COMMANDS,
+    VerifyCommand,
+    VerifyError,
+    detect_families,
+    resolve_verify_command,
+)
 
 
 def _write(path: Path, text: str = "") -> None:
@@ -200,3 +206,38 @@ def test_no_candidate_error_names_the_repo(tmp_path):
         resolve_verify_command(None, tmp_path)
     assert str(tmp_path) in str(excinfo.value)
     assert excinfo.value.candidates == ()
+
+
+def test_python_markers_detect_python(tmp_path):
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    assert detect_families(tmp_path) == frozenset({"python"})
+
+
+def test_node_and_go_markers_union(tmp_path):
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "jest"}}')
+    (tmp_path / "go.mod").write_text("module x\n")
+    assert detect_families(tmp_path) == frozenset({"node", "go"})
+
+
+def test_package_json_without_test_script_still_detects_node(tmp_path):
+    (tmp_path / "package.json").write_text('{"name": "app"}')
+    assert detect_families(tmp_path) == frozenset({"node"})
+
+
+def test_verify_argv_detects_a_family_without_markers(tmp_path):
+    assert detect_families(tmp_path, ("cargo", "test")) == frozenset({"rust"})
+    assert detect_families(tmp_path, ("./gradlew", "test")) == frozenset({"jvm"})
+
+
+def test_make_needs_a_test_target(tmp_path):
+    (tmp_path / "Makefile").write_text("test:\n\tpytest\n")
+    assert "make" in detect_families(tmp_path)
+
+
+def test_unknown_repo_has_no_family(tmp_path):
+    assert detect_families(tmp_path) == frozenset()
+
+
+def test_family_commands_are_token_prefixes():
+    assert FAMILY_COMMANDS["go"] == ("go test", "go vet", "go build")
+    assert "yarn" not in FAMILY_COMMANDS["node"]

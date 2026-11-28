@@ -3,7 +3,9 @@
 The command is either configured explicitly (repo-scope ``verify_command``)
 or auto-detected from the base checkout. Detection never guesses between
 several candidates: zero or multiple candidates is an error the user fixes by
-setting ``verify_command``.
+setting ``verify_command``. Repository stack families are detected separately
+from markers and the verify command, so a configured verify command still
+narrows the command allowlist to the stacks the repository uses.
 """
 
 from __future__ import annotations
@@ -11,14 +13,54 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 _FORBIDDEN_CHARACTERS = (";", "&", "|", ">", "<", "\n", "\r")
 _PYTEST_MARKERS = ("pytest.ini", "tox.ini", "conftest.py")
+_PYTHON_MARKERS = ("uv.lock", "pyproject.toml", "pytest.ini", "tox.ini", "conftest.py")
+_JVM_MARKERS = ("gradlew", "build.gradle", "build.gradle.kts", "mvnw", "pom.xml")
 _TEST_TARGET_RE = re.compile(r"(?m)^test\s*:")
 _PYTEST_RE = re.compile(r"\bpytest\b")
+
+Family = Literal["python", "node", "rust", "go", "make", "jvm"]
+
+FAMILY_COMMANDS: dict[Family, tuple[str, ...]] = {
+    "python": ("uv run", "pytest", "python -m pytest", "ruff", "mypy"),
+    "node": ("npm test", "npm run", "pnpm test", "pnpm run", "yarn test", "yarn run"),
+    "rust": ("cargo test", "cargo clippy", "cargo fmt", "cargo build", "cargo check"),
+    "go": ("go test", "go vet", "go build"),
+    "make": ("make",),
+    "jvm": (
+        "./gradlew test",
+        "./gradlew check",
+        "./gradlew build",
+        "./mvnw test",
+        "./mvnw verify",
+        "./mvnw package",
+    ),
+}
+
+_VERIFY_FAMILIES: dict[str, Family] = {
+    "uv": "python",
+    "pytest": "python",
+    "python": "python",
+    "npm": "node",
+    "pnpm": "node",
+    "yarn": "node",
+    "npx": "node",
+    "cargo": "rust",
+    "go": "go",
+    "make": "make",
+    "gradlew": "jvm",
+    "./gradlew": "jvm",
+    "gradle": "jvm",
+    "mvnw": "jvm",
+    "./mvnw": "jvm",
+    "mvn": "jvm",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +118,46 @@ def resolve_verify_command(configured: str | None, repo_root: Path) -> VerifyCom
         argv=_parse(command, "detected"),
         source="detected",
     )
+
+
+def detect_families(
+    repo_root: Path, verify_argv: Sequence[str] = ()
+) -> frozenset[Family]:
+    """Return the stack families present in ``repo_root``.
+
+    Markers describe the repository, and the first token of ``verify_argv``
+    adds the family the verification command runs even without markers.
+    Multiple matches union, so a polyglot repository reports every family it
+    has a marker or command hint for.
+    """
+    root = Path(repo_root)
+    families: set[Family] = set()
+
+    if any((root / marker).is_file() for marker in _PYTHON_MARKERS):
+        families.add("python")
+
+    if (root / "package.json").is_file():
+        families.add("node")
+
+    if (root / "Cargo.toml").is_file():
+        families.add("rust")
+
+    if (root / "go.mod").is_file():
+        families.add("go")
+
+    makefile = _read_text(root / "Makefile")
+    if makefile is not None and _TEST_TARGET_RE.search(makefile):
+        families.add("make")
+
+    if any((root / marker).is_file() for marker in _JVM_MARKERS):
+        families.add("jvm")
+
+    if verify_argv:
+        family = _VERIFY_FAMILIES.get(verify_argv[0])
+        if family is not None:
+            families.add(family)
+
+    return frozenset(families)
 
 
 def _parse(command: str, origin: str) -> tuple[str, ...]:
