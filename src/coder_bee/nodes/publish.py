@@ -10,7 +10,7 @@ from coder_bee.claims import ClaimRecord
 from coder_bee.errors import CoderBeeError
 from coder_bee.github import DECISIONS_MARKER, PARTIAL_MARKER
 from coder_bee.nodes._common import agent_context, minor_findings, review_from_state
-from coder_bee.schemas import Decision, Finding
+from coder_bee.schemas import Decision, Finding, ImplementationReport, TaskEvidence
 from coder_bee.services import Services
 from coder_bee.state import GraphState
 from coder_bee.tools import make_open_pull_request_tool, make_recent_pull_requests_tool
@@ -119,6 +119,10 @@ def _evidence_comment(state: GraphState) -> str | None:
             block += ["", _fenced(output)]
         sections.append("\n".join(block))
 
+    report = _implementation_report(state)
+    if report is not None and report.tasks:
+        sections.append(_task_verification_section(report.tasks))
+
     review = review_from_state(state)
     if review is not None:
         block = [
@@ -132,6 +136,12 @@ def _evidence_comment(state: GraphState) -> str | None:
             block += ["", "### Non-blocking findings", ""]
             block += [_finding_line(finding) for finding in minors]
         sections.append("\n".join(block))
+
+    if report is not None and report.deferred_minors:
+        sections.append(_deferred_minors_section(report.deferred_minors))
+
+    if review is not None and review.declined_to_judge:
+        sections.append(_declined_to_judge_section(review.declined_to_judge))
 
     decisions = _agent_decisions(state)
     if decisions:
@@ -185,6 +195,60 @@ def _agent_decisions(state: GraphState) -> list[Decision]:
         for payload in state.get("decisions", [])
         if (decision := Decision.model_validate(payload)).made_without_user_input
     ]
+
+
+def _implementation_report(state: GraphState) -> ImplementationReport | None:
+    """Revalidate the implementation report carried in ``state``, if any."""
+    report = state.get("implementation_report")
+    return ImplementationReport.model_validate(report) if report else None
+
+
+def _task_verification_section(tasks: list[TaskEvidence]) -> str:
+    lines = ["## Task verification", ""]
+    for task in tasks:
+        lines.append(f"- **{_single_line(task.title)}** — `{task.status}`")
+        if task.reason:
+            lines.append(f"  - Reason: {_single_line(task.reason)}")
+        for command in task.commands:
+            result = "passed" if command.returncode == 0 else "failed"
+            lines.append(
+                f"  - `{_single_line(command.command)}` — {result} "
+                f"(exit code {command.returncode})"
+            )
+        if task.files:
+            lines.append(
+                "  - Files: " + ", ".join(f"`{path}`" for path in task.files)
+            )
+        if task.notes:
+            lines.append(f"  - Notes: {_single_line(task.notes)}")
+    return "\n".join(lines)
+
+
+def _deferred_minors_section(minors: list[Finding]) -> str:
+    lines = [
+        "## Deferred minors",
+        "",
+        "These non-blocking findings were left for a later change.",
+        "",
+    ]
+    lines.extend(f"- {_finding_line(finding)}" for finding in minors)
+    return "\n".join(lines)
+
+
+def _declined_to_judge_section(questions: list[str]) -> str:
+    lines = [
+        "## Reviewer declined to judge",
+        "",
+        "The reviewer left these for a human decision.",
+        "",
+    ]
+    lines.extend(f"- {_single_line(question)}" for question in questions)
+    return "\n".join(lines)
+
+
+def _single_line(value: str) -> str:
+    """Collapse whitespace so one value stays on one Markdown line."""
+    return " ".join(value.split())
 
 
 def _note_missing_evidence(services: Services, state: GraphState) -> None:

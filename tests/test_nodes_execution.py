@@ -169,7 +169,12 @@ def test_publish_style_examples_skip_generated_pulls(fakes, state):
 def test_publish_skips_empty_evidence_on_reuse(fakes, state):
     register_worktree(fakes, state)
     fakes.github.pr_url = "https://x/pull/1"
-    for key in ("test_evidence", "review", "decisions"):
+    for key in (
+        "test_evidence",
+        "review",
+        "decisions",
+        "implementation_report",
+    ):
         state.pop(key)
 
     out = publish_issue(fakes.services, state)
@@ -721,6 +726,50 @@ def test_publish_omits_non_blocking_section_without_minor_findings(fakes, state)
     publish_issue(fakes.services, state)
 
     assert "Non-blocking findings" not in fakes.github.pr_comments[-1]
+
+
+def test_evidence_comment_lists_task_verification(fakes, state):
+    register_worktree(fakes, state)
+    state["implementation_report"] = ImplementationReport(
+        tasks=[TaskEvidence(title="Add the table", status="done",
+                            commands=[CommandEvidence(command="pytest tests/test_db.py -q", returncode=0)])]
+    ).model_dump()
+    publish_issue(fakes.services, state)
+    comment = fakes.github.pr_comments[-1]
+    assert "## Task verification" in comment
+    assert "Add the table" in comment
+    assert "pytest tests/test_db.py -q" in comment
+
+
+def test_evidence_comment_lists_deferred_minors_and_declined_lines(fakes, state):
+    register_worktree(fakes, state)
+    state["implementation_report"] = ImplementationReport(
+        deferred_minors=[Finding(severity="minor", title="Rename", detail="Shorter name.")]
+    ).model_dump()
+    state["review"] = ReviewResult(
+        verdict="approve", summary="ok", findings=[],
+        declined_to_judge=["Concurrency is outside the spec."],
+    ).model_dump()
+    publish_issue(fakes.services, state)
+    comment = fakes.github.pr_comments[-1]
+    assert "## Deferred minors" in comment and "Rename" in comment
+    assert "## Reviewer declined to judge" in comment
+    assert "Concurrency is outside the spec." in comment
+
+
+def test_publish_omits_empty_task_and_deferral_sections(fakes, state):
+    register_worktree(fakes, state)
+    state.pop("implementation_report")
+    state["review"] = ReviewResult(
+        verdict="approve", summary="ok", findings=[], declined_to_judge=[]
+    ).model_dump()
+
+    publish_issue(fakes.services, state)
+
+    comment = fakes.github.pr_comments[-1]
+    assert "## Task verification" not in comment
+    assert "## Deferred minors" not in comment
+    assert "## Reviewer declined to judge" not in comment
 
 
 def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
