@@ -332,133 +332,6 @@ def test_plan_lets_the_agent_write_the_document(monkeypatch, tmp_path):
     assert path.read_text() == "# Plan\n"
 
 
-def test_implement_adds_run_command_tool(monkeypatch, tmp_path):
-    seen = {}
-
-    class FakeAgent:
-        def invoke(self, payload):
-            seen["payload"] = payload
-            return {"messages": [AIMessage(content="implemented")]}
-
-    def fake_create(**kw):
-        seen.update(kw)
-        return FakeAgent()
-
-    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
-    patch_model(monkeypatch, object())
-
-    backend = agents.DeepAgentBackend(
-        cfg(tmp_path),
-        skills_dir=tmp_path / "skills",
-        runner=FakeRunner(),
-        session_id="s",
-    )
-    out = backend.implement(ctx(tmp_path), design="# Design", plan="# Plan")
-
-    assert out == "implemented"
-    assert [tool.name for tool in seen["tools"]] == ["run_command"]
-    prompt = seen["payload"]["messages"][-1]["content"]
-    assert "# Design" in prompt
-    assert "# Plan" in prompt
-
-
-def test_implement_uses_fix_prompt_for_review_findings(monkeypatch, tmp_path):
-    seen = {}
-
-    class FakeAgent:
-        def invoke(self, payload):
-            seen["payload"] = payload
-            return {"messages": [AIMessage(content="fixed")]}
-
-    def fake_create(**kw):
-        seen.update(kw)
-        return FakeAgent()
-
-    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
-    patch_model(monkeypatch, object())
-
-    backend = agents.DeepAgentBackend(
-        cfg(tmp_path),
-        skills_dir=tmp_path / "skills",
-        runner=FakeRunner(),
-        session_id="s",
-    )
-    out = backend.implement(
-        ctx(tmp_path),
-        design="# Settled design\n\nUse Postgres.",
-        plan="# Settled plan\n\nWrite the failing test first.",
-        findings=[
-            Finding(
-                severity="major",
-                title="Missing regression test",
-                detail="The fix has no test.",
-            )
-        ],
-    )
-
-    assert out == "fixed"
-    assert "run_command" in [tool.name for tool in seen["tools"]]
-    prompt = seen["payload"]["messages"][-1]["content"]
-    assert "Fix review findings" in prompt
-    assert "Missing regression test" in prompt
-    assert "receiving-code-review" in prompt
-    assert "# Settled design" in prompt
-    assert "Use Postgres." in prompt
-    assert "# Settled plan" in prompt
-    assert "Write the failing test first." in prompt
-
-
-def test_implement_keeps_a_legacy_prompt_without_controller_instructions(
-    monkeypatch, tmp_path
-):
-    seen = {}
-
-    class FakeAgent:
-        def invoke(self, payload):
-            seen["payload"] = payload
-            return {"messages": [AIMessage(content="implemented")]}
-
-    def fake_create(**kw):
-        seen.update(kw)
-        return FakeAgent()
-
-    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
-    patch_model(monkeypatch, object())
-
-    backend = agents.DeepAgentBackend(
-        cfg(tmp_path),
-        skills_dir=tmp_path / "skills",
-        runner=FakeRunner(),
-        session_id="s",
-    )
-    out = backend.implement(ctx(tmp_path), design="# Design", plan="# Plan")
-
-    assert out == "implemented"
-    assert [tool.name for tool in seen["tools"]] == ["run_command"]
-    assert "subagents" not in seen
-    prompt = seen["payload"]["messages"][-1]["content"]
-    assert "# Design" in prompt and "# Plan" in prompt
-    assert "run_command" in prompt
-    assert "failing test first" in prompt.lower()
-    assert "/ledger" not in prompt
-    assert "subagent-driven-development" not in prompt
-    assert "worktree_diff" not in prompt
-
-
-def test_implement_requires_a_command_runner(monkeypatch, tmp_path):
-    def no_agent(**kw):
-        raise AssertionError("implement must not build an agent without a runner")
-
-    monkeypatch.setattr(agents, "create_deep_agent", no_agent)
-    patch_model(monkeypatch, object())
-
-    backend = agents.DeepAgentBackend(
-        cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
-    )
-    with pytest.raises(agents.AgentError):
-        backend.implement(ctx(tmp_path), design="# Design", plan="# Plan")
-
-
 def test_publish_passes_tools_and_returns_the_final_message(monkeypatch, tmp_path):
     seen = {}
 
@@ -617,7 +490,7 @@ def test_implement_builds_the_sdd_controller_and_subagents(monkeypatch, tmp_path
         runner=FakeRunner(),
         session_id="s",
     )
-    out = backend.implement_sdd(
+    out = backend.implement(
         ctx(tmp_path),
         design="# Design",
         plan="# Plan",
@@ -667,7 +540,7 @@ def test_implement_fix_mode_includes_findings_and_the_prior_report(monkeypatch, 
         runner=FakeRunner(),
         session_id="s",
     )
-    out = backend.implement_sdd(
+    out = backend.implement(
         ctx(tmp_path),
         design="# Design",
         plan="# Plan",
@@ -692,7 +565,7 @@ def test_implement_fix_mode_includes_findings_and_the_prior_report(monkeypatch, 
     assert "Do not dispatch a task reviewer" in prompt
 
 
-def test_implement_sdd_controller_has_only_the_diff_and_a_ledger(monkeypatch, tmp_path):
+def test_implement_controller_has_only_the_diff_and_a_ledger(monkeypatch, tmp_path):
     seen = {}
     specs = []
     report = ImplementationReport(summary="done")
@@ -719,7 +592,7 @@ def test_implement_sdd_controller_has_only_the_diff_and_a_ledger(monkeypatch, tm
         runner=FakeRunner(),
         session_id="s",
     )
-    backend.implement_sdd(
+    backend.implement(
         ctx(tmp_path),
         design="# Design",
         plan="# Plan",
@@ -752,7 +625,7 @@ def test_implement_sdd_controller_has_only_the_diff_and_a_ledger(monkeypatch, tm
     assert not ledger_root.exists()
 
 
-def test_implement_sdd_controller_can_write_only_the_ledger(monkeypatch, tmp_path):
+def test_implement_controller_can_write_only_the_ledger(monkeypatch, tmp_path):
     seen = {}
     report = ImplementationReport(summary="done")
 
@@ -781,7 +654,7 @@ def test_implement_sdd_controller_can_write_only_the_ledger(monkeypatch, tmp_pat
         runner=FakeRunner(),
         session_id="s",
     )
-    backend.implement_sdd(
+    backend.implement(
         ctx(tmp_path),
         design="# Design",
         plan="# Plan",
@@ -797,7 +670,7 @@ def test_implement_sdd_controller_can_write_only_the_ledger(monkeypatch, tmp_pat
     assert not (tmp_path / "src" / "app.py").exists()
 
 
-def test_implement_sdd_requires_a_structured_response(monkeypatch, tmp_path):
+def test_implement_requires_a_structured_response(monkeypatch, tmp_path):
     class FakeAgent:
         def invoke(self, payload):
             return {"messages": [AIMessage(content="implemented")]}
@@ -815,7 +688,7 @@ def test_implement_sdd_requires_a_structured_response(monkeypatch, tmp_path):
         session_id="s",
     )
     with pytest.raises(agents.AgentError, match="controller"):
-        backend.implement_sdd(
+        backend.implement(
             ctx(tmp_path),
             design="# Design",
             plan="# Plan",
@@ -824,9 +697,9 @@ def test_implement_sdd_requires_a_structured_response(monkeypatch, tmp_path):
         )
 
 
-def test_implement_sdd_requires_a_command_runner(monkeypatch, tmp_path):
+def test_implement_requires_a_command_runner(monkeypatch, tmp_path):
     def no_agent(**kw):
-        raise AssertionError("implement_sdd must not build an agent without a runner")
+        raise AssertionError("implement must not build an agent without a runner")
 
     monkeypatch.setattr(agents, "create_deep_agent", no_agent)
 
@@ -834,7 +707,7 @@ def test_implement_sdd_requires_a_command_runner(monkeypatch, tmp_path):
         cfg(tmp_path), skills_dir=tmp_path / "skills", runner=None, session_id="s"
     )
     with pytest.raises(agents.AgentError):
-        backend.implement_sdd(
+        backend.implement(
             ctx(tmp_path),
             design="# Design",
             plan="# Plan",

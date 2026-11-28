@@ -59,6 +59,7 @@ def test_happy_path_reaches_publish(fakes):
     assert not Path(result["design_path"]).exists()
     assert not Path(result["plan_path"]).exists()
     assert result["test_evidence"]["returncode"] == 0
+    assert result["implementation_report"]["tasks"][0]["status"] == "done"
     record = fakes.claims.read(REPO, 7)
     assert record is not None
     assert record.branch == BRANCH

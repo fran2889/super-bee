@@ -418,57 +418,6 @@ every finding, and the declined-to-judge lines.
 """
 
 
-def _legacy_implement_prompt(
-    issue: Issue,
-    design: str,
-    plan: str,
-    instructions: str = "",
-) -> str:
-    """Build the pre-SDD prompt for the old string-returning ``implement``.
-
-    Private and temporary: Task 9 removes the old method and this builder
-    together. It must never mention the ledger, subagents, or ``worktree_diff``,
-    because that path has none of them and would write a ledger file into the
-    worktree.
-    """
-    return f"""# Implement: {issue.title}
-
-You are the coder-bee implementation agent. Follow
-`/skills/executing-plans/SKILL.md` and `/skills/test-driven-development/SKILL.md`.
-The worktree already contains the target repository checked out on the run's
-branch.
-
-{_issue_section(issue)}
-
-## Design document
-
-{_text_or_none(design, "(empty)")}
-
-## Implementation plan
-
-{_text_or_none(plan, "(empty)")}
-
-{_instructions_section(instructions)}
-
-## Rules
-
-- Follow the plan task by task. Write the failing test first, run it, implement
-  until it passes, then refactor.
-- Work only inside the worktree. Do not commit, branch, push, label, or comment:
-  the harness owns git and GitHub.
-- Use the `run_command` tool for tests and builds. It runs one allowlisted
-  command without a shell; you cannot run `git` or `gh`.
-- Do not weaken, skip, or delete existing tests to make the suite pass.
-- If the plan is wrong or blocked by something it did not foresee, make the
-  smallest defensible change and report it instead of stopping silently.
-
-## What to return
-
-Return a concise report of what changed, the exact commands you ran with their
-results, and anything unfinished.
-"""
-
-
 def review_prompt(
     issue: Issue,
     design: str,

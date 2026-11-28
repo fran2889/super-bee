@@ -11,7 +11,7 @@ from coder_bee.github import PullRequestSummary
 from coder_bee.gitops import WorktreeRef
 from coder_bee.nodes.brainstorm import brainstorm_issue, route_after_brainstorm
 from coder_bee.nodes.fail import fail_issue
-from coder_bee.nodes.implement import implement_issue
+from coder_bee.nodes.implement import implement_issue, validate_report
 from coder_bee.nodes.needs_input import request_input
 from coder_bee.nodes.publish import publish_issue
 from coder_bee.nodes.review import (
@@ -25,7 +25,14 @@ from coder_bee.nodes.verify import (
     route_after_verify,
     verify_issue,
 )
-from coder_bee.schemas import Finding, ReviewResult
+from coder_bee.schemas import (
+    CommandEvidence,
+    Decision,
+    Finding,
+    ImplementationReport,
+    ReviewResult,
+    TaskEvidence,
+)
 
 
 def register_worktree(fakes, state):
@@ -301,10 +308,11 @@ def test_implement_commits_and_passes_review_findings(fakes, state):
 
     implement_issue(fakes.services, state)
 
-    _, design, plan, findings = fakes.agents.implemented[-1]
-    assert design == Path(state["design_path"]).read_text(encoding="utf-8")
-    assert plan == Path(state["plan_path"]).read_text(encoding="utf-8")
-    assert findings == (finding,)
+    call = fakes.agents.implement_calls[-1]
+    assert call["design"] == Path(state["design_path"]).read_text(encoding="utf-8")
+    assert call["plan"] == Path(state["plan_path"]).read_text(encoding="utf-8")
+    assert call["findings"] == [finding]
+    assert call["prior_report"] is None
     assert fakes.git.commits == ["fix: address review findings for issue #7"]
     assert fakes.git.resets == []
 
@@ -323,6 +331,134 @@ def test_implement_keeps_the_head_when_the_agent_did_not_move_it(fakes, state):
 
     assert fakes.git.resets == []
     assert len(fakes.git.heads) == 2
+
+
+def test_implement_returns_a_valid_report_and_commits(fakes, state):
+    out = implement_issue(fakes.services, state)
+    assert out["implementation_report"]["tasks"][0]["status"] == "done"
+    assert fakes.git.commits == ["feat: implement issue #7"]
+
+
+def test_implement_rejects_a_done_task_without_evidence(fakes, state):
+    fakes.agents.implementation_report = ImplementationReport(
+        tasks=[TaskEvidence(title="Add the table", status="done")]
+    )
+    out = implement_issue(fakes.services, state)
+    assert "invalid report" in out["error"]
+    assert fakes.git.commits == []
+
+
+def test_implement_rejects_a_blocked_task(fakes, state):
+    fakes.agents.implementation_report = ImplementationReport(
+        tasks=[TaskEvidence(title="Add the table", status="blocked", reason="Ambiguous schema")]
+    )
+    out = implement_issue(fakes.services, state)
+    assert "blocked" in out["error"]
+
+
+def test_implement_commits_nothing_for_a_blocked_report(fakes, state):
+    fakes.agents.implementation_report = ImplementationReport(
+        tasks=[TaskEvidence(title="Add the table", status="blocked", reason="Ambiguous schema")]
+    )
+
+    implement_issue(fakes.services, state)
+
+    assert fakes.git.commits == []
+    assert fakes.git.resets == []
+
+
+def test_implement_merges_rulings_into_the_decision_log(fakes, state):
+    fakes.agents.implementation_report = ImplementationReport(
+        tasks=[TaskEvidence(title="Add the table", status="done",
+                            commands=[CommandEvidence(command="pytest -q", returncode=0)])],
+        rulings=[Decision(topic="Column name", chosen="state", rationale="Matches the table.")],
+    )
+    out = implement_issue(fakes.services, state)
+    assert any(d["topic"] == "Column name" for d in out["decisions"])
+
+
+def test_implement_fix_mode_passes_findings_and_the_prior_report(fakes, state):
+    state["review"] = ReviewResult(
+        verdict="changes_requested", summary="fix",
+        findings=[Finding(severity="major", title="Bug", detail="Broken.")],
+    ).model_dump()
+    state["implementation_report"] = ImplementationReport(summary="first").model_dump()
+    implement_issue(fakes.services, state)
+    call = fakes.agents.implement_calls[-1]
+    assert call["findings"][0].title == "Bug"
+    assert call["prior_report"].summary == "first"
+    assert fakes.git.commits == ["fix: address review findings for issue #7"]
+
+
+def test_implement_deduplicates_rulings_already_in_the_decision_log(fakes, state):
+    state["decisions"] = [
+        Decision(topic="Column name", chosen="state", rationale="Existing.").model_dump()
+    ]
+    fakes.agents.implementation_report = ImplementationReport(
+        tasks=[TaskEvidence(title="Add the table", status="done",
+                            commands=[CommandEvidence(command="pytest -q", returncode=0)])],
+        rulings=[Decision(topic="column NAME", chosen="State", rationale="Duplicate.")],
+    )
+
+    out = implement_issue(fakes.services, state)
+
+    assert [decision["topic"] for decision in out["decisions"]] == ["Column name"]
+
+
+def test_implement_passes_a_worktree_diff_from_the_starting_head(fakes, state):
+    fakes.git.queue_heads(["start-sha", "start-sha"])
+
+    implement_issue(fakes.services, state)
+
+    assert fakes.git.worktree_diff_bases == ["start-sha"]
+
+
+def test_validate_report_accepts_a_done_task_with_command_evidence():
+    report = ImplementationReport(
+        tasks=[
+            TaskEvidence(
+                title="Add the table",
+                status="done",
+                commands=[CommandEvidence(command="pytest -q", returncode=0)],
+            )
+        ]
+    )
+
+    assert validate_report(report) == []
+
+
+def test_validate_report_rejects_a_report_without_tasks():
+    assert validate_report(ImplementationReport()) == ["the report has no tasks"]
+
+
+def test_validate_report_reports_every_task_problem():
+    report = ImplementationReport(
+        tasks=[
+            TaskEvidence(title="", status="done"),
+            TaskEvidence(title="Blocked task", status="blocked"),
+        ]
+    )
+
+    problems = validate_report(report)
+
+    assert any("empty title" in problem for problem in problems)
+    assert any(
+        "Blocked task" in problem and "reason" in problem for problem in problems
+    )
+
+
+def test_validate_report_rejects_a_blank_command_evidence_entry():
+    report = ImplementationReport(
+        tasks=[
+            TaskEvidence(
+                title="Add the table",
+                status="done",
+                commands=[CommandEvidence(command=" ", returncode=0)],
+            )
+        ]
+    )
+
+    assert any("command evidence" in problem for problem in validate_report(report))
 
 
 def test_review_forwards_the_diff_and_verification_evidence(fakes, state):

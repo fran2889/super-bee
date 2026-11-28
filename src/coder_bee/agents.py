@@ -106,14 +106,6 @@ class AgentBackend(Protocol):
         ctx: AgentContext,
         design: str,
         plan: str,
-        findings: Sequence[Finding] = (),
-    ) -> str: ...
-
-    def implement_sdd(
-        self,
-        ctx: AgentContext,
-        design: str,
-        plan: str,
         *,
         implement_base_sha: str,
         diff: Callable[[], str],
@@ -240,30 +232,6 @@ class DeepAgentBackend:
         ctx: AgentContext,
         design: str,
         plan: str,
-        findings: Sequence[Finding] = (),
-    ) -> str:
-        if self.runner is None:
-            raise AgentError("implement requires a command runner")
-        if findings:
-            prompt = _with_documents(
-                prompts.fix_prompt(ctx.issue, findings, ctx.instructions), design, plan
-            )
-        else:
-            prompt = prompts._legacy_implement_prompt(
-                ctx.issue, design, plan, ctx.instructions
-            )
-        tool = make_run_command_tool(
-            ctx.worktree,
-            CommandPolicy.from_commands(self.config.allowed_commands),
-            self.runner,
-        )
-        return _last_text(self._invoke(self._agent(ctx, tools=[tool]), prompt))
-
-    def implement_sdd(
-        self,
-        ctx: AgentContext,
-        design: str,
-        plan: str,
         *,
         implement_base_sha: str,
         diff: Callable[[], str],
@@ -279,7 +247,7 @@ class DeepAgentBackend:
         method carries the value through the interface rather than using it.
         """
         if self.runner is None:
-            raise AgentError("implement_sdd requires a command runner")
+            raise AgentError("implement requires a command runner")
         mode = "fix" if findings or prior_report is not None else "plan"
         prompt = prompts.implement_prompt(
             ctx.issue,
@@ -478,20 +446,6 @@ def _virtual_path(worktree: Path, path: Path) -> str:
         return "/" + Path(path).relative_to(worktree).as_posix()
     except ValueError as exc:
         raise AgentError(f"{path} is outside the worktree {worktree}") from exc
-
-
-def _with_documents(prompt: str, design: str, plan: str) -> str:
-    """Append the settled design and plan to a fix-round prompt."""
-    return f"""{prompt.rstrip()}
-
-## Design document
-
-{design.strip() or "(none)"}
-
-## Implementation plan
-
-{plan.strip() or "(none)"}
-"""
 
 
 def _last_text(result: dict[str, Any]) -> str:

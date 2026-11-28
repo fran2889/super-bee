@@ -24,10 +24,13 @@ from coder_bee.gitops import Worktree, WorktreeRef
 from coder_bee.schemas import (
     BrainstormResult,
     BuilderCheckResult,
+    CommandEvidence,
     Decision,
+    ImplementationReport,
     NameResult,
     Question,
     ReviewResult,
+    TaskEvidence,
 )
 from coder_bee.services import Services
 from coder_bee.state import GraphState, initial_state
@@ -360,6 +363,19 @@ class FakeAgents:
         self.builder_check_calls: list[tuple] = []
         self.builder_check_error: Exception | None = None
         self.implemented: list[tuple] = []
+        self.implementation_report = ImplementationReport(
+            tasks=[
+                TaskEvidence(
+                    title="Add the state table",
+                    status="done",
+                    commands=[CommandEvidence(command="pytest -q", returncode=0)],
+                    files=["app/oauth.py"],
+                    notes="Added the table and verified the callback.",
+                )
+            ],
+            summary="Implemented the plan.",
+        )
+        self.implement_calls: list[dict] = []
         self.implement_error: Exception | None = None
         self.reviews: list[tuple] = []
         self.review_error: Exception | None = None
@@ -438,12 +454,28 @@ class FakeAgents:
         ctx: AgentContext,
         design: str,
         plan: str,
+        *,
+        implement_base_sha: str,
+        diff,
         findings=(),
-    ) -> str:
+        prior_report: ImplementationReport | None = None,
+    ) -> ImplementationReport:
         if self.implement_error is not None:
             raise self.implement_error
         self.implemented.append((ctx, design, plan, tuple(findings)))
-        return "implemented"
+        self.implement_calls.append(
+            {
+                "ctx": ctx,
+                "design": design,
+                "plan": plan,
+                "implement_base_sha": implement_base_sha,
+                "diff": diff,
+                "diff_output": diff(),
+                "findings": list(findings),
+                "prior_report": prior_report,
+            }
+        )
+        return self.implementation_report
 
     def review(
         self,
