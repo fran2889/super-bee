@@ -245,10 +245,12 @@ class DeepAgentBackend:
         ``/ledger/`` outside the worktree. ``implement_base_sha`` is the commit
         the implement node recorded; the node builds ``diff`` from it, so this
         method carries the value through the interface rather than using it.
+        Blocking ``findings`` select fix mode; a prior report alone is context,
+        not a reason to relabel the pass as a fix.
         """
         if self.runner is None:
             raise AgentError("implement requires a command runner")
-        mode = "fix" if findings or prior_report is not None else "plan"
+        mode = "fix" if findings else "plan"
         prompt = prompts.implement_prompt(
             ctx.issue,
             design,

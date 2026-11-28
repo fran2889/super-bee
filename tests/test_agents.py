@@ -558,11 +558,54 @@ def test_implement_fix_mode_includes_findings_and_the_prior_report(monkeypatch, 
 
     assert out is report
     prompt = seen["payload"]["messages"][-1]["content"]
+    assert "## Fix mode" in prompt
+    assert "## Plan mode" not in prompt
     assert "Missing regression test" in prompt
     assert "The fix has no test." in prompt
     assert "first pass" in prompt
     assert "merged report" in prompt
     assert "Do not dispatch a task reviewer" in prompt
+
+
+def test_implement_uses_plan_mode_when_only_a_prior_report_is_present(
+    monkeypatch, tmp_path
+):
+    seen = {}
+    report = ImplementationReport(summary="done")
+    prior = ImplementationReport(summary="first pass")
+
+    class FakeAgent:
+        def invoke(self, payload):
+            seen["payload"] = payload
+            return {"structured_response": report}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return FakeAgent()
+
+    monkeypatch.setattr(agents, "create_deep_agent", fake_create)
+    patch_model(monkeypatch, object())
+
+    backend = agents.DeepAgentBackend(
+        cfg(tmp_path),
+        skills_dir=tmp_path / "skills",
+        runner=FakeRunner(),
+        session_id="s",
+    )
+    out = backend.implement(
+        ctx(tmp_path),
+        design="# Design",
+        plan="# Plan",
+        implement_base_sha="base-sha",
+        diff=lambda: "",
+        prior_report=prior,
+    )
+
+    assert out is report
+    prompt = seen["payload"]["messages"][-1]["content"]
+    assert "## Plan mode" in prompt
+    assert "Dispatch one implementer per plan task" in prompt
+    assert "## Fix mode" not in prompt
 
 
 def test_implement_controller_has_only_the_diff_and_a_ledger(monkeypatch, tmp_path):
