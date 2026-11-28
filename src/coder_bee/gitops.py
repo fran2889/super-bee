@@ -368,9 +368,21 @@ class Git:
         return self._run("diff", f"{base_sha}...HEAD").stdout
 
     def worktree_diff(self, base_sha: str) -> str:
-        """Return the working-tree diff from base, including untracked files."""
+        """Return the working-tree diff from base, including untracked files.
+
+        Untracked files are included through intent-to-add index entries, which
+        are cleared again afterwards. Only paths that were untracked are reset,
+        so already-staged changes survive and a later ``commit_tracked`` cannot
+        pick the untracked files up.
+        """
+        listed = self._run("ls-files", "--others", "--exclude-standard", "-z")
+        untracked = [path for path in listed.stdout.split("\0") if path]
         self._run("add", "-N", "--", ".")
-        return self._run("diff", base_sha, "--", ".").stdout
+        try:
+            return self._run("diff", base_sha, "--", ".").stdout
+        finally:
+            if untracked:
+                self._run("--literal-pathspecs", "reset", "--quiet", "--", *untracked)
 
     def push(self, branch: str) -> None:
         """Push ``branch`` and set its upstream; never force-push."""

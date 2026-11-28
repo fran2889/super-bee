@@ -342,6 +342,41 @@ def test_worktree_diff_includes_uncommitted_and_untracked_files(tmp_path):
     assert "a.txt" in diff and "new.txt" in diff
 
 
+def test_worktree_diff_leaves_no_index_residue(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    base = g.head()
+    (repo / "a.txt").write_text("changed")
+    (repo / "new.txt").write_text("new")
+
+    diff = g.worktree_diff(base)
+
+    assert "a.txt" in diff and "new.txt" in diff
+    assert git(repo, "diff", "--cached", "--name-only") == ""
+    sha = g.commit_tracked("test: tracked only")
+    assert sha is not None
+    assert git(repo, "show", "--name-only", "--format=", sha) == "a.txt"
+    assert git(repo, "status", "--porcelain") == "?? new.txt"
+
+
+def test_worktree_diff_keeps_staged_changes(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    base = g.head()
+    (repo / "a.txt").write_text("changed")
+    git(repo, "add", "a.txt")
+    (repo / "new.txt").write_text("new")
+
+    diff = g.worktree_diff(base)
+
+    assert "new.txt" in diff
+    assert git(repo, "diff", "--cached", "--name-only") == "a.txt"
+    assert git(repo, "status", "--porcelain").splitlines() == [
+        "M  a.txt",
+        "?? new.txt",
+    ]
+
+
 def test_reset_soft_keeps_changes_staged(tmp_path):
     repo = make_repo(tmp_path / "repo")
     g = Git(repo, SubprocessRunner())
