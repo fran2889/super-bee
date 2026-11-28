@@ -111,6 +111,11 @@ Two frictions motivated the change:
 - Fresh-context builder check using
   `skills/brainstorming/builder-check-prompt.md`, with read-only worktree access
   and the domain "software engineer".
+- The pinned prompt asks only for ranked questions. `prompts.py` wraps it with
+  the three-pile output contract instead of editing the vendored skill: classify
+  every question as answered by the document (give the answer), minor (settle it
+  with a `Decision`), or theirs (a human must decide). Return an empty list
+  rather than prose when a pile is empty.
 - Returns `BuilderCheckResult`:
   - `answered`: questions the document already answers, with the answer to add.
   - `minor_decisions`: calls a sensible builder can settle, as `Decision`s.
@@ -141,21 +146,42 @@ Two frictions motivated the change:
     the implementer report, the cumulative diff, and the global constraints. It
     returns spec compliance, quality verdict, findings, and declined-to-judge
     lines.
-- Controller tools: filesystem, `run_command`, a read-only `worktree_diff` tool
-  (`Git.diff` from `worktree_base_sha`), and a writable `/ledger/` mount outside
-  the worktree for `progress.md`.
+- Controller tools: filesystem, `run_command`, a read-only `worktree_diff` tool,
+  and a writable `/ledger/` mount outside the worktree for `progress.md`.
+- `worktree_diff` returns the working-tree diff from the commit the implement
+  node started on (`implement_base_sha`, recorded by the node), plus untracked
+  files. `Git.diff` is `git diff <base>...HEAD` and would miss uncommitted
+  implementation work; the final `review` keeps the HEAD-based diff because the
+  graph has committed by then.
 - Per task: dispatch implementer → TDD red/green evidence → dispatch task
-  reviewer → fix loop up to `max_review_rounds`, resuming the same implementer
-  for the first rounds and recording rulings and deferred minors.
+  reviewer → fix loop up to `max_review_rounds`, re-dispatching a fresh
+  implementer with the prior report and recording rulings and deferred minors.
+  Deep Agents' `task` tool starts a fresh subagent per call; there is no
+  live-subagent resume.
+- Review-driven fix rounds reuse the same node in `fix` mode: one fresh
+  implementer receives the blocking findings, the prior report, and the design
+  and plan. The controller returns a merged report that keeps the task evidence
+  and adds the fixes. The graph's `review` is the scoped re-review, so the
+  controller does not dispatch a second reviewer for fixes.
 - The graph commits one change after the node, as today: `reset_soft` to the
   expected head, then `commit_all`. The controller must not commit.
 - The controller returns `ImplementationReport` through structured output: tasks
   with status and command evidence, rulings, deferred minors, summary, and
-  unfinished work. The graph validates it; a missing or invalid report fails the
-  node.
-- Cumulative-diff tradeoff: task reviewers see the whole branch so far and are
-  scoped to the task's files. If that proves noisy, a `commit_task` tool can
-  give per-task diffs; not in v1.
+  unfinished work. The graph validates it before routing:
+  - every task has a title and a status;
+  - every `done` task has at least one command evidence entry with a command and
+    an integer return code;
+  - every `blocked` task has a reason.
+
+  A `blocked` task, or an invalid report, fails the node with the reasons. A
+  task review that exhausts its fix rounds with an unresolved critical or major
+  marks the task `blocked`, so the anti-goal holds: no PR ships it.
+- Task reviewers return structured JSON in a `ToolMessage`; the controller's
+  report is the only structured state. The graph cannot detect a finding the
+  controller omits; the final `review` is the backstop.
+- Cumulative-diff tradeoff: task reviewers see the whole implementation so far
+  and are scoped to the task's files. If that proves noisy, a `commit_task` tool
+  can give per-task diffs; not in v1.
 - The final whole-branch review stays the graph's `review` node; the controller
   does not duplicate it.
 
@@ -179,7 +205,10 @@ Two frictions motivated the change:
   vision document, list what you decline to judge, read-only, no subagents.
 - The reviewer also receives the `ImplementationReport` and the plan's Review
   Focus.
-- Blocking findings use the existing fix loop: `implement → verify → review`.
+- Blocking findings route back to `implement` in `fix` mode: one fresh
+  implementer, the findings, the prior report, and the design and plan; the
+  returned report merges the fix evidence. The graph's `review` is the
+  re-review, so the controller does not dispatch a second reviewer.
 - A clean review with declined-to-judge lines publishes; those lines appear in
   the evidence comment as "Reviewer declined to judge — human decision." This is
   the deferred-approval adaptation; nothing is dropped silently.
@@ -202,11 +231,20 @@ Two frictions motivated the change:
 
 ### Command surface
 
-- Family detection reuses the verify detection signals and returns a `family`
-  (python, node, rust, go, make, jvm, unknown).
-- When `allowed_commands` was not explicitly configured, the run adds the
-  family's curated prefixes:
-  - Python: `uv run`, `pytest`, `python -m pytest`, `ruff`, `mypy` (defaults).
+- Family detection is independent of the verify command: it reads repo markers
+  (`uv.lock`/`pyproject.toml`, `package.json`, `Cargo.toml`, `go.mod`,
+  `Makefile`, `gradlew`/`mvnw`/`pom.xml`) and the verify command's argv, then
+  returns a set of families. An explicit `verify_command` still gets markers and
+  the command hint, so the common configured case is not left at `unknown`.
+  Multiple matching families union their prefixes.
+- `ResolvedConfig` records whether `allowed_commands` was explicitly configured;
+  the resolved value alone cannot tell, because `GlobalConfig` defaults to the
+  built-in list.
+- An explicit `allowed_commands` list wins. The canonical verify command's first
+  token is still added as today.
+- When the list was not explicit, the run uses the detected families' curated
+  prefixes:
+  - Python: `uv run`, `pytest`, `python -m pytest`, `ruff`, `mypy`.
   - Node: `npm test`, `npm run`, `pnpm test`, `pnpm run`, `yarn test`,
     `yarn run`; optional `npx --no-install`.
   - Rust: `cargo test`, `cargo clippy`, `cargo fmt`, `cargo build`,
@@ -215,8 +253,12 @@ Two frictions motivated the change:
   - Make: `make`.
   - JVM: `./gradlew test`, `./gradlew check`, `./gradlew build`,
     `./mvnw test`, `./mvnw verify`, `./mvnw package`.
-- An explicit `allowed_commands` list wins; the canonical verify command's first
-  token is still added as today.
+- When no family is detected, the run falls back to the built-in defaults.
+- Whether a detected family *replaces* the built-in defaults or *extends* them is
+  the one open policy decision. Replace keeps the surface tight and relevant and
+  drops `uv sync`/`npm run` from a Rust or Go repo; extend never removes a
+  capability but carries every family's broad prefixes and keeps the network
+  installs. The recommendation is replace with a no-family fallback.
 - Replace the bare `yarn` and `pnpm` defaults with `yarn test`, `yarn run`,
   `pnpm test`, and `pnpm run`, closing `yarn publish` and `pnpm publish`.
 - Keep token-prefix matching, denied tokens, and no-shell validation. The
@@ -253,18 +295,23 @@ resolve -> claim -> prepare
   optional structural check.
 - How to mount `/ledger/` in the composite backend and how the controller writes
   to it.
-- How to build the read-only `worktree_diff` tool and what it returns on an
-  empty diff.
+- How to implement `worktree_diff` without disturbing the index the graph will
+  commit (intent-to-add versus untracked-file enumeration).
 - How to extend the fake agents in tests for subagents and structured reports.
 - How to keep the single-commit policy while the controller has task-level
   reviews.
-- How to record family detection without breaking the public `VerifyCommand`
-  contract, or with a compatible change.
+- How to carry the detected families through `ResolvedConfig`, the CLI, and
+  `_services_from_configurable` without breaking the public `VerifyCommand`
+  contract.
 - How to update the README graph, phases, deviation, and command sections.
 
 ## Risks and open questions
 
 - Subagent cost and latency; the report and ledger make it observable.
+- Re-dispatching a fresh implementer per round costs a re-read; the report file
+  keeps it bounded.
+- The controller transcribes task-review JSON into the report; an omitted finding
+  is invisible to the graph, and the final review is the backstop.
 - Controller non-compliance with the plan; report validation fails the node.
 - Cumulative-diff review noise; the `commit_task` alternative is documented.
 - Builder check over-asking; a needs-input stop is expensive and loses the
@@ -288,8 +335,9 @@ resolve -> claim -> prepare
   than ruled on by the executor.
 - The worktree is removed after publication instead of kept for PR feedback.
 - The per-task cap is `max_review_rounds`, not SDD's fixed five, and the
-  controller resumes the same implementer instead of escalating models, because
-  there is no per-role tier config.
+  controller re-dispatches a fresh implementer with the prior report instead of
+  resuming a live subagent or escalating models, because Deep Agents' `task` tool
+  has no child-session resume and there is no per-role tier config.
 - `finishing-a-development-branch`'s final suite run is represented by
   `verified_head`, not a literal second run.
 
