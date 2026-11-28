@@ -172,6 +172,7 @@ class FakeGit:
     def __init__(self, repo_dir: Path) -> None:
         self.repo_dir = repo_dir
         self.commits: list[str] = []
+        self.tracked_commits: list[str] = []
         self.pushes: list[str] = []
         self.resets: list[str] = []
         self.removed: list[Path] = []
@@ -197,7 +198,14 @@ class FakeGit:
         return self._queued_heads.pop(0) if self._queued_heads else BASE_SHA
 
     def status_porcelain(self) -> str:
-        return self.statuses.pop(0) if self.statuses else ""
+        if not self.statuses:
+            return ""
+        tracked = [
+            line
+            for line in self.statuses.pop(0).splitlines()
+            if not line.startswith("??")
+        ]
+        return "\n".join(tracked)
 
     def resolve_base(self, base_branch: str) -> str:
         self.resolved_bases.append(base_branch)
@@ -264,6 +272,16 @@ class FakeGit:
     ) -> str | None:
         self.commits.append(message)
         return f"commit-{len(self.commits)}"
+
+    def commit_tracked(
+        self,
+        message: str,
+        *,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> str | None:
+        self.tracked_commits.append(message)
+        return f"tracked-commit-{len(self.tracked_commits)}"
 
     def diff(self, base_sha: str) -> str:
         self.diff_bases.append(base_sha)

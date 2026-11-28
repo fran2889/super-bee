@@ -287,7 +287,30 @@ class Git:
         An explicit git identity is carried into the commit so cached clones
         outside the user's global git ``includeIf`` paths still work.
         """
-        self._run("add", "-A")
+        return self._commit(("add", "-A"), message, author_name, author_email)
+
+    def commit_tracked(
+        self,
+        message: str,
+        *,
+        author_name: str | None = None,
+        author_email: str | None = None,
+    ) -> str | None:
+        """Commit changes to tracked files, leaving untracked files alone.
+
+        Verification may leave build artifacts behind; those stay untracked
+        instead of being folded into the graph-owned commit.
+        """
+        return self._commit(("add", "-u"), message, author_name, author_email)
+
+    def _commit(
+        self,
+        add_args: tuple[str, ...],
+        message: str,
+        author_name: str | None,
+        author_email: str | None,
+    ) -> str | None:
+        self._run(*add_args)
         staged = self._run("diff", "--cached", "--quiet", check=False)
         if staged.returncode == 0:
             return None
@@ -311,8 +334,13 @@ class Git:
         return self._run("rev-parse", rev).stdout.strip()
 
     def status_porcelain(self) -> str:
-        """Return the trimmed porcelain status, empty when the tree is clean."""
-        return self._run("status", "--porcelain").stdout.strip()
+        """Return tracked changes only, empty when the tracked tree is clean.
+
+        Untracked files are ignored so verification artifacts never read as a
+        dirty tree.
+        """
+        result = self._run("status", "--porcelain", "--untracked-files=no")
+        return result.stdout.strip()
 
     def diff(self, base_sha: str) -> str:
         """Return the diff from ``base_sha`` to the worktree's ``HEAD``."""

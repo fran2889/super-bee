@@ -245,6 +245,28 @@ def test_commit_all_returns_sha(tmp_path):
     assert git(repo, "log", "-1", "--format=%s") == "feat: b"
 
 
+def test_status_porcelain_ignores_untracked_files(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    (repo / "a.txt").write_text("changed")
+    (repo / "artifact.txt").write_text("generated")
+
+    assert g.status_porcelain() == "M a.txt"
+
+
+def test_commit_tracked_leaves_untracked_files_alone(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    g = Git(repo, SubprocessRunner())
+    (repo / "a.txt").write_text("changed")
+    (repo / "artifact.txt").write_text("generated")
+
+    sha = g.commit_tracked("test: tracked only")
+
+    assert sha is not None
+    assert git(repo, "status", "--porcelain") == "?? artifact.txt"
+    assert git(repo, "show", "--name-only", "--format=", sha) == "a.txt"
+
+
 def test_diff_is_base_to_head(tmp_path):
     repo = make_repo(tmp_path / "repo")
     g = Git(repo, SubprocessRunner())

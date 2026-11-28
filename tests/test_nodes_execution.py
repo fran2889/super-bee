@@ -259,9 +259,22 @@ def test_verify_commits_a_dirty_tree_and_reruns_once(fakes, state):
     fakes.git.queue_statuses([" M tests/snap.py", ""])
     fakes.runner.queue_returncodes([0, 0])
     out = verify_issue(fakes.services, state)
-    assert fakes.git.commits == ["test: preserve changes from issue #7"]
+    assert fakes.git.tracked_commits == ["test: preserve changes from issue #7"]
     assert len(fakes.runner.calls) == 2
     assert out["test_evidence"]["returncode"] == 0
+    assert out["verified_head"] == fakes.git.head()
+
+
+def test_verify_commits_tracked_changes_and_leaves_untracked_files(fakes, state):
+    fakes.git.queue_statuses(
+        [" M tests/snap.py\n?? artifacts/snap.txt", "?? artifacts/snap.txt"]
+    )
+    fakes.runner.queue_returncodes([0, 0])
+    out = verify_issue(fakes.services, state)
+    assert fakes.git.tracked_commits == ["test: preserve changes from issue #7"]
+    assert fakes.git.commits == []
+    assert len(fakes.runner.calls) == 2
+    assert out["error"] is None
     assert out["verified_head"] == fakes.git.head()
 
 

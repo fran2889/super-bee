@@ -24,9 +24,9 @@ def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
     ``max_review_rounds=N`` allows N implementation attempts to fix a failing
     verify command; the N+1st failure is exhausted. The graph commits no work
     from this node unless the command leaves the tracked tree dirty; in that
-    case the changes are preserved in a graph-owned commit and the command is
-    re-run once, so the recorded ``verified_head`` describes the tree the suite
-    actually passed on.
+    case the tracked changes are preserved in a graph-owned commit and the
+    command is re-run once, so the recorded ``verified_head`` describes the
+    tree the suite actually passed on.
     """
     number = state["issue"]["number"]
     expected_head = services.git.head()
@@ -34,7 +34,7 @@ def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
 
     if services.git.status_porcelain():
         services.git.reset_soft(expected_head)
-        services.git.commit_all(
+        services.git.commit_tracked(
             f"test: preserve changes from issue #{number}",
             author_name=services.config.git_name,
             author_email=services.config.git_email,
