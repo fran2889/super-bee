@@ -1,6 +1,6 @@
-# coder-bee
+# super-bee
 
-coder-bee turns GitHub issues into reviewed pull requests with a local,
+super-bee turns GitHub issues into reviewed pull requests with a local,
 deterministic LangGraph workflow. It accepts either one issue or one repository:
 
 - **Issue target:** process that issue, regardless of its labels.
@@ -21,7 +21,7 @@ Anything else is a reported failure, never a silently converted PR.
 
 - Python 3.12 and [`uv`](https://docs.astral.sh/uv/)
 - An authenticated [`gh`](https://cli.github.com/) CLI with the `repo` scope
-  (`gh auth login`); coder-bee reads that token into memory and never writes it
+  (`gh auth login`); super-bee reads that token into memory and never writes it
   to disk, config, logs, or a child-process environment
 - A chat model that supports tool calling, plus that provider's API key. The
   review model must also support structured output, either natively or through
@@ -31,22 +31,22 @@ Anything else is a reported failure, never a silently converted PR.
 
 ```sh
 git clone <this repo>
-cd coder-bee
+cd super-bee
 uv sync
 cp .env.example .env          # set the provider key you use
 ```
 
-coder-bee loads `.env` from the current directory (or its nearest parent) at
+super-bee loads `.env` from the current directory (or its nearest parent) at
 startup without overriding variables already exported in the process.
 
-The console script is `uv run coder-bee` (after `uv sync`) or `coder-bee` when
+The console script is `uv run super-bee` (after `uv sync`) or `super-bee` when
 the package is installed.
 
 The vendored `skills/` directory is used from this checkout; it is not included
-in the built wheel. Run coder-bee from a checkout, or install from a source tree
+in the built wheel. Run super-bee from a checkout, or install from a source tree
 that includes `skills/`. `langgraph.json` is provided for tools that understand
 the format, but `langgraph dev` requires installing `langgraph-cli` yourself;
-it is not a coder-bee dependency or part of the normal workflow.
+it is not a super-bee dependency or part of the normal workflow.
 
 ## Configure
 
@@ -54,8 +54,8 @@ Configuration is optional and merged from two YAML files:
 
 | File | Default | Override |
 | --- | --- | --- |
-| Global | `$XDG_CONFIG_HOME/coder-bee/config.yml` (`~/.config/coder-bee/config.yml`) | `--global-config`, `CODER_BEE_GLOBAL_CONFIG` |
-| Repo | `<repo>/.coder-bee.yml` on the base branch | `--config`, `CODER_BEE_CONFIG` |
+| Global | `$XDG_CONFIG_HOME/super-bee/config.yml` (`~/.config/super-bee/config.yml`) | `--global-config`, `SUPER_BEE_GLOBAL_CONFIG` |
+| Repo | `<repo>/.super-bee.yml` on the base branch | `--config`, `SUPER_BEE_CONFIG` |
 
 Precedence is **CLI flag → environment → repo config → global config → built-in
 default/detection**. Unknown keys are rejected.
@@ -89,7 +89,7 @@ labels:
   generated: agent:generated
 ```
 
-`workers` resolves as `--workers` → `CODER_BEE_WORKERS` → repo `workers` →
+`workers` resolves as `--workers` → `SUPER_BEE_WORKERS` → repo `workers` →
 global `workers` → `1`. Values outside `1..8` are an error.
 `max_review_rounds=N` allows N fix attempts for verification failures and N fix
 attempts for blocking review findings, independently. It is also the per-task
@@ -102,7 +102,7 @@ This matters because cached clones live outside `~/Projects`, so a global
 
 ### Repo override example
 
-Copy `.coder-bee.example.yml` to the target repository and edit it:
+Copy `.super-bee.example.yml` to the target repository and edit it:
 
 ```yaml
 agent: claude
@@ -114,7 +114,7 @@ instructions: |
   This repo uses the packages/ layout; run tests from the repository root.
 ```
 
-`verify_command` is repo-scope only. When it is omitted, coder-bee detects it
+`verify_command` is repo-scope only. When it is omitted, super-bee detects it
 from the base checkout and requires exactly one candidate:
 
 | Signal | Candidate |
@@ -130,7 +130,7 @@ Zero or several candidates is an error; set `verify_command`. The command is
 split with `shlex` and run **without a shell**, so it must be one command, not a
 pipeline or `&&` chain.
 
-`.coder-bee.yml` is read from the resolved base commit, and detection inspects
+`.super-bee.yml` is read from the resolved base commit, and detection inspects
 that commit's files, not a possibly stale working tree. The resolved verify
 command and its source are printed for real runs as well as `--dry-run`.
 
@@ -173,7 +173,7 @@ with an actionable message.
 ### Providers
 
 The LangChain integrations for Anthropic, Google Gemini, and OpenAI ship with
-coder-bee, so a plain `uv sync` installs them. Use these model prefixes:
+super-bee, so a plain `uv sync` installs them. Use these model prefixes:
 
 | Provider | Prefix | Environment |
 | --- | --- | --- |
@@ -187,7 +187,7 @@ API prefixes.
 
 ### OpenCode Go
 
-OpenCode Go is not a native LangChain provider, so coder-bee includes an
+OpenCode Go is not a native LangChain provider, so super-bee includes an
 adapter. Use either spelling:
 
 ```yaml
@@ -197,7 +197,7 @@ review_model: opencode-go/glm-5.3
 ```
 
 Set `OPENCODE_API_KEY` from the [Go console](https://opencode.ai/console/go).
-coder-bee sends `User-Agent: coder-bee/<version>` and a stable
+super-bee sends `User-Agent: super-bee/<version>` and a stable
 `x-opencode-session: <owner/repo>:<issue-number>` header, which Go requires for
 text models and uses for prompt caching. Go allowance is shared across models
 and includes review rounds. To list model ids:
@@ -214,16 +214,16 @@ opencode models | grep '^opencode-go/'
 
 ```sh
 # One issue; labels do not matter
-uv run coder-bee https://github.com/acme/widgets/issues/42
+uv run super-bee https://github.com/acme/widgets/issues/42
 
 # Every open issue labeled agent:ready, four at a time
-uv run coder-bee acme/widgets --workers 4
+uv run super-bee acme/widgets --workers 4
 
 # Resolve and print the run without locking, labeling, or creating worktrees
-uv run coder-bee acme/widgets --dry-run
+uv run super-bee acme/widgets --dry-run
 
 # Full usage
-uv run coder-bee --help
+uv run super-bee --help
 ```
 
 Repository targets accept `owner/name`, `https://github.com/owner/name`, or
@@ -249,7 +249,7 @@ or creates worktrees.
 | `agent:needs-input` | Paused on a genuine question. Removed from the ready queue. |
 | `agent:review` | A pull request is open and waiting for human review. |
 | `agent:failed` | The run failed and needs attention. |
-| `agent:generated` | Applied to pull requests coder-bee creates; excluded from style examples. |
+| `agent:generated` | Applied to pull requests super-bee creates; excluded from style examples. |
 
 Claiming removes `agent:ready`, `agent:needs-input`, and `agent:failed`, and
 adds `agent:in-progress`. A successful run ends on `agent:review`; the failure
@@ -257,8 +257,8 @@ and needs-input paths remove the in-progress label. Missing labels are created
 with `gh label create` on the first mutating run.
 
 When brainstorming or the builder check after design finds a question with no
-clear best candidate, coder-bee posts a comment ending in
-`<!-- coder-bee:needs-input -->` and adds `agent:needs-input`. To continue:
+clear best candidate, super-bee posts a comment ending in
+`<!-- super-bee:needs-input -->` and adds `agent:needs-input`. To continue:
 
 1. Answer in a new comment on the issue.
 2. Re-add `agent:ready` (or target the issue URL explicitly).
@@ -273,8 +273,8 @@ a duplicate.
 Every run logs phase transitions to stdout by default:
 
 ```
-2026-11-25 08:12:01,123 INFO coder-bee issue=317 phase=brainstorm start
-2026-11-25 08:14:44,456 INFO coder-bee issue=317 phase=brainstorm done
+2026-11-25 08:12:01,123 INFO super-bee issue=317 phase=brainstorm start
+2026-11-25 08:14:44,456 INFO super-bee issue=317 phase=brainstorm done
 ```
 
 The phases are `resolve`, `claim`, `prepare`, `name`, `brainstorm`, `design`,
@@ -282,8 +282,8 @@ The phases are `resolve`, `claim`, `prepare`, `name`, `brainstorm`, `design`,
 `request_input`, and `failed`.
 No `--verbose` flag is needed; redirect or `tee` the command to keep a log.
 
-All state is local. Under `$XDG_DATA_HOME/coder-bee` (default
-`~/.local/share/coder-bee`):
+All state is local. Under `$XDG_DATA_HOME/super-bee` (default
+`~/.local/share/super-bee`):
 
 | Path | Contents |
 | --- | --- |
@@ -304,7 +304,7 @@ a second local process on the same repository exits 2 rather than racing.
 Claiming clears `agent:ready`, `agent:needs-input`, `agent:failed`, and
 `agent:review`.
 
-Rerunning an issue whose open PR already exists is safe: coder-bee does not
+Rerunning an issue whose open PR already exists is safe: super-bee does not
 brainstorm or implement again, does not push, and does not open a second PR. It
 reuses the PR, removes the worktree, keeps the branch, and ends `outcome=pr`.
 The evidence comment is not regenerated on this path. A stale local worktree or
@@ -317,7 +317,7 @@ a successful or partial publication the worktree is removed and the branch is
 kept. The claim sidecar becomes the run record and persists, with the branch and
 PR URL, until the issue is closed.
 
-Ctrl-C and SIGTERM are handled by **not cancelling in-flight work**. coder-bee
+Ctrl-C and SIGTERM are handled by **not cancelling in-flight work**. super-bee
 stops submitting new issues, waits for active model calls and subprocesses to
 finish, then runs cleanup and exits `130` or `143`. An interrupt can therefore
 take as long as the active model call.
@@ -398,7 +398,7 @@ are graded by their effect on a reasonable user.
 **Deviations from superpowers:**
 
 - `brainstorming` normally gates implementation on human approval of the design.
-  coder-bee defers that approval to pull-request review, so the reviewer approves
+  super-bee defers that approval to pull-request review, so the reviewer approves
   the design, plan, and code together.
 - The builder check's "theirs" pile stops the run through the needs-input path
   instead of an inline conversation; that stop removes the worktree.
@@ -408,7 +408,7 @@ are graded by their effect on a reasonable user.
   fixed five. Each round dispatches a fresh implementer with the prior report,
   because Deep Agents' `task` tool has no child-session resume.
 - The worktree is removed after publication instead of kept for PR feedback;
-  coder-bee has no PR-feedback loop, and a rerun recreates it.
+  super-bee has no PR-feedback loop, and a rerun recreates it.
 - `finishing-a-development-branch`'s final suite run is represented by
   `verified_head`, not a literal second run.
 
@@ -419,19 +419,19 @@ minors, reviewer declined-to-judge lines, and the decision table. When the
 implementation report records work left undone, the comment lists it under
 `## Unfinished work`; the graph does not fail the run for it, so it stays
 visible to the PR reviewer. The branch is only ever pushed
-with `git push -u origin <branch>`; coder-bee never force-pushes or deletes a
+with `git push -u origin <branch>`; super-bee never force-pushes or deletes a
 remote branch.
 
 The branch name, pull request title, and body are written by the agents, which
 read the repository's `AGENTS.md`, `CONTRIBUTING.md`, and pull request template.
-coder-bee validates no style rule. coder-bee's own pull requests carry
+super-bee validates no style rule. super-bee's own pull requests carry
 `agent:generated` and are excluded from the style examples the publication agent
 can read.
 
 Repo execution is local and in-process; no server, remote queue, or deployment
-is involved. `langgraph.json` points at `src/coder_bee/graph.py:make_graph`;
+is involved. `langgraph.json` points at `src/super_bee/graph.py:make_graph`;
 inspecting the graph with `langgraph dev` requires installing `langgraph-cli`
-separately and is not part of the normal workflow. coder-bee v1 checkpoints
+separately and is not part of the normal workflow. super-bee v1 checkpoints
 every superstep yet does not resume; rerun the target to recover.
 
 ## Safety

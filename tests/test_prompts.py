@@ -1,8 +1,8 @@
 from pathlib import Path
 
-from coder_bee import prompts
-from coder_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
-from coder_bee.prompts import (
+from super_bee import prompts
+from super_bee.github import NEEDS_INPUT_MARKER, Comment, Issue
+from super_bee.prompts import (
     brainstorm_prompt,
     builder_check_prompt,
     design_prompt,
@@ -13,7 +13,7 @@ from coder_bee.prompts import (
     task_implementer_prompt,
     task_reviewer_prompt,
 )
-from coder_bee.schemas import (
+from super_bee.schemas import (
     BrainstormResult,
     CommandEvidence,
     Decision,
@@ -63,7 +63,7 @@ def test_prompt_includes_issue_and_answers_but_not_agent_comment():
 
 def test_brainstorm_prompt_excludes_agent_marker_comments():
     agent_comment = Comment(
-        "coder-bee",
+        "super-bee",
         f"{NEEDS_INPUT_MARKER}\n## Agent needs input\nWhich database?",
         "c1",
         "t1",
@@ -95,7 +95,7 @@ def test_brainstorm_prompt_includes_non_answer_discussion():
 
 def test_brainstorm_prompt_excludes_marker_from_issue_discussion():
     marker = Comment(
-        "coder-bee",
+        "super-bee",
         f"{NEEDS_INPUT_MARKER}\n## Agent needs input\nWhich DB?",
         "c-bot",
         "2026-11-21T10:00:00Z",

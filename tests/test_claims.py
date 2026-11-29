@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from coder_bee.claims import ClaimError, ClaimRecord, ClaimStore
+from super_bee.claims import ClaimError, ClaimRecord, ClaimStore
 
 
 def test_claim_round_trip(tmp_path):

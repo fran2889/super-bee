@@ -1,4 +1,4 @@
-from coder_bee.targets import IssueSpec, RepoSpec, parse_target
+from super_bee.targets import IssueSpec, RepoSpec, parse_target
 
 
 def test_parse_issue_url():

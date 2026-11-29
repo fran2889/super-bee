@@ -1,13 +1,13 @@
-from coder_bee.errors import CoderBeeError, InputError, RunFailure
+from super_bee.errors import SuperBeeError, InputError, RunFailure
 
 
-def test_input_error_is_a_coder_bee_error():
-    assert issubclass(InputError, CoderBeeError)
+def test_input_error_is_a_super_bee_error():
+    assert issubclass(InputError, SuperBeeError)
 
 
 def test_run_failure_carries_stage_and_detail():
     exc = RunFailure("execute", "boom")
-    assert isinstance(exc, CoderBeeError)
+    assert isinstance(exc, SuperBeeError)
     assert exc.stage == "execute"
     assert exc.detail == "boom"
     assert "execute" in str(exc)

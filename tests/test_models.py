@@ -1,6 +1,6 @@
 import pytest
 
-from coder_bee import models
+from super_bee import models
 
 
 class _FakeChat:
@@ -24,7 +24,7 @@ def test_opencode_go_slash_form_and_headers(monkeypatch):
     assert captured["model"] == "kimi-k3"
     assert captured["base_url"] == models.GO_BASE_URL
     assert captured["default_headers"]["x-opencode-session"] == "acme/widgets:7"
-    assert captured["default_headers"]["User-Agent"].startswith("coder-bee/")
+    assert captured["default_headers"]["User-Agent"].startswith("super-bee/")
 
 
 def test_missing_go_key_errors(monkeypatch):
@@ -75,7 +75,7 @@ def test_missing_provider_package_is_a_config_error(monkeypatch):
 
 
 def test_model_config_error_is_a_config_error():
-    from coder_bee.config import ConfigError
+    from super_bee.config import ConfigError
 
     assert issubclass(models.ModelConfigError, ConfigError)
 

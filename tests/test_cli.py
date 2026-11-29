@@ -1,4 +1,4 @@
-"""Tests for the coder-bee command line and its orchestration."""
+"""Tests for the super-bee command line and its orchestration."""
 
 from __future__ import annotations
 
@@ -12,17 +12,17 @@ from pathlib import Path
 
 import pytest
 
-from coder_bee import cli
-from coder_bee.batch import IssueResult
-from coder_bee.claims import ClaimRecord, ClaimStore
-from coder_bee.commands import SubprocessRunner
-from coder_bee.config import ResolvedConfig
-from coder_bee.errors import CoderBeeError
-from coder_bee.github import GitHub, GitHubError, IssueSummary
-from coder_bee.gitops import Git
-from coder_bee.recovery import repo_lock
-from coder_bee.targets import IssueSpec, RepoSpec
-from coder_bee.verify import VerifyCommand
+from super_bee import cli
+from super_bee.batch import IssueResult
+from super_bee.claims import ClaimRecord, ClaimStore
+from super_bee.commands import SubprocessRunner
+from super_bee.config import ResolvedConfig
+from super_bee.errors import SuperBeeError
+from super_bee.github import GitHub, GitHubError, IssueSummary
+from super_bee.gitops import Git
+from super_bee.recovery import repo_lock
+from super_bee.targets import IssueSpec, RepoSpec
+from super_bee.verify import VerifyCommand
 
 REPO = "acme/widgets"
 ISSUE_URL = f"https://github.com/{REPO}/issues/7"
@@ -60,14 +60,14 @@ def write_global_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     path.write_text(
         "default_agent: go\nagents:\n  go:\n    model: openai:gpt-5.1\n"
     )
-    monkeypatch.setenv("CODER_BEE_GLOBAL_CONFIG", str(path))
+    monkeypatch.setenv("SUPER_BEE_GLOBAL_CONFIG", str(path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("CODER_BEE_CONFIG", raising=False)
-    monkeypatch.delenv("CODER_BEE_WORKERS", raising=False)
-    monkeypatch.delenv("CODER_BEE_AGENT", raising=False)
-    monkeypatch.delenv("CODER_BEE_MODEL", raising=False)
+    monkeypatch.delenv("SUPER_BEE_CONFIG", raising=False)
+    monkeypatch.delenv("SUPER_BEE_WORKERS", raising=False)
+    monkeypatch.delenv("SUPER_BEE_AGENT", raising=False)
+    monkeypatch.delenv("SUPER_BEE_MODEL", raising=False)
     return path
 
 
@@ -194,7 +194,7 @@ def test_dry_run_reads_the_repo_config_from_the_base_checkout(
     capsys, monkeypatch, tmp_path
 ):
     repo = make_repo(tmp_path)
-    (repo / ".coder-bee.yml").write_text("instructions: Use the repo guide.\n")
+    (repo / ".super-bee.yml").write_text("instructions: Use the repo guide.\n")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "config")
     git(repo, "push", "origin", "main")
@@ -210,18 +210,18 @@ def test_dry_run_reads_the_repo_config_from_the_base_checkout(
     out = capsys.readouterr().out
     assert rc == 0
     assert "target=acme/widgets" in out
-    assert f"repo_config={repo / '.coder-bee.yml'}" in out
+    assert f"repo_config={repo / '.super-bee.yml'}" in out
 
 
 def test_repo_config_comes_from_the_resolved_base_not_the_working_tree(
     tmp_path, monkeypatch
 ):
     repo = make_repo(tmp_path)
-    (repo / ".coder-bee.yml").write_text("instructions: BASE RULES\n")
+    (repo / ".super-bee.yml").write_text("instructions: BASE RULES\n")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "base config")
     git(repo, "push", "origin", "main")
-    (repo / ".coder-bee.yml").write_text("instructions: STALE RULES\n")
+    (repo / ".super-bee.yml").write_text("instructions: STALE RULES\n")
     write_global_config(tmp_path, monkeypatch)
     monkeypatch.setattr(
         cli,
@@ -423,7 +423,7 @@ def test_a_runtime_failure_on_a_mutating_run_exits_one(capsys, monkeypatch, tmp_
     monkeypatch.setattr(cli, "_resolve", lambda args, target: resolution_for(tmp_path))
 
     def fail(_resolution, _stop):
-        raise CoderBeeError("runtime boom")
+        raise SuperBeeError("runtime boom")
 
     monkeypatch.setattr(cli, "_run", fail)
 
@@ -501,7 +501,7 @@ def test_dotenv_supplies_environment_values(tmp_path, monkeypatch, capsys):
     repo = make_repo(tmp_path)
     write_global_config(tmp_path, monkeypatch)
     repo_config = write_repo_config(tmp_path, repo)
-    (tmp_path / ".env").write_text("CODER_BEE_MODEL=openai:gpt-5.2\n")
+    (tmp_path / ".env").write_text("SUPER_BEE_MODEL=openai:gpt-5.2\n")
     monkeypatch.chdir(tmp_path)
     before = dict(os.environ)
 
@@ -522,9 +522,9 @@ def test_dotenv_does_not_override_the_process_environment(
     repo = make_repo(tmp_path)
     write_global_config(tmp_path, monkeypatch)
     repo_config = write_repo_config(tmp_path, repo)
-    (tmp_path / ".env").write_text("CODER_BEE_MODEL=openai:gpt-5.2\n")
+    (tmp_path / ".env").write_text("SUPER_BEE_MODEL=openai:gpt-5.2\n")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("CODER_BEE_MODEL", "openai:gpt-5.3")
+    monkeypatch.setenv("SUPER_BEE_MODEL", "openai:gpt-5.3")
     before = dict(os.environ)
 
     try:
@@ -637,7 +637,7 @@ def test_repository_dry_run_lists_ready_issues(capsys, monkeypatch, tmp_path):
 def test_lock_is_taken_before_checkout_or_config_for_mutating_runs(
     capsys, monkeypatch, tmp_path
 ):
-    data_root = tmp_path / "data" / "coder-bee"
+    data_root = tmp_path / "data" / "super-bee"
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(
         cli,
@@ -694,7 +694,7 @@ def test_interrupt_stops_submitting_awaits_active_work_and_cleans(
 
     graph = BlockingGraph()
     patch_resolution(monkeypatch, repo, github=github, graph=graph)
-    claims = ClaimStore(tmp_path / "data" / "coder-bee" / "claims")
+    claims = ClaimStore(tmp_path / "data" / "super-bee" / "claims")
     claims.write(REPO, ClaimRecord(1, "queue", "", ""))
     cleaned: list[tuple[int, bool]] = []
     monkeypatch.setattr(
@@ -767,7 +767,7 @@ def test_repository_target_with_no_ready_issues_exits_zero(
 
 
 def test_a_held_repository_lock_exits_two(capsys, monkeypatch, tmp_path):
-    from coder_bee.recovery import LockHeld
+    from super_bee.recovery import LockHeld
 
     repo = make_repo(tmp_path)
     write_global_config(tmp_path, monkeypatch)
@@ -825,7 +825,7 @@ def test_an_interrupted_repository_run_cleans_surviving_claims(
     ]
     patch_resolution(monkeypatch, repo, github=github, graph=FakeGraph())
 
-    claims = ClaimStore(tmp_path / "data" / "coder-bee" / "claims")
+    claims = ClaimStore(tmp_path / "data" / "super-bee" / "claims")
     claims.write(REPO, ClaimRecord(1, "queue", "agent/issue-1-one", ""))
     claims.write(REPO, ClaimRecord(2, "explicit", "agent/issue-2-two", ""))
     cleaned: list[tuple[int, bool]] = []
@@ -946,7 +946,7 @@ def test_build_services_builds_a_fresh_git_per_issue(tmp_path):
 def test_a_second_run_starts_from_a_fresh_checkpoint_thread(tmp_path):
     from langgraph.graph import END, START, StateGraph
 
-    from coder_bee.state import GraphState, initial_state
+    from super_bee.state import GraphState, initial_state
 
     repo_spec = RepoSpec(
         owner="acme",

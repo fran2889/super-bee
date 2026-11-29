@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 from langchain_core.tools import StructuredTool
 
-from coder_bee.commands import CommandResult
-from coder_bee.github import GitHubError, PullRequestSummary
-from coder_bee.tools import (
+from super_bee.commands import CommandResult
+from super_bee.github import GitHubError, PullRequestSummary
+from super_bee.tools import (
     CommandPolicy,
     CommandRejected,
     make_open_pull_request_tool,

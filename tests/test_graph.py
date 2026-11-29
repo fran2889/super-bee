@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from coder_bee.config import GlobalConfig
-from coder_bee.graph import _resolved_config, build_graph, make_graph
-from coder_bee.schemas import (
+from super_bee.config import GlobalConfig
+from super_bee.graph import _resolved_config, build_graph, make_graph
+from super_bee.schemas import (
     BrainstormResult,
     BuilderAnswer,
     BuilderCheckResult,
@@ -18,7 +18,7 @@ from coder_bee.schemas import (
     ReviewResult,
     TaskEvidence,
 )
-from coder_bee.state import initial_state
+from super_bee.state import initial_state
 
 REPO = "acme/widgets"
 ISSUE_URL = f"https://github.com/{REPO}/issues/7"
@@ -373,7 +373,7 @@ def test_verify_failure_then_pass_gets_its_own_review_budget(fakes):
 
 
 def test_make_graph_reads_the_configurable_inputs(fakes, monkeypatch):
-    import coder_bee.graph as graph_module
+    import super_bee.graph as graph_module
 
     captured = {}
 
@@ -399,7 +399,7 @@ def test_make_graph_reads_the_configurable_inputs(fakes, monkeypatch):
 def test_make_graph_requires_every_documented_key():
     import pytest
 
-    from coder_bee.errors import InputError
+    from super_bee.errors import InputError
 
     with pytest.raises(InputError, match="issue_url"):
         make_graph({"configurable": {}})
@@ -429,9 +429,9 @@ def test_raw_repo_config_is_merged_with_the_global_config():
 
 
 def test_services_from_configurable_validates_models_before_checkout(monkeypatch):
-    import coder_bee.graph as graph_module
+    import super_bee.graph as graph_module
     import pytest
-    from coder_bee.config import ResolvedConfig
+    from super_bee.config import ResolvedConfig
 
     calls = []
     monkeypatch.setattr(
@@ -463,8 +463,8 @@ def test_services_from_configurable_applies_detected_family_commands(
 ):
     from types import SimpleNamespace
 
-    import coder_bee.graph as graph_module
-    from coder_bee.config import DEFAULT_ALLOWED_COMMANDS, ResolvedConfig
+    import super_bee.graph as graph_module
+    from super_bee.config import DEFAULT_ALLOWED_COMMANDS, ResolvedConfig
 
     repo_dir = tmp_path / "repo"
     repo_dir.mkdir()

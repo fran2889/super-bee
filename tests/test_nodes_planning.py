@@ -8,28 +8,28 @@ from pathlib import Path
 
 import pytest
 
-from coder_bee import prompts
-from coder_bee.claims import ClaimRecord
-from coder_bee.errors import InputError
-from coder_bee.github import Issue
-from coder_bee.gitops import WorktreeRef
-from coder_bee.nodes._common import issue_from_state
-from coder_bee.nodes.brainstorm import brainstorm_issue
-from coder_bee.nodes.claim import claim_issue
-from coder_bee.nodes.design import write_design
-from coder_bee.nodes.design_check import check_design, route_after_design_check
-from coder_bee.nodes.name import name_branch
-from coder_bee.nodes.plan import write_plan
-from coder_bee.nodes.prepare import prepare_worktree, route_after_prepare
-from coder_bee.nodes.resolve import resolve_issue
-from coder_bee.schemas import (
+from super_bee import prompts
+from super_bee.claims import ClaimRecord
+from super_bee.errors import InputError
+from super_bee.github import Issue
+from super_bee.gitops import WorktreeRef
+from super_bee.nodes._common import issue_from_state
+from super_bee.nodes.brainstorm import brainstorm_issue
+from super_bee.nodes.claim import claim_issue
+from super_bee.nodes.design import write_design
+from super_bee.nodes.design_check import check_design, route_after_design_check
+from super_bee.nodes.name import name_branch
+from super_bee.nodes.plan import write_plan
+from super_bee.nodes.prepare import prepare_worktree, route_after_prepare
+from super_bee.nodes.resolve import resolve_issue
+from super_bee.schemas import (
     BuilderAnswer,
     BuilderCheckResult,
     Decision,
     NameResult,
     Question,
 )
-from coder_bee.state import initial_state
+from super_bee.state import initial_state
 
 REPO = "acme/widgets"
 ISSUE_NUMBER = 7
@@ -287,7 +287,7 @@ def test_brainstorm_forwards_issue_discussion_comments(fakes, state):
 
     bodies = [comment.body for comment in issue_from_state(state).comments]
     assert "The callback fails only in production." in bodies
-    assert any("<!-- coder-bee:needs-input -->" in body for body in bodies)
+    assert any("<!-- super-bee:needs-input -->" in body for body in bodies)
     assert "Use Postgres" in bodies
 
     brainstorm_issue(fakes.services, state)

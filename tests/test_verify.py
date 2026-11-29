@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from coder_bee.verify import (
+from super_bee.verify import (
     FAMILY_COMMANDS,
     VerifyCommand,
     VerifyError,

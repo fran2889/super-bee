@@ -15,13 +15,13 @@ from pathlib import Path
 
 import pytest
 
-from coder_bee.agents import AgentContext
-from coder_bee.claims import ClaimStore
-from coder_bee.commands import CommandError, CommandResult
-from coder_bee.config import LabelSet, ResolvedConfig
-from coder_bee.github import Comment, GitHubError, Issue, PullRequestSummary
-from coder_bee.gitops import Worktree, WorktreeRef
-from coder_bee.schemas import (
+from super_bee.agents import AgentContext
+from super_bee.claims import ClaimStore
+from super_bee.commands import CommandError, CommandResult
+from super_bee.config import LabelSet, ResolvedConfig
+from super_bee.github import Comment, GitHubError, Issue, PullRequestSummary
+from super_bee.gitops import Worktree, WorktreeRef
+from super_bee.schemas import (
     BrainstormResult,
     BuilderCheckResult,
     CommandEvidence,
@@ -32,16 +32,16 @@ from coder_bee.schemas import (
     ReviewResult,
     TaskEvidence,
 )
-from coder_bee.services import Services
-from coder_bee.state import GraphState, initial_state
-from coder_bee.verify import VerifyCommand
+from super_bee.services import Services
+from super_bee.state import GraphState, initial_state
+from super_bee.verify import VerifyCommand
 
 REPO = "acme/widgets"
 ISSUE_NUMBER = 7
 ISSUE_TITLE = "Fix OAuth redirect / callback"
 ISSUE_SLUG = "fix-oauth-redirect-callback"
 ISSUE_URL = f"https://github.com/{REPO}/issues/{ISSUE_NUMBER}"
-QUESTION_BODY = "Which DB should the queue use?\n\n<!-- coder-bee:needs-input -->"
+QUESTION_BODY = "Which DB should the queue use?\n\n<!-- super-bee:needs-input -->"
 ANSWER_BODY = "Use Postgres"
 DISCUSSION_BODY = "The callback fails only in production."
 BASE_SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -74,7 +74,7 @@ class FakeGitHub:
                     created_at="2026-10-31T00:00:00Z",
                 ),
                 Comment(
-                    author="coder-bee",
+                    author="super-bee",
                     body=QUESTION_BODY,
                     url=f"{ISSUE_URL}#issuecomment-1",
                     created_at="2026-11-01T00:00:00Z",
@@ -136,7 +136,7 @@ class FakeGitHub:
         url = f"{ISSUE_URL}#issuecomment-fake-{len(self.issue_comments) + 1}"
         self.issue_comments.append(
             Comment(
-                author="coder-bee",
+                author="super-bee",
                 body=body,
                 url=url,
                 created_at="2026-11-03T00:00:00Z",

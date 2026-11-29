@@ -1,6 +1,6 @@
 {
   "dependencies": ["."],
-  "graphs": { "coder_bee": "./src/coder_bee/graph.py:make_graph" },
+  "graphs": { "super_bee": "./src/super_bee/graph.py:make_graph" },
   "env": ".env",
   "python_version": "3.12"
 }

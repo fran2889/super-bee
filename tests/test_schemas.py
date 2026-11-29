@@ -3,7 +3,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from coder_bee.schemas import (
+from super_bee.schemas import (
     BrainstormResult,
     BuilderAnswer,
     BuilderCheckResult,

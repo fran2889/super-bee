@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from coder_bee.config import (
+from super_bee.config import (
     AgentProfile,
     ConfigError,
     GlobalConfig,
@@ -43,7 +43,7 @@ def test_profile_then_repo_then_env():
         resolve_config(
             global_config=g(),
             repo_config=RepoConfig(model="m-repo"),
-            env={"CODER_BEE_MODEL": "m-env"},
+            env={"SUPER_BEE_MODEL": "m-env"},
         ).model
         == "m-env"
     )
@@ -66,7 +66,7 @@ def test_env_agent_wins_over_repo():
             },
         ),
         repo_config=RepoConfig(agent="claude"),
-        env={"CODER_BEE_AGENT": "go"},
+        env={"SUPER_BEE_AGENT": "go"},
     )
     assert cfg.agent_name == "go" and cfg.model == "m-go"
 
@@ -173,7 +173,7 @@ def test_workers_precedence_and_range():
         resolve_config(
             global_config=global_config,
             repo_config=RepoConfig(workers=3),
-            env={"CODER_BEE_WORKERS": "4"},
+            env={"SUPER_BEE_WORKERS": "4"},
         ).workers
         == 4
     )
@@ -181,7 +181,7 @@ def test_workers_precedence_and_range():
         resolve_config(
             global_config=global_config,
             repo_config=RepoConfig(workers=3),
-            env={"CODER_BEE_WORKERS": "4"},
+            env={"SUPER_BEE_WORKERS": "4"},
             cli_workers=5,
         ).workers
         == 5
@@ -201,7 +201,7 @@ def test_workers_precedence_and_range():
         resolve_config(
             global_config=g(),
             repo_config=RepoConfig(),
-            env={"CODER_BEE_WORKERS": "many"},
+            env={"SUPER_BEE_WORKERS": "many"},
         )
 
 
@@ -281,7 +281,7 @@ def test_review_model_defaults_and_overrides():
     cfg = resolve_config(
         global_config=GlobalConfig(default_agent="go", agents={"go": profile}),
         repo_config=RepoConfig(),
-        env={"CODER_BEE_MODEL": "m-env"},
+        env={"SUPER_BEE_MODEL": "m-env"},
     )
     assert cfg.model == "m-env"
     assert cfg.review_model == "r-profile"
@@ -317,7 +317,7 @@ def test_empty_env_values_are_ignored():
     cfg = resolve_config(
         global_config=g(),
         repo_config=RepoConfig(),
-        env={"CODER_BEE_MODEL": "", "CODER_BEE_WORKERS": ""},
+        env={"SUPER_BEE_MODEL": "", "SUPER_BEE_WORKERS": ""},
     )
     assert cfg.model == "m-go"
     assert cfg.workers == 1
@@ -350,7 +350,7 @@ def test_load_global_and_repo(tmp_path):
     assert global_config.workers == 2
     assert global_config.labels == {"ready": "queue"}
 
-    repo_path = tmp_path / ".coder-bee.yml"
+    repo_path = tmp_path / ".super-bee.yml"
     repo_path.write_text(
         "agent: go\n"
         "base_branch: develop\n"
@@ -449,7 +449,7 @@ def test_git_identity_resolves_and_requires_both_fields():
         )
 
 
-from coder_bee.config import (
+from super_bee.config import (
     DEFAULT_ALLOWED_COMMANDS,
     ResolvedConfig,
     resolve_allowed_commands,
@@ -498,7 +498,7 @@ def test_verify_command_is_appended_whole_when_not_covered():
 
 
 def test_mvn_verify_command_does_not_add_a_bare_mvn_prefix():
-    from coder_bee.tools import CommandPolicy, CommandRejected
+    from super_bee.tools import CommandPolicy, CommandRejected
 
     config = _resolved(("pytest",), explicit=True)
     commands = resolve_allowed_commands(config, frozenset(), ("mvn", "test"))

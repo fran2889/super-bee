@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 from fastcore.foundation import L
 
-import coder_bee.github as github_module
-from coder_bee.config import LabelSet
-from coder_bee.errors import CoderBeeError
-from coder_bee.github import (
+import super_bee.github as github_module
+from super_bee.config import LabelSet
+from super_bee.errors import SuperBeeError
+from super_bee.github import (
     DECISIONS_MARKER,
     NEEDS_INPUT_MARKER,
     Comment,
@@ -72,7 +72,7 @@ class FakeEndpoint:
 
 
 class FakeGhApi:
-    """A stateful, REST-shaped fake of the ``ghapi`` groups coder-bee uses."""
+    """A stateful, REST-shaped fake of the ``ghapi`` groups super-bee uses."""
 
     def __init__(self):
         self.calls = []
@@ -83,7 +83,7 @@ class FakeGhApi:
         self.label_pages = [[]]
         self.issue_labels = [{"name": "agent:ready"}]
         self.pull_list = []
-        self.authenticated_login = "coder-bee"
+        self.authenticated_login = "super-bee"
         self.created_comments = []
         self.updated_comments = []
         self.created_labels = []
@@ -216,8 +216,8 @@ def test_agent_marker_comments_are_never_human_answers():
     cs = [
         Comment("bot", f"question {NEEDS_INPUT_MARKER}", "u0", "t0"),
         Comment("a", "Use Postgres", "u1", "t1"),
-        Comment("bot", "failed marker <!-- coder-bee:failed -->", "u2", "t2"),
-        Comment("bot", "partial marker <!-- coder-bee:partial -->", "u3", "t3"),
+        Comment("bot", "failed marker <!-- super-bee:failed -->", "u2", "t2"),
+        Comment("bot", "partial marker <!-- super-bee:partial -->", "u3", "t3"),
         Comment("a", "Also add tests", "u4", "t4"),
     ]
     assert [c.body for c in human_answers(cs)] == ["Use Postgres", "Also add tests"]
@@ -339,8 +339,8 @@ def test_malformed_issue_payload_is_a_github_error():
         _github(api).view_issue(7)
 
 
-def test_github_error_is_a_coder_bee_error():
-    assert issubclass(GitHubError, CoderBeeError)
+def test_github_error_is_a_super_bee_error():
+    assert issubclass(GitHubError, SuperBeeError)
 
 
 # --- listing ---------------------------------------------------------------
@@ -468,7 +468,7 @@ def test_claim_uses_labels_and_assigns_the_authenticated_user():
 
     assert api.set_label_calls[-1][0] == 7
     assert set(api.set_label_calls[-1][1]) == {"agent:in-progress", "bug"}
-    assert api.assigned == [(7, ("coder-bee",))]
+    assert api.assigned == [(7, ("super-bee",))]
 
 
 def test_claim_uses_configured_labels():
@@ -927,9 +927,9 @@ def test_failed_gh_auth_token_becomes_a_github_error(monkeypatch):
 
 
 def test_gh_contract_smoke_read_only():
-    repo = os.environ.get("CODER_BEE_GH_SMOKE_REPO")
+    repo = os.environ.get("SUPER_BEE_GH_SMOKE_REPO")
     if not repo:
-        pytest.skip("set CODER_BEE_GH_SMOKE_REPO to run the gh contract smoke test")
+        pytest.skip("set SUPER_BEE_GH_SMOKE_REPO to run the gh contract smoke test")
     if shutil.which("gh") is None:
         pytest.skip("gh is not installed")
     if (
@@ -940,7 +940,7 @@ def test_gh_contract_smoke_read_only():
     ):
         pytest.skip("gh is not authenticated")
 
-    number = int(os.environ.get("CODER_BEE_GH_SMOKE_ISSUE", "1"))
+    number = int(os.environ.get("SUPER_BEE_GH_SMOKE_ISSUE", "1"))
     issue = GitHub(repo).view_issue(number)
 
     assert issue.number == number

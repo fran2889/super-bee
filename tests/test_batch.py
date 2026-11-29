@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from coder_bee.batch import IssueResult, run_batch
+from super_bee.batch import IssueResult, run_batch
 
 REPO = "acme/widgets"
 

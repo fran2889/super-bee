@@ -7,10 +7,10 @@ from deepagents.middleware.filesystem import FilesystemMiddleware
 from langchain_core.messages import AIMessage
 from langgraph.prebuilt.tool_node import ToolRuntime
 
-from coder_bee import agents
-from coder_bee.config import ResolvedConfig
-from coder_bee.github import Comment, Issue
-from coder_bee.schemas import (
+from super_bee import agents
+from super_bee.config import ResolvedConfig
+from super_bee.github import Comment, Issue
+from super_bee.schemas import (
     BrainstormResult,
     BuilderCheckResult,
     Finding,

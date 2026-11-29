@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from coder_bee.claims import ClaimRecord, ClaimStore
-from coder_bee.commands import SubprocessRunner
-from coder_bee.config import LabelSet
-from coder_bee.gitops import Git, WorktreeRef
-from coder_bee.recovery import LockHeld, _branch, cleanup_issue, reconcile, repo_lock
+from super_bee.claims import ClaimRecord, ClaimStore
+from super_bee.commands import SubprocessRunner
+from super_bee.config import LabelSet
+from super_bee.gitops import Git, WorktreeRef
+from super_bee.recovery import LockHeld, _branch, cleanup_issue, reconcile, repo_lock
 
 
 class FakeGitHub:

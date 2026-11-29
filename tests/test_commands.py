@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 
-from coder_bee.commands import CommandError, CommandResult, SubprocessRunner
+from super_bee.commands import CommandError, CommandResult, SubprocessRunner
 
 
 def test_runner_captures_stdout():

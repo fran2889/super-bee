@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from coder_bee.commands import CommandResult, SubprocessRunner
-from coder_bee.gitops import (
+from super_bee.commands import CommandResult, SubprocessRunner
+from super_bee.gitops import (
     Git,
     GitError,
     Worktree,
@@ -12,7 +12,7 @@ from coder_bee.gitops import (
     prepare_checkout,
     slugify,
 )
-from coder_bee.targets import RepoSpec
+from super_bee.targets import RepoSpec
 
 REPO = RepoSpec(
     owner="acme",
@@ -303,12 +303,12 @@ def test_commit_file_uses_explicit_identity(tmp_path):
     g.commit_file(
         target,
         "docs: design",
-        author_name="Coder Bee",
-        author_email="coder-bee@example.com",
+        author_name="Super Bee",
+        author_email="super-bee@example.com",
     )
 
     assert git(repo, "log", "-1", "--format=%an <%ae>") == (
-        "Coder Bee <coder-bee@example.com>"
+        "Super Bee <super-bee@example.com>"
     )
 
 
@@ -605,8 +605,8 @@ def test_commit_all_uses_explicit_identity(tmp_path):
     g = Git(repo, SubprocessRunner())
     g.commit_all(
         "feat: identity",
-        author_name="Coder Bee",
-        author_email="coder-bee@example.com",
+        author_name="Super Bee",
+        author_email="super-bee@example.com",
     )
     author = git(repo, "log", "-1", "--format=%an <%ae>")
-    assert author == "Coder Bee <coder-bee@example.com>"
+    assert author == "Super Bee <super-bee@example.com>"

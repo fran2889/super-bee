@@ -6,26 +6,26 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
-from coder_bee.claims import ClaimRecord
-from coder_bee.github import PullRequestSummary
-from coder_bee.gitops import WorktreeRef
-from coder_bee.nodes.brainstorm import brainstorm_issue, route_after_brainstorm
-from coder_bee.nodes.fail import fail_issue
-from coder_bee.nodes.implement import implement_issue, validate_report
-from coder_bee.nodes.needs_input import request_input
-from coder_bee.nodes.publish import publish_issue
-from coder_bee.nodes.review import (
+from super_bee.claims import ClaimRecord
+from super_bee.github import PullRequestSummary
+from super_bee.gitops import WorktreeRef
+from super_bee.nodes.brainstorm import brainstorm_issue, route_after_brainstorm
+from super_bee.nodes.fail import fail_issue
+from super_bee.nodes.implement import implement_issue, validate_report
+from super_bee.nodes.needs_input import request_input
+from super_bee.nodes.publish import publish_issue
+from super_bee.nodes.review import (
     blocking_findings,
     minor_findings,
     review_issue,
     route_after_review,
 )
-from coder_bee.nodes.verify import (
+from super_bee.nodes.verify import (
     VERIFY_TIMEOUT_SECONDS,
     route_after_verify,
     verify_issue,
 )
-from coder_bee.schemas import (
+from super_bee.schemas import (
     CommandEvidence,
     Decision,
     Finding,
@@ -607,7 +607,7 @@ def test_needs_input_comment_lists_questions_and_keeps_the_marker(fakes, state):
     assert "Which DB should the queue use?" in body
     assert "Options: Postgres, SQLite" in body
     assert "Postgres" in body
-    assert "<!-- coder-bee:needs-input -->" in body
+    assert "<!-- super-bee:needs-input -->" in body
     assert out["comment_url"] == fakes.github.issue_comments[-1].url
     assert fakes.github.needs_input == [7]
     assert fakes.github.released == [(7, False)]
