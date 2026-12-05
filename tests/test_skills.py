@@ -1,8 +1,16 @@
+import hashlib
 import importlib.util
+import json
 import re
 from pathlib import Path
 
 import pytest
+
+from super_bee.skills import (
+    SkillIntegrityError,
+    load_manifest,
+    verify_manifest,
+)
 
 NAMES = (
     "brainstorming",
@@ -129,3 +137,97 @@ def test_sync_is_idempotent_and_removes_stale_files(tmp_path, sync_module):
     assert not stale.exists()
     assert (dest / "brainstorming" / "SKILL.md").is_file()
     assert (dest / "SOURCE.md").read_text().count("# Vendored skills") == 1
+
+
+REF = "a" * 40
+
+
+def make_manifest_tree(root: Path, ref: str = REF) -> None:
+    root.mkdir()
+    skill = root / "demo"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("---\nname: demo\n---\n")
+    (root / "LICENSE").write_text("MIT\n")
+    files = {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in root.rglob("*")
+        if path.is_file() and path.name not in {"MANIFEST.json", "SOURCE.md"}
+    }
+    (root / "SOURCE.md").write_text(f"- Ref: {ref}\n")
+    (root / "MANIFEST.json").write_text(
+        json.dumps(
+            {
+                "upstream": "https://github.com/obra/superpowers",
+                "ref": ref,
+                "skills": ["demo"],
+                "files": files,
+            }
+        )
+    )
+
+
+def test_verify_manifest_accepts_a_matching_tree(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+
+    verify_manifest(tmp_path / "skills")
+
+
+def test_load_manifest_reads_the_recorded_fields(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+
+    manifest = load_manifest(tmp_path / "skills")
+
+    assert manifest.upstream == "https://github.com/obra/superpowers"
+    assert manifest.ref == REF
+    assert manifest.skills == ("demo",)
+    assert "demo/SKILL.md" in manifest.files
+
+
+def test_verify_manifest_rejects_a_missing_file(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    (tmp_path / "skills" / "demo" / "SKILL.md").unlink()
+
+    with pytest.raises(SkillIntegrityError, match="missing"):
+        verify_manifest(tmp_path / "skills")
+
+
+def test_verify_manifest_rejects_an_extra_file(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    (tmp_path / "skills" / "demo" / "extra.md").write_text("extra\n")
+
+    with pytest.raises(SkillIntegrityError, match="unexpected"):
+        verify_manifest(tmp_path / "skills")
+
+
+def test_verify_manifest_rejects_a_changed_file(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    (tmp_path / "skills" / "demo" / "SKILL.md").write_text("changed\n")
+
+    with pytest.raises(SkillIntegrityError, match="hash"):
+        verify_manifest(tmp_path / "skills")
+
+
+def test_verify_manifest_rejects_a_symlink(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    (tmp_path / "skills" / "demo" / "link.md").symlink_to(
+        tmp_path / "skills" / "LICENSE"
+    )
+
+    with pytest.raises(SkillIntegrityError, match="symlink"):
+        verify_manifest(tmp_path / "skills")
+
+
+def test_verify_manifest_rejects_a_source_ref_mismatch(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    (tmp_path / "skills" / "SOURCE.md").write_text(f"- Ref: {'b' * 40}\n")
+
+    with pytest.raises(SkillIntegrityError, match="SOURCE.md"):
+        verify_manifest(tmp_path / "skills")
+
+
+def test_load_manifest_rejects_malformed_json(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    (tmp_path / "skills" / "MANIFEST.json").write_text("{")
+
+    with pytest.raises(SkillIntegrityError, match="MANIFEST.json"):
+        load_manifest(tmp_path / "skills")
