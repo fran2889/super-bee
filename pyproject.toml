@@ -15,6 +15,7 @@ dependencies = [
     "pyyaml",
     "python-dotenv>=1.2.4",
     "ghapi>=2.1.5",
+    "pydantic-settings[yaml]>=2.16.4",
 ]
 
 [project.scripts]

@@ -58,7 +58,7 @@ def make_repo(tmp_path: Path) -> Path:
 def write_global_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "global.yml"
     path.write_text(
-        "default_agent: go\nagents:\n  go:\n    model: openai:gpt-5.1\n"
+        "agent: go\nagents:\n  go:\n    model: openai:gpt-5.1\n"
     )
     monkeypatch.setenv("SUPER_BEE_GLOBAL_CONFIG", str(path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
@@ -194,7 +194,9 @@ def test_dry_run_reads_the_repo_config_from_the_base_checkout(
     capsys, monkeypatch, tmp_path
 ):
     repo = make_repo(tmp_path)
-    (repo / ".super-bee.yml").write_text("instructions: Use the repo guide.\n")
+    (repo / ".super-bee.yml").write_text(
+        "repo_instructions: Use the repo guide.\n"
+    )
     git(repo, "add", ".")
     git(repo, "commit", "-m", "config")
     git(repo, "push", "origin", "main")
@@ -217,11 +219,11 @@ def test_repo_config_comes_from_the_resolved_base_not_the_working_tree(
     tmp_path, monkeypatch
 ):
     repo = make_repo(tmp_path)
-    (repo / ".super-bee.yml").write_text("instructions: BASE RULES\n")
+    (repo / ".super-bee.yml").write_text("repo_instructions: BASE RULES\n")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "base config")
     git(repo, "push", "origin", "main")
-    (repo / ".super-bee.yml").write_text("instructions: STALE RULES\n")
+    (repo / ".super-bee.yml").write_text("repo_instructions: STALE RULES\n")
     write_global_config(tmp_path, monkeypatch)
     monkeypatch.setattr(
         cli,
@@ -258,7 +260,7 @@ def test_mutating_run_with_invalid_global_config_exits_two(
     repo = make_repo(tmp_path)
     write_global_config(tmp_path, monkeypatch)
     global_config = tmp_path / "bad-global.yml"
-    global_config.write_text("default_agent: [\n")
+    global_config.write_text("agent: [\n")
     repo_config = write_repo_config(tmp_path, repo)
 
     rc = cli.run(
@@ -360,7 +362,7 @@ def test_invalid_model_exits_two_before_preparing_the_repository(
     write_global_config(tmp_path, monkeypatch)
     global_config = tmp_path / "provider.yml"
     global_config.write_text(
-        "default_agent: go\nagents:\n  go:\n    model: groq:llama-3.3-70b\n"
+        "agent: go\nagents:\n  go:\n    model: groq:llama-3.3-70b\n"
     )
     repo_config = write_repo_config(tmp_path, repo)
 

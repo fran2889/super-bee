@@ -17,7 +17,7 @@ from super_bee.config import (
 
 def g(**kw):
     return GlobalConfig(
-        default_agent="go", agents={"go": AgentProfile(model="m-go")}, **kw
+        agent="go", agents={"go": AgentProfile(model="m-go")}, **kw
     )
 
 
@@ -29,7 +29,7 @@ def test_profile_then_repo_then_env():
     r = RepoConfig(agent="claude")
     cfg = resolve_config(
         global_config=GlobalConfig(
-            default_agent="go",
+            agent="go",
             agents={
                 "go": AgentProfile(model="m-go"),
                 "claude": AgentProfile(model="m-claude"),
@@ -59,7 +59,7 @@ def test_missing_or_unknown_agent_errors():
 def test_env_agent_wins_over_repo():
     cfg = resolve_config(
         global_config=GlobalConfig(
-            default_agent="go",
+            agent="go",
             agents={
                 "go": AgentProfile(model="m-go"),
                 "claude": AgentProfile(model="m-claude"),
@@ -102,16 +102,111 @@ def test_explicit_empty_allowed_commands_overrides_default():
     assert cfg.allowed_commands == ()
 
 
-def test_instructions_concatenate_profile_and_repo():
+def test_instructions_concatenate_global_and_repo():
     cfg = resolve_config(
         global_config=GlobalConfig(
-            default_agent="go",
-            agents={"go": AgentProfile(model="m", instructions="GLOBAL")},
+            agent="go",
+            agents={"go": AgentProfile(model="m")},
+            instructions="GLOBAL",
         ),
-        repo_config=RepoConfig(instructions="REPO"),
+        repo_config=RepoConfig(repo_instructions="REPO"),
         env={},
     )
     assert cfg.instructions.index("GLOBAL") < cfg.instructions.index("REPO")
+
+
+def test_repo_agent_overlay_changes_only_present_fields():
+    cfg = resolve_config(
+        global_config=GlobalConfig(
+            agent="go",
+            agents={"go": AgentProfile(model="m-global", review_model="r-global")},
+        ),
+        repo_config=RepoConfig(agents={"go": {"model": "m-repo"}}),
+        env={},
+    )
+    assert cfg.agent_name == "go"
+    assert cfg.model == "m-repo"
+    assert cfg.review_model == "r-global"
+
+
+def test_repo_agent_overlay_loads_from_yaml(tmp_path):
+    path = tmp_path / "repo.yml"
+    path.write_text("agent: go\nagents:\n  go:\n    review_model: r-repo\n")
+
+    cfg = resolve_config(
+        global_config=GlobalConfig(
+            agents={"go": AgentProfile(model="m", review_model="r-global")}
+        ),
+        repo_config=load_repo(path),
+        env={},
+    )
+    assert cfg.model == "m"
+    assert cfg.review_model == "r-repo"
+
+
+def test_repo_agent_overlay_can_clear_review_model():
+    cfg = resolve_config(
+        global_config=GlobalConfig(
+            agent="go",
+            agents={"go": AgentProfile(model="m-global", review_model="r-global")},
+        ),
+        repo_config=RepoConfig.model_validate(
+            {"agents": {"go": {"review_model": None}}}
+        ),
+        env={},
+    )
+    assert cfg.review_model == "m-global"
+
+
+def test_repo_can_add_an_agent_profile():
+    cfg = resolve_config(
+        global_config=GlobalConfig(),
+        repo_config=RepoConfig(
+            agent="fresh", agents={"fresh": {"model": "m-fresh"}}
+        ),
+        env={},
+    )
+    assert cfg.agent_name == "fresh"
+    assert cfg.model == "m-fresh"
+
+
+def test_repo_only_agent_without_a_model_is_an_error():
+    with pytest.raises(ConfigError, match="has no model"):
+        resolve_config(
+            global_config=GlobalConfig(),
+            repo_config=RepoConfig(agents={"fresh": {"review_model": "r"}}),
+            env={},
+        )
+
+
+def test_repo_run_model_wins_over_the_catalog():
+    cfg = resolve_config(
+        global_config=GlobalConfig(
+            agent="go",
+            agents={"go": AgentProfile(model="m-global", review_model="r-global")},
+        ),
+        repo_config=RepoConfig(model="m-run"),
+        env={},
+    )
+    assert cfg.model == "m-run"
+    assert cfg.review_model == "r-global"
+
+
+def test_old_and_out_of_scope_keys_are_rejected(tmp_path):
+    old_global = tmp_path / "old-global.yml"
+    old_global.write_text("default_agent: go\n")
+    with pytest.raises(ConfigError, match="renamed to agent"):
+        load_global(old_global)
+
+    global_repo_key = tmp_path / "global-repo-key.yml"
+    global_repo_key.write_text("repo_instructions: nope\n")
+    with pytest.raises(ConfigError):
+        load_global(global_repo_key)
+
+    repo_profile_key = tmp_path / "repo-profile-key.yml"
+    repo_profile_key.write_text("agents:\n  go:\n    instructions: nope\n")
+    with pytest.raises(ConfigError, match="top-level instructions"):
+        load_repo(repo_profile_key)
 
 
 def test_default_labels():
@@ -263,7 +358,7 @@ def test_base_branch_precedence_and_default():
 def test_review_model_defaults_and_overrides():
     profile = AgentProfile(model="m", review_model="r-profile")
     cfg = resolve_config(
-        global_config=GlobalConfig(default_agent="go", agents={"go": profile}),
+        global_config=GlobalConfig(agent="go", agents={"go": profile}),
         repo_config=RepoConfig(),
         env={},
     )
@@ -273,13 +368,13 @@ def test_review_model_defaults_and_overrides():
         == "m-go"
     )
     cfg = resolve_config(
-        global_config=GlobalConfig(default_agent="go", agents={"go": profile}),
+        global_config=GlobalConfig(agent="go", agents={"go": profile}),
         repo_config=RepoConfig(review_model="r-repo"),
         env={},
     )
     assert cfg.review_model == "r-repo"
     cfg = resolve_config(
-        global_config=GlobalConfig(default_agent="go", agents={"go": profile}),
+        global_config=GlobalConfig(agent="go", agents={"go": profile}),
         repo_config=RepoConfig(),
         env={"SUPER_BEE_MODEL": "m-env"},
     )
@@ -317,9 +412,21 @@ def test_empty_env_values_are_ignored():
     cfg = resolve_config(
         global_config=g(),
         repo_config=RepoConfig(),
-        env={"SUPER_BEE_MODEL": "", "SUPER_BEE_WORKERS": ""},
+        env={
+            "SUPER_BEE_MODEL": "",
+            "SUPER_BEE_WORKERS": "",
+            "SUPER_BEE_AGENT": "   ",
+        },
     )
     assert cfg.model == "m-go"
+    assert cfg.workers == 1
+    assert cfg.agent_name == "go"
+
+    cfg = resolve_config(
+        global_config=g(),
+        repo_config=RepoConfig(),
+        env={"SUPER_BEE_WORKERS": "   "},
+    )
     assert cfg.workers == 1
 
 
@@ -333,20 +440,21 @@ def test_instructions_are_empty_when_unset():
 def test_load_global_and_repo(tmp_path):
     global_path = tmp_path / "config.yml"
     global_path.write_text(
-        "default_agent: go\n"
+        "agent: go\n"
         "agents:\n"
         "  go:\n"
         "    model: m-go\n"
         "    review_model: r-go\n"
-        "    instructions: |\n"
-        "      Prefer small commits.\n"
+        "instructions: |\n"
+        "  Prefer small commits.\n"
         "workers: 2\n"
         "labels:\n"
         "  ready: queue\n"
     )
     global_config = load_global(global_path)
-    assert global_config.default_agent == "go"
+    assert global_config.agent == "go"
     assert global_config.agents["go"].review_model == "r-go"
+    assert global_config.instructions.strip() == "Prefer small commits."
     assert global_config.workers == 2
     assert global_config.labels == {"ready": "queue"}
 
@@ -377,8 +485,8 @@ def test_load_rejects_unknown_keys(tmp_path):
         load_global(path)
 
     repo_path = tmp_path / "repo.yml"
-    repo_path.write_text("default_agent: go\n")
-    with pytest.raises(ConfigError):
+    repo_path.write_text("instructions: global-only\n")
+    with pytest.raises(ConfigError, match="renamed to repo_instructions"):
         load_repo(repo_path)
 
 
@@ -408,7 +516,7 @@ def test_load_rejects_invalid_labels(tmp_path):
 
 def test_invalid_agent_selector_rejected():
     with pytest.raises(ValidationError):
-        GlobalConfig(default_agent="Bad_Name")
+        GlobalConfig(agent="Bad_Name")
     with pytest.raises(ValidationError):
         RepoConfig(agent="")
 
@@ -426,7 +534,7 @@ def test_load_missing_or_invalid_file_is_config_error(tmp_path):
 def test_git_identity_resolves_and_requires_both_fields():
     cfg = resolve_config(
         global_config=GlobalConfig(
-            default_agent="go",
+            agent="go",
             agents={"go": AgentProfile(model="m")},
             git_name="Global Name",
             git_email="global@example.com",
@@ -440,7 +548,7 @@ def test_git_identity_resolves_and_requires_both_fields():
     with pytest.raises(ConfigError):
         resolve_config(
             global_config=GlobalConfig(
-                default_agent="go",
+                agent="go",
                 agents={"go": AgentProfile(model="m")},
                 git_name="Only Name",
             ),

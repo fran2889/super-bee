@@ -60,19 +60,30 @@ Configuration is optional and merged from two YAML files:
 Precedence is **CLI flag → environment → repo config → global config → built-in
 default/detection**. Unknown keys are rejected.
 
+The repo file overlays the global configuration: the agent selection, the
+`agents` catalog (per-agent `model`/`review_model`, only the keys it sets), the
+run-level `model`/`review_model`, and the shared defaults. `repo_instructions`
+is additive: it is appended after the global `instructions`.
+
+If you are updating an older config: rename `default_agent` to `agent`, move
+`agents.<name>.instructions` to the top-level `instructions`, and rename the
+repo `instructions` to `repo_instructions`. The old keys are rejected with a
+message that names the replacement.
+
 ### Global example
 
 ```yaml
-default_agent: go
+agent: go
 
 agents:
   go:
     model: opencode-go/kimi-k3
     review_model: opencode-go/glm-5.3
-    instructions: |
-      Prefer small, reviewable commits.
   claude:
     model: anthropic:claude-sonnet-4-6
+
+instructions: |
+  Prefer small, reviewable commits.
 
 git_name: Fran
 git_email: 269826998+fran2889@users.noreply.github.com
@@ -88,6 +99,13 @@ labels:
   failed: agent:failed
   generated: agent:generated
 ```
+
+`agent` selects a profile from `agents`; `SUPER_BEE_AGENT` overrides the repo
+`agent`, which overrides the global `agent`. `model` resolves as
+`SUPER_BEE_MODEL` → repo `model` → the selected profile's `model`.
+`review_model` falls back to the profile's value and then to the resolved
+`model`. `instructions` is machine-wide guidance; repo guidance goes in
+`repo_instructions` and is appended after it.
 
 `workers` resolves as `--workers` → `SUPER_BEE_WORKERS` → repo `workers` →
 global `workers` → `1`. Values outside `1..8` are an error.
@@ -110,9 +128,21 @@ base_branch: main
 verify_command: "uv run pytest -q"
 allowed_commands: ["uv run", "ruff", "mypy"]
 workers: 4
-instructions: |
+repo_instructions: |
   This repo uses the packages/ layout; run tests from the repository root.
 ```
+
+A repo may also tweak the catalog for the agent it runs:
+
+```yaml
+agent: go
+agents:
+  go:
+    review_model: opencode-go/glm-5.3
+```
+
+Only `model` and `review_model` can be overridden per agent; a repo-only agent
+must supply a `model`.
 
 `verify_command` is repo-scope only. When it is omitted, super-bee detects it
 from the base checkout and requires exactly one candidate:
