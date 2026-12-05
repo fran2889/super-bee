@@ -336,16 +336,19 @@ Claiming clears `agent:ready`, `agent:needs-input`, `agent:failed`, and
 
 Rerunning an issue whose open PR already exists is safe: super-bee does not
 brainstorm or implement again, does not push, and does not open a second PR. It
-reuses the PR, removes the worktree, keeps the branch, and ends `outcome=pr`.
-The evidence comment is not regenerated on this path. A stale local worktree or
+reuses the PR, keeps the worktree and branch, and ends `outcome=pr`. The
+evidence comment is not regenerated on this path. A stale local worktree or
 branch with no PR is removed and recreated from the current
 `origin/<base_branch>`.
 
 Cleanup removes only worktrees git has registered, deletes a local branch only
-when no open PR exists, and never deletes or force-pushes a remote branch. After
-a successful or partial publication the worktree is removed and the branch is
-kept. The claim sidecar becomes the run record and persists, with the branch and
-PR URL, until the issue is closed.
+when no open PR exists, and never deletes or force-pushes a remote branch. A
+failed run or a needs-input stop removes the worktree; after a successful or
+partial publication the worktree and branch are kept for PR feedback. The claim
+sidecar becomes the run record and persists, with the worktree, branch, and PR
+URL, until the issue is closed. There is still no automated PR-feedback loop, so
+a rerun with an open PR ends at publication and the kept worktree is for a human
+or another agent to continue in.
 
 Ctrl-C and SIGTERM are handled by **not cancelling in-flight work**. super-bee
 stops submitting new issues, waits for active model calls and subprocesses to
@@ -437,8 +440,6 @@ are graded by their effect on a reasonable user.
 - The per-task fix cap is `max_review_rounds`, not `subagent-driven-development`'s
   fixed five. Each round dispatches a fresh implementer with the prior report,
   because Deep Agents' `task` tool has no child-session resume.
-- The worktree is removed after publication instead of kept for PR feedback;
-  super-bee has no PR-feedback loop, and a rerun recreates it.
 - `finishing-a-development-branch`'s final suite run is represented by
   `verified_head`, not a literal second run.
 

@@ -57,14 +57,15 @@ def test_happy_path_reaches_publish(fakes):
     assert fakes.git.pushes == [BRANCH]
     assert fakes.github.reviewed == [7]
     assert fakes.github.failed == []
-    assert Path(result["worktree_path"]) in fakes.git.removed
-    assert not Path(result["design_path"]).exists()
-    assert not Path(result["plan_path"]).exists()
+    assert Path(result["worktree_path"]) not in fakes.git.removed
+    assert Path(result["design_path"]).exists()
+    assert Path(result["plan_path"]).exists()
     assert result["test_evidence"]["returncode"] == 0
     assert result["implementation_report"]["tasks"][0]["status"] == "done"
     record = fakes.claims.read(REPO, 7)
     assert record is not None
     assert record.branch == BRANCH
+    assert record.worktree == result["worktree_path"]
     assert record.pr_url == fakes.github.pr_url
 
 
@@ -429,8 +430,9 @@ def test_raw_repo_config_is_merged_with_the_global_config():
 
 
 def test_services_from_configurable_validates_models_before_checkout(monkeypatch):
-    import super_bee.graph as graph_module
     import pytest
+
+    import super_bee.graph as graph_module
     from super_bee.config import ResolvedConfig
 
     calls = []

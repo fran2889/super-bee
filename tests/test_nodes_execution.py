@@ -130,16 +130,37 @@ def test_publish_posts_evidence_and_keeps_the_record(fakes, state):
     assert record.pr_url == fakes.github.pr_url
 
 
-def test_publish_records_an_empty_worktree(fakes, state):
+def test_publish_records_the_kept_worktree(fakes, state):
     register_worktree(fakes, state)
 
     publish_issue(fakes.services, state)
 
     record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
     assert record is not None
-    assert record.worktree == ""
+    assert record.worktree == state["worktree_path"]
     assert record.branch == state["branch"]
     assert record.pr_url == fakes.github.pr_url
+
+
+def test_existing_pr_reuse_preserves_the_recorded_worktree(fakes, state):
+    state.pop("worktree_path", None)
+    fakes.claims.write(
+        fakes.github.repo,
+        ClaimRecord(
+            state["issue"]["number"],
+            "queue",
+            state["branch"],
+            "/w/issue-7",
+            "https://x/pull/1",
+        ),
+    )
+    fakes.github.pr_url = "https://x/pull/1"
+
+    publish_issue(fakes.services, state)
+
+    record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
+    assert record is not None
+    assert record.worktree == "/w/issue-7"
 
 
 def test_publish_style_examples_skip_generated_pulls(fakes, state):
@@ -191,6 +212,7 @@ def test_publish_comment_failure_is_partial_and_keeps_the_pr(fakes, state):
 
     assert out["outcome"] == "partial"
     assert fakes.github.pr_url is not None
+    assert Path(state["worktree_path"]) not in fakes.git.removed
     record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
     assert record is not None and record.pr_url
 
@@ -707,13 +729,13 @@ def test_needs_input_cleans_up_when_the_label_update_fails(fakes, state):
     assert fakes.claims.read("acme/widgets", 7) is None
 
 
-def test_publish_removes_the_worktree_but_keeps_the_branch(fakes, state):
+def test_publish_keeps_the_worktree_and_the_branch(fakes, state):
     register_worktree(fakes, state)
 
     out = publish_issue(fakes.services, state)
 
     assert out["outcome"] == "pr"
-    assert Path(state["worktree_path"]) in fakes.git.removed
+    assert Path(state["worktree_path"]) not in fakes.git.removed
     assert state["branch"] in fakes.git.branches
 
 
