@@ -173,6 +173,24 @@ def test_sync_copies_every_skill_and_writes_metadata(tmp_path, sync_module):
     verify_manifest(dest)
 
 
+def test_sync_records_a_non_default_upstream(tmp_path, sync_module):
+    source, sha = make_upstream(tmp_path)
+    dest = tmp_path / "dest"
+    upstream = "https://example.com/fork"
+
+    sync_module.sync_skills(source, dest, sha, upstream=upstream)
+
+    manifest = json.loads((dest / "MANIFEST.json").read_text())
+    assert manifest["upstream"] == upstream
+    source_text = (dest / "SOURCE.md").read_text()
+    assert f"- Upstream: {upstream}" in source_text
+    assert (
+        f"uv run python scripts/sync_skills.py --ref {sha} --upstream {upstream}"
+        in source_text
+    )
+    verify_manifest(dest)
+
+
 def test_sync_rejects_a_mismatched_ref(tmp_path, sync_module):
     source, _ = make_upstream(tmp_path)
 

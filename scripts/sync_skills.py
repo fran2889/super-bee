@@ -49,12 +49,15 @@ def _remove(path: Path) -> None:
         shutil.rmtree(path)
 
 
-def _source_markdown(ref: str, skill_count: int, file_count: int) -> str:
+def _source_markdown(ref: str, skill_count: int, file_count: int, upstream: str) -> str:
+    command = f"uv run python scripts/sync_skills.py --ref {ref}"
+    if upstream != UPSTREAM_URL:
+        command += f" --upstream {upstream}"
     return (
         "# Vendored skills\n\n"
         "These skills are copied, not linked, from the upstream repository.\n"
         "Do not edit them by hand; regenerate them with the sync script.\n\n"
-        f"- Upstream: {UPSTREAM_URL}\n"
+        f"- Upstream: {upstream}\n"
         f"- Ref: {ref}\n"
         "- License: MIT\n"
         "- Copyright (c) 2025 Jesse Vincent\n"
@@ -62,7 +65,7 @@ def _source_markdown(ref: str, skill_count: int, file_count: int) -> str:
         f"- Files: {file_count}\n\n"
         "Regenerate with:\n\n"
         "```bash\n"
-        f"uv run python scripts/sync_skills.py --ref {ref}\n"
+        f"{command}\n"
         "```\n"
     )
 
@@ -94,7 +97,7 @@ def _skill_sources(extracted: Path) -> list[Path]:
     return skills
 
 
-def _write_manifest(stage: Path, ref: str, skills: list[str]) -> int:
+def _write_manifest(stage: Path, ref: str, skills: list[str], upstream: str) -> int:
     paths = sorted(
         (path for path in stage.rglob("*") if path.is_file()),
         key=lambda path: path.relative_to(stage).as_posix(),
@@ -107,7 +110,7 @@ def _write_manifest(stage: Path, ref: str, skills: list[str]) -> int:
         if path.name not in _METADATA
     }
     manifest = {
-        "upstream": UPSTREAM_URL,
+        "upstream": upstream,
         "ref": ref,
         "skills": skills,
         "files": files,
@@ -116,12 +119,14 @@ def _write_manifest(stage: Path, ref: str, skills: list[str]) -> int:
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     (stage / "SOURCE.md").write_text(
-        _source_markdown(ref, len(skills), len(files)), encoding="utf-8"
+        _source_markdown(ref, len(skills), len(files), upstream), encoding="utf-8"
     )
     return len(files)
 
 
-def sync_skills(source: Path, dest: Path, ref: str) -> None:
+def sync_skills(
+    source: Path, dest: Path, ref: str, upstream: str = UPSTREAM_URL
+) -> None:
     """Vendor every skill from ``source`` at the exact committed ``ref``."""
     source = Path(source)
     dest = Path(dest)
@@ -152,7 +157,7 @@ def sync_skills(source: Path, dest: Path, ref: str) -> None:
             shutil.copy2(extracted / "LICENSE", stage / "LICENSE")
 
             names = [skill.name for skill in skills]
-            _write_manifest(stage, ref, names)
+            _write_manifest(stage, ref, names, upstream)
             verify_manifest(stage)
 
         _remove(backup)
@@ -187,14 +192,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.source is not None:
-        sync_skills(args.source, args.dest, args.ref)
+        sync_skills(args.source, args.dest, args.ref, upstream=args.upstream)
         return 0
 
     with tempfile.TemporaryDirectory(prefix="superpowers-clone-") as temporary:
         source = Path(temporary) / "superpowers"
         _run(["git", "clone", "--quiet", "--no-checkout", args.upstream, str(source)])
         _git(source, "checkout", "--quiet", args.ref)
-        sync_skills(source, args.dest, args.ref)
+        sync_skills(source, args.dest, args.ref, upstream=args.upstream)
     return 0
 
 
