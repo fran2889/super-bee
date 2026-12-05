@@ -492,6 +492,17 @@ def test_sync_is_byte_identical_on_repeat(tmp_path, sync_module):
     assert "--source" not in first[0].decode()
 
 
+def test_sync_removes_stale_files(tmp_path, sync_module):
+    source, sha = make_upstream(tmp_path)
+    dest = tmp_path / "dest"
+    sync_module.sync_skills(source, dest, sha)
+    (dest / "stale.md").write_text("old\n")
+
+    sync_module.sync_skills(source, dest, sha)
+
+    assert not (dest / "stale.md").exists()
+
+
 REF = "a" * 40
 
 

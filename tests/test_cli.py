@@ -915,7 +915,7 @@ def test_build_services_verifies_skills_before_checkout(monkeypatch, tmp_path):
     config = ResolvedConfig(model="test:model", review_model="test:model")
     verify = VerifyCommand("pytest -q", ("pytest", "-q"), "config")
 
-    # A real damaged tree: the directory exists but has no manifest.
+    # A real damaged tree: the path has no manifest.
     monkeypatch.setattr(cli, "skills_dir", lambda: tmp_path / "skills")
 
     def forbidden(*args, **kwargs):

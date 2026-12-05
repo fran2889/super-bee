@@ -12,6 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from super_bee.errors import SuperBeeError
 from super_bee.skills import verify_manifest
 
 UPSTREAM_URL = "https://github.com/obra/superpowers"
@@ -280,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             _git(source, "checkout", "--quiet", args.ref)
             sync_skills(source, args.dest, args.ref, upstream=args.upstream)
-    except SkillSyncError as exc:
+    except (SkillSyncError, SuperBeeError, OSError) as exc:
         print(f"sync_skills: {exc}", file=sys.stderr)
         return 1
     return 0

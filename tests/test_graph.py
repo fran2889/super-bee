@@ -473,7 +473,7 @@ def test_services_from_configurable_verifies_skills_before_checkout(
         lambda configurable: ResolvedConfig(model="a:b", review_model="a:b"),
     )
     monkeypatch.setattr(graph_module, "validate_models", lambda *args: None)
-    # A real damaged tree: the directory exists but has no manifest.
+    # A real damaged tree: the path has no manifest.
     monkeypatch.setattr(graph_module, "skills_dir", lambda: tmp_path / "skills")
 
     def forbidden(*args, **kwargs):
