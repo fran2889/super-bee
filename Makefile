@@ -69,7 +69,7 @@ check-repo: workflow-lint workflow-security doc-links ## Run the workflow and li
 smoke: build ## Run the built wheel's console script in a fresh environment
 	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl super-bee --version
 	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl super-bee --help
-	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl python -c "from importlib.resources import files; p = files('super_bee') / 'skills' / 'SOURCE.md'; raise SystemExit(0 if p.is_file() else p)"
+	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl python scripts/check_wheel_skills.py
 
 clean: ## Remove build artifacts and caches
 	rm -rf build dist .pytest_cache .ruff_cache htmlcov .coverage coverage.xml
