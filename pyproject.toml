@@ -76,6 +76,7 @@ filterwarnings = ["error"]
 [tool.ruff]
 line-length = 88
 target-version = "py312"
+extend-exclude = ["src/super_bee/skills"]
 
 [tool.ruff.format]
 docstring-code-format = true

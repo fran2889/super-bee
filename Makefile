@@ -2,7 +2,7 @@
 PYTHON ?= python3
 # uv resolves a bare --python name itself and may pick its own managed Python,
 # so resolve the path and keep the smoke on the build interpreter.
-PYTHON_EXE = $(shell $(PYTHON) -c 'import sys; print(sys.executable)')
+PYTHON_EXE = $(shell $(PYTHON) -c 'import os, sys; print(os.path.abspath(sys.executable))')
 ACTIONLINT ?= actionlint
 LYCHEE ?= lychee
 ZIZMOR ?= zizmor
@@ -33,7 +33,7 @@ lint-fix: ## Lint and apply safe fixes
 	$(PYTHON) -m ruff check --fix $(SOURCES)
 
 test: ## Run the test suite
-	$(PYTHON) -m pytest
+	$(PYTHON_EXE) -m pytest
 
 coverage: ## Run tests with a coverage report
 	$(PYTHON) -m pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
