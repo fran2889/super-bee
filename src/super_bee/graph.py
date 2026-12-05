@@ -48,7 +48,7 @@ from super_bee.nodes.resolve import resolve_issue
 from super_bee.nodes.review import review_issue, route_after_review
 from super_bee.nodes.verify import route_after_verify, verify_issue
 from super_bee.services import Services
-from super_bee.skills import skills_dir
+from super_bee.skills import skills_dir, verify_manifest
 from super_bee.state import GraphState
 from super_bee.targets import IssueSpec, RepoSpec, parse_target
 from super_bee.verify import detect_families, resolve_verify_command
@@ -266,6 +266,8 @@ def _services_from_configurable(configurable: Mapping[str, Any]) -> Services:
         raise InputError("repo must name a GitHub repository")
     resolved = _resolved_config(configurable)
     validate_models(resolved.model, resolved.review_model)
+    skills = skills_dir()
+    verify_manifest(skills)
     data_root = _data_root()
     workspaces = data_root / "workspaces"
     runner = SubprocessRunner()
@@ -282,7 +284,6 @@ def _services_from_configurable(configurable: Mapping[str, Any]) -> Services:
     families = detect_families(git.repo_dir, verify.argv)
     allowed_commands = resolve_allowed_commands(resolved, families, verify.argv)
     resolved = resolved.model_copy(update={"allowed_commands": allowed_commands})
-    skills = skills_dir()
     return Services(
         config=resolved,
         github=GitHub(repo.slug),

@@ -458,6 +458,38 @@ def test_services_from_configurable_validates_models_before_checkout(monkeypatch
     assert calls == [("a:b", "c:d")]
 
 
+def test_services_from_configurable_verifies_skills_before_checkout(
+    monkeypatch, tmp_path
+):
+    import pytest
+
+    import super_bee.graph as graph_module
+    from super_bee.config import ResolvedConfig
+    from super_bee.skills import SkillIntegrityError
+
+    monkeypatch.setattr(
+        graph_module,
+        "_resolved_config",
+        lambda configurable: ResolvedConfig(model="a:b", review_model="a:b"),
+    )
+    monkeypatch.setattr(graph_module, "validate_models", lambda *args: None)
+    monkeypatch.setattr(graph_module, "skills_dir", lambda: tmp_path / "skills")
+
+    def broken(root=None):
+        raise SkillIntegrityError("skills manifest is corrupt")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("checkout prepared before skills verification")
+
+    monkeypatch.setattr(graph_module, "verify_manifest", broken, raising=False)
+    monkeypatch.setattr(graph_module, "prepare_checkout", forbidden)
+
+    with pytest.raises(SkillIntegrityError, match="corrupt"):
+        graph_module._services_from_configurable(
+            {"repo": REPO, "config": {}, "global_config": {}}
+        )
+
+
 def test_services_from_configurable_applies_detected_family_commands(
     monkeypatch, tmp_path
 ):

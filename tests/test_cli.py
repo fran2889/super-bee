@@ -899,6 +899,37 @@ def test_cleanup_remaining_removes_an_unpublished_sidecar(tmp_path, monkeypatch)
 # --- service construction ----------------------------------------------------------
 
 
+def test_build_services_verifies_skills_before_checkout(monkeypatch, tmp_path):
+    from super_bee.skills import SkillIntegrityError
+
+    issue = IssueSpec(
+        repo=RepoSpec(
+            owner="acme",
+            name="widgets",
+            slug=REPO,
+            clone_url=f"https://github.com/{REPO}.git",
+        ),
+        number=7,
+        url=ISSUE_URL,
+    )
+    config = ResolvedConfig(model="test:model", review_model="test:model")
+    verify = VerifyCommand("pytest -q", ("pytest", "-q"), "config")
+
+    monkeypatch.setattr(cli, "skills_dir", lambda: tmp_path / "skills")
+
+    def broken(root=None):
+        raise SkillIntegrityError("skills manifest is corrupt")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("checkout prepared before skills verification")
+
+    monkeypatch.setattr(cli, "verify_manifest", broken, raising=False)
+    monkeypatch.setattr(cli, "prepare_checkout", forbidden)
+
+    with pytest.raises(SkillIntegrityError, match="corrupt"):
+        cli.build_services(issue, config, verify)
+
+
 def test_build_services_builds_a_fresh_git_per_issue(tmp_path):
     repo_spec = RepoSpec(
         owner="acme",

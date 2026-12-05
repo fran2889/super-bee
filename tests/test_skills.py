@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -12,70 +13,29 @@ from super_bee.skills import (
     verify_manifest,
 )
 
-NAMES = (
-    "brainstorming",
-    "writing-plans",
-    "executing-plans",
-    "test-driven-development",
-    "verification-before-completion",
-    "requesting-code-review",
-    "receiving-code-review",
-    "using-git-worktrees",
-    "finishing-a-development-branch",
-    "subagent-driven-development",
-    "using-superpowers",
-)
-
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sync_skills.py"
 
 ROOT = Path(__file__).resolve().parents[1]
-
-_REFERENCE = re.compile(r"\.\./([A-Za-z0-9][A-Za-z0-9_.-]*)/")
-
-
-def test_skills_are_vendored():
-    root = ROOT / "src" / "super_bee" / "skills"
-    for name in NAMES:
-        text = (root / name / "SKILL.md").read_text()
-        assert text.startswith("---")
-        assert "description:" in text
-    assert "https://github.com/obra/superpowers" in (root / "SOURCE.md").read_text()
-    skill_dirs = sorted(path.name for path in root.iterdir() if path.is_dir())
-    assert skill_dirs == sorted(NAMES)
-    assert len(skill_dirs) == 11
-
-
-def test_skills_have_no_symlinks():
-    root = ROOT / "src" / "super_bee" / "skills"
-    assert [str(path) for path in root.rglob("*") if path.is_symlink()] == []
-
-
-def test_license_is_vendored():
-    root = ROOT / "src" / "super_bee" / "skills"
-    license_text = (root / "LICENSE").read_text()
-    assert license_text.startswith("MIT License")
-    assert "Copyright (c) 2025 Jesse Vincent" in license_text
-    source = (root / "SOURCE.md").read_text()
-    assert "- License: MIT" in source
-    assert "Jesse Vincent" in source
-
-
-def test_skill_references_resolve():
-    root = ROOT / "src" / "super_bee" / "skills"
-    files = [
-        root / name / "SKILL.md"
-        for name in NAMES
-        if (root / name / "SKILL.md").is_file()
-    ]
-    files += [path for path in root.glob("*/scripts/**/*") if path.is_file()]
-
-    missing = []
-    for path in files:
-        for name in _REFERENCE.findall(path.read_text(encoding="utf-8")):
-            if not (root / name).is_dir():
-                missing.append(f"{path}: ../{name}/")
-
-    assert missing == []
+SKILLS = ROOT / "src" / "super_bee" / "skills"
+PIN = "22f0b463e7a5e579904dd6211a520321035526f7"
+EXPECTED = {
+    "brainstorming",
+    "diagnosing-superpowers",
+    "dispatching-parallel-agents",
+    "executing-plans",
+    "finishing-a-development-branch",
+    "receiving-code-review",
+    "requesting-code-review",
+    "subagent-driven-development",
+    "systematic-debugging",
+    "test-driven-development",
+    "using-git-worktrees",
+    "using-superpowers",
+    "verification-before-completion",
+    "writing-plans",
+    "writing-skills",
+}
+ILLUSTRATIVE = "writing-skills/references/anthropic-best-practices.md"
 
 
 def test_skills_dir_points_at_the_packaged_tree():
@@ -84,6 +44,78 @@ def test_skills_dir_points_at_the_packaged_tree():
     assert skills_dir().resolve() == (ROOT / "src" / "super_bee" / "skills").resolve()
     assert (skills_dir() / "SOURCE.md").is_file()
     assert (skills_dir() / "brainstorming" / "SKILL.md").is_file()
+
+
+def test_manifest_matches_the_vendored_tree():
+    verify_manifest()
+    manifest = load_manifest()
+    assert manifest.ref == PIN
+    assert set(manifest.skills) == EXPECTED
+
+
+def test_no_symlinks():
+    assert [str(path) for path in SKILLS.rglob("*") if path.is_symlink()] == []
+
+
+def test_license_is_vendored():
+    text = (SKILLS / "LICENSE").read_text()
+    assert text.startswith("MIT License")
+    assert "Copyright (c) 2025 Jesse Vincent" in text
+    assert "- License: MIT" in (SKILLS / "SOURCE.md").read_text()
+
+
+def test_source_records_pin_and_command():
+    source = (SKILLS / "SOURCE.md").read_text()
+    assert "https://github.com/obra/superpowers" in source
+    assert f"- Ref: {PIN}" in source
+    assert f"scripts/sync_skills.py --ref {PIN}" in source
+
+
+def test_skills_have_frontmatter():
+    for name in EXPECTED:
+        text = (SKILLS / name / "SKILL.md").read_text()
+        assert text.startswith("---")
+        assert "description:" in text
+
+
+def test_prompt_skill_paths_exist():
+    text = (ROOT / "src" / "super_bee" / "prompts.py").read_text()
+    paths = re.findall(r"/skills/([A-Za-z0-9_.\-/]+)", text)
+    assert paths
+    missing = [path for path in paths if not (SKILLS / path).is_file()]
+    assert missing == []
+
+
+def test_cross_skill_references_resolve():
+    missing = []
+    for path in SKILLS.rglob("*.md"):
+        text = path.read_text()
+        for name in re.findall(r"\bsuperpowers:([a-z0-9-]+)", text):
+            if not (SKILLS / name).is_dir():
+                missing.append(f"{path}: superpowers:{name}")
+        for name in re.findall(r"\.\./([a-z0-9-]+)/", text):
+            if not (SKILLS / name).is_dir():
+                missing.append(f"{path}: ../{name}/")
+    assert missing == []
+
+
+def test_relative_markdown_links_resolve():
+    missing = []
+    for path in SKILLS.rglob("*.md"):
+        if path.relative_to(SKILLS).as_posix() == ILLUSTRATIVE:
+            continue
+        for target in re.findall(r"\[[^\]]*\]\(([^)]+)\)", path.read_text()):
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            target = target.split("#", 1)[0]
+            if not (path.parent / target).exists():
+                missing.append(f"{path}: {target}")
+    assert missing == []
+
+
+def test_finishing_skill_still_has_option_2():
+    text = (SKILLS / "finishing-a-development-branch" / "SKILL.md").read_text()
+    assert "Option 2" in text
 
 
 @pytest.fixture(scope="module")
@@ -95,58 +127,145 @@ def sync_module():
     return module
 
 
-def test_skill_names_match_script(sync_module):
-    assert sync_module.SKILL_NAMES == NAMES
+def git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
 
 
-def _populate(source: Path, names: tuple[str, ...] = NAMES) -> None:
-    for name in names:
-        skill = source / name
-        skill.mkdir(parents=True)
-        (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\n")
-    (source / "brainstorming" / "helper.md").write_text("supporting file\n")
+def make_upstream(tmp_path: Path) -> tuple[Path, str]:
+    repo = tmp_path / "upstream"
+    repo.mkdir()
+    (repo / "skills" / "alpha").mkdir(parents=True)
+    (repo / "skills" / "alpha" / "SKILL.md").write_text("---\nname: alpha\n---\n")
+    (repo / "skills" / "alpha" / "notes.md").write_text("notes\n")
+    (repo / "skills" / "beta").mkdir()
+    (repo / "skills" / "beta" / "SKILL.md").write_text("---\nname: beta\n---\n")
+    (repo / "LICENSE").write_text("MIT\nCopyright (c) 2025 Jesse Vincent\n")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.name", "Test")
+    git(repo, "config", "user.email", "test@example.com")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "upstream")
+    sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    return repo, sha
 
 
-def test_sync_copies_trees_and_records_pin(tmp_path, sync_module):
-    source = tmp_path / "source"
+def test_sync_copies_every_skill_and_writes_metadata(tmp_path, sync_module):
+    source, sha = make_upstream(tmp_path)
     dest = tmp_path / "dest"
-    _populate(source)
 
-    sync_module.sync_skills(source, dest, "abc123")
+    sync_module.sync_skills(source, dest, sha)
 
-    assert (dest / "brainstorming" / "SKILL.md").is_file()
-    assert (dest / "brainstorming" / "helper.md").read_text() == "supporting file\n"
-    for name in NAMES:
-        assert (dest / name / "SKILL.md").is_file()
-    text = (dest / "SOURCE.md").read_text()
-    assert "https://github.com/obra/superpowers" in text
-    assert "abc123" in text
-    assert "- License: MIT" in text
-
-
-def test_sync_rejects_missing_skill_md(tmp_path, sync_module):
-    source = tmp_path / "source"
-    _populate(source, tuple(n for n in NAMES if n != "writing-plans"))
-
-    with pytest.raises(FileNotFoundError, match="writing-plans"):
-        sync_module.sync_skills(source, tmp_path / "dest", "abc123")
-
-    assert not (tmp_path / "dest").exists()
+    assert (dest / "alpha" / "SKILL.md").is_file()
+    assert (dest / "alpha" / "notes.md").is_file()
+    assert (dest / "beta" / "SKILL.md").is_file()
+    assert (dest / "LICENSE").is_file()
+    assert (dest / "SOURCE.md").read_text().count(f"- Ref: {sha}") == 1
+    manifest = json.loads((dest / "MANIFEST.json").read_text())
+    assert manifest["ref"] == sha
+    assert manifest["skills"] == ["alpha", "beta"]
+    assert "alpha/notes.md" in manifest["files"]
+    verify_manifest(dest)
 
 
-def test_sync_is_idempotent_and_removes_stale_files(tmp_path, sync_module):
-    source = tmp_path / "source"
+def test_sync_rejects_a_mismatched_ref(tmp_path, sync_module):
+    source, _ = make_upstream(tmp_path)
+
+    with pytest.raises(RuntimeError, match="HEAD"):
+        sync_module.sync_skills(source, tmp_path / "dest", "b" * 40)
+
+
+def test_sync_rejects_a_dirty_tracked_file(tmp_path, sync_module):
+    source, sha = make_upstream(tmp_path)
+    (source / "LICENSE").write_text("changed\n")
+
+    with pytest.raises(RuntimeError, match="clean"):
+        sync_module.sync_skills(source, tmp_path / "dest", sha)
+
+
+def test_sync_rejects_an_untracked_file(tmp_path, sync_module):
+    source, sha = make_upstream(tmp_path)
+    (source / "skills" / "alpha" / "extra.md").write_text("extra\n")
+
+    with pytest.raises(RuntimeError, match="clean"):
+        sync_module.sync_skills(source, tmp_path / "dest", sha)
+
+
+def test_sync_rejects_a_skill_without_skill_md(tmp_path, sync_module):
+    source, _ = make_upstream(tmp_path)
+    (source / "skills" / "gamma").mkdir()
+    (source / "skills" / "gamma" / "README.md").write_text("not a skill\n")
+    git(source, "add", ".")
+    git(source, "commit", "-m", "bad skill")
+    sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=source,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    with pytest.raises(RuntimeError, match="SKILL.md"):
+        sync_module.sync_skills(source, tmp_path / "dest", sha)
+
+
+def test_sync_rejects_a_symlink(tmp_path, sync_module):
+    source, _ = make_upstream(tmp_path)
+    (source / "skills" / "alpha" / "link.md").symlink_to("notes.md")
+    git(source, "add", ".")
+    git(source, "commit", "-m", "symlink")
+    sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=source,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    with pytest.raises(RuntimeError, match="symlink"):
+        sync_module.sync_skills(source, tmp_path / "dest", sha)
+
+
+def test_sync_removes_stale_files(tmp_path, sync_module):
+    source, sha = make_upstream(tmp_path)
     dest = tmp_path / "dest"
-    _populate(source)
+    sync_module.sync_skills(source, dest, sha)
+    (dest / "stale.md").write_text("old\n")
 
-    sync_module.sync_skills(source, dest, "abc123")
-    stale = dest / "brainstorming" / "stale.md"
-    stale.write_text("old\n")
-    sync_module.sync_skills(source, dest, "abc123")
+    sync_module.sync_skills(source, dest, sha)
 
-    assert not stale.exists()
-    assert (dest / "brainstorming" / "SKILL.md").is_file()
-    assert (dest / "SOURCE.md").read_text().count("# Vendored skills") == 1
+    assert not (dest / "stale.md").exists()
+
+
+def test_sync_is_byte_identical_on_repeat(tmp_path, sync_module):
+    source, sha = make_upstream(tmp_path)
+    dest = tmp_path / "dest"
+    sync_module.sync_skills(source, dest, sha)
+    first = (dest / "SOURCE.md").read_bytes(), (dest / "MANIFEST.json").read_bytes()
+
+    sync_module.sync_skills(source, dest, sha)
+
+    second = (dest / "SOURCE.md").read_bytes(), (dest / "MANIFEST.json").read_bytes()
+    assert first == second
+    assert f"scripts/sync_skills.py --ref {sha}" in first[0].decode()
+    assert "--source" not in first[0].decode()
+
+
+def test_failed_sync_leaves_the_destination_untouched(tmp_path, sync_module):
+    source, _ = make_upstream(tmp_path)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    (dest / "sentinel").write_text("keep\n")
+
+    with pytest.raises(RuntimeError):
+        sync_module.sync_skills(source, dest, "b" * 40)
+
+    assert (dest / "sentinel").read_text() == "keep\n"
 
 
 REF = "a" * 40

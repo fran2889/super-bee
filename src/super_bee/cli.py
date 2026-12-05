@@ -53,7 +53,7 @@ from super_bee.recovery import (
     sidecar_is_published,
 )
 from super_bee.services import Services
-from super_bee.skills import skills_dir
+from super_bee.skills import skills_dir, verify_manifest
 from super_bee.state import initial_state
 from super_bee.targets import IssueSpec, RepoSpec, Target, parse_target
 from super_bee.tools import CommandPolicy
@@ -189,6 +189,8 @@ def build_services(
     command_runner = runner or SubprocessRunner()
     root = data_root or _data_root()
     workspaces = root / "workspaces"
+    skills = skills_dir()
+    verify_manifest(skills)
 
     if repo_dir is None:
         checkout = prepare_checkout(
@@ -202,7 +204,6 @@ def build_services(
     session_id = (
         f"{repo.slug}:{target.number}" if isinstance(target, IssueSpec) else repo.slug
     )
-    skills = skills_dir()
     return Services(
         config=config,
         github=GitHub(repo.slug),

@@ -3,29 +3,53 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
+import json
+import re
 import shutil
-from datetime import UTC, datetime
+import subprocess
+import tarfile
+import tempfile
 from pathlib import Path
+
+from super_bee.skills import verify_manifest
 
 UPSTREAM_URL = "https://github.com/obra/superpowers"
 
-SKILL_NAMES = (
-    "brainstorming",
-    "writing-plans",
-    "executing-plans",
-    "test-driven-development",
-    "verification-before-completion",
-    "requesting-code-review",
-    "receiving-code-review",
-    "using-git-worktrees",
-    "finishing-a-development-branch",
-    "subagent-driven-development",
-    "using-superpowers",
-)
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_METADATA = {"MANIFEST.json", "SOURCE.md"}
 
 
-def _source_markdown(ref: str) -> str:
-    synced_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+class SkillSyncError(RuntimeError):
+    """Raised when the requested upstream tree cannot be vendored safely."""
+
+
+def _run(command: list[str]) -> bytes:
+    try:
+        result = subprocess.run(command, check=True, capture_output=True)
+    except OSError as exc:
+        raise SkillSyncError(f"cannot run {command[0]}: {exc}") from exc
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr.decode(errors="replace").strip()
+        raise SkillSyncError(
+            f"{' '.join(command)} failed" + (f": {stderr}" if stderr else "")
+        ) from exc
+    return result.stdout
+
+
+def _git(source: Path, *args: str) -> bytes:
+    return _run(["git", "-C", str(source), *args])
+
+
+def _remove(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def _source_markdown(ref: str, skill_count: int, file_count: int) -> str:
     return (
         "# Vendored skills\n\n"
         "These skills are copied, not linked, from the upstream repository.\n"
@@ -34,7 +58,8 @@ def _source_markdown(ref: str) -> str:
         f"- Ref: {ref}\n"
         "- License: MIT\n"
         "- Copyright (c) 2025 Jesse Vincent\n"
-        f"- Synced at: {synced_at}\n\n"
+        f"- Skill directories: {skill_count}\n"
+        f"- Files: {file_count}\n\n"
         "Regenerate with:\n\n"
         "```bash\n"
         f"uv run python scripts/sync_skills.py --ref {ref}\n"
@@ -42,40 +67,115 @@ def _source_markdown(ref: str) -> str:
     )
 
 
-def sync_skills(source: Path, dest: Path, ref: str) -> None:
-    """Copy ``SKILL_NAMES`` from ``source`` into ``dest`` and record ``ref``.
+def _extract_committed_tree(source: Path, destination: Path) -> None:
+    archive = _git(source, "archive", "--format=tar", "HEAD")
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(destination, filter="data")
 
-    Raises :class:`FileNotFoundError` when a source skill has no ``SKILL.md``.
-    Existing destination copies are replaced so stale files do not survive.
-    """
+
+def _skill_sources(extracted: Path) -> list[Path]:
+    skills_root = extracted / "skills"
+    license_path = extracted / "LICENSE"
+    if (
+        skills_root.is_symlink()
+        or license_path.is_symlink()
+        or any(path.is_symlink() for path in skills_root.rglob("*"))
+    ):
+        raise SkillSyncError("upstream skills and LICENSE must not contain a symlink")
+    if not license_path.is_file():
+        raise SkillSyncError("upstream LICENSE is missing")
+    if not skills_root.is_dir():
+        raise SkillSyncError("upstream skills directory is missing")
+
+    skills = sorted(path for path in skills_root.iterdir() if path.is_dir())
+    for skill in skills:
+        if not (skill / "SKILL.md").is_file():
+            raise SkillSyncError(f"skill directory {skill.name!r} has no SKILL.md")
+    return skills
+
+
+def _write_manifest(stage: Path, ref: str, skills: list[str]) -> int:
+    paths = sorted(
+        (path for path in stage.rglob("*") if path.is_file()),
+        key=lambda path: path.relative_to(stage).as_posix(),
+    )
+    files = {
+        path.relative_to(stage).as_posix(): hashlib.sha256(
+            path.read_bytes()
+        ).hexdigest()
+        for path in paths
+        if path.name not in _METADATA
+    }
+    manifest = {
+        "upstream": UPSTREAM_URL,
+        "ref": ref,
+        "skills": skills,
+        "files": files,
+    }
+    (stage / "MANIFEST.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    (stage / "SOURCE.md").write_text(
+        _source_markdown(ref, len(skills), len(files)), encoding="utf-8"
+    )
+    return len(files)
+
+
+def sync_skills(source: Path, dest: Path, ref: str) -> None:
+    """Vendor every skill from ``source`` at the exact committed ``ref``."""
     source = Path(source)
     dest = Path(dest)
+    if _HEX40.fullmatch(ref) is None:
+        raise SkillSyncError("ref must be a full 40-character lowercase commit SHA")
 
-    for name in SKILL_NAMES:
-        if not (source / name / "SKILL.md").is_file():
-            raise FileNotFoundError(
-                f"missing SKILL.md for skill {name!r} in {source / name}"
-            )
+    head = _git(source, "rev-parse", "HEAD").decode().strip()
+    if head != ref:
+        raise SkillSyncError(f"source HEAD {head} does not match requested ref {ref}")
+    status = _git(source, "status", "--porcelain", "--untracked-files=all")
+    if status.strip():
+        raise SkillSyncError("source checkout must be clean")
 
-    dest.mkdir(parents=True, exist_ok=True)
-    for name in SKILL_NAMES:
-        target = dest / name
-        if target.is_symlink() or target.is_file():
-            target.unlink()
-        elif target.exists():
-            shutil.rmtree(target)
-        shutil.copytree(source / name, target)
+    stage = dest.parent / f".{dest.name}.tmp"
+    backup = dest.parent / f".{dest.name}.old"
+    try:
+        with tempfile.TemporaryDirectory(prefix="superpowers-sync-") as temporary:
+            extracted = Path(temporary) / "upstream"
+            extracted.mkdir()
+            _extract_committed_tree(source, extracted)
+            skills = _skill_sources(extracted)
 
-    (dest / "SOURCE.md").write_text(_source_markdown(ref), encoding="utf-8")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            _remove(stage)
+            stage.mkdir()
+            for skill in skills:
+                shutil.copytree(skill, stage / skill.name)
+            shutil.copy2(extracted / "LICENSE", stage / "LICENSE")
+
+            names = [skill.name for skill in skills]
+            _write_manifest(stage, ref, names)
+            verify_manifest(stage)
+
+        _remove(backup)
+        had_destination = dest.exists() or dest.is_symlink()
+        if had_destination:
+            dest.rename(backup)
+        try:
+            stage.rename(dest)
+        except Exception:
+            if had_destination and not (dest.exists() or dest.is_symlink()):
+                backup.rename(dest)
+            raise
+        if had_destination:
+            _remove(backup)
+    finally:
+        _remove(stage)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", required=True, help="upstream commit to pin")
     parser.add_argument(
-        "--source",
-        type=Path,
-        default=Path.home() / ".agents" / "skills",
-        help="directory holding the installed skills",
+        "--source", type=Path, help="existing clean upstream git checkout"
     )
     parser.add_argument(
         "--dest",
@@ -83,10 +183,18 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("src/super_bee/skills"),
         help="destination for vendored skills",
     )
-    parser.add_argument("--ref", required=True, help="upstream commit to pin")
+    parser.add_argument("--upstream", default=UPSTREAM_URL, help="upstream git URL")
     args = parser.parse_args(argv)
 
-    sync_skills(args.source, args.dest, args.ref)
+    if args.source is not None:
+        sync_skills(args.source, args.dest, args.ref)
+        return 0
+
+    with tempfile.TemporaryDirectory(prefix="superpowers-clone-") as temporary:
+        source = Path(temporary) / "superpowers"
+        _run(["git", "clone", "--quiet", "--no-checkout", args.upstream, str(source)])
+        _git(source, "checkout", "--quiet", args.ref)
+        sync_skills(source, args.dest, args.ref)
     return 0
 
 
