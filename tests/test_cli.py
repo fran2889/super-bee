@@ -1034,7 +1034,9 @@ def test_jvm_marker_survives_a_non_jvm_verify_command(monkeypatch, tmp_path):
 
 
 def test_skills_dir_contains_the_vendored_skills():
-    skills = cli._skills_dir()
+    from super_bee.skills import skills_dir
+
+    skills = skills_dir()
 
     assert (skills / "SOURCE.md").is_file()
     assert (skills / "brainstorming" / "SKILL.md").is_file()

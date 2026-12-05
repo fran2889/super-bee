@@ -28,11 +28,13 @@ NAMES = (
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "sync_skills.py"
 
+ROOT = Path(__file__).resolve().parents[1]
+
 _REFERENCE = re.compile(r"\.\./([A-Za-z0-9][A-Za-z0-9_.-]*)/")
 
 
 def test_skills_are_vendored():
-    root = Path("skills")
+    root = ROOT / "src" / "super_bee" / "skills"
     for name in NAMES:
         text = (root / name / "SKILL.md").read_text()
         assert text.startswith("---")
@@ -44,12 +46,12 @@ def test_skills_are_vendored():
 
 
 def test_skills_have_no_symlinks():
-    root = Path("skills")
+    root = ROOT / "src" / "super_bee" / "skills"
     assert [str(path) for path in root.rglob("*") if path.is_symlink()] == []
 
 
 def test_license_is_vendored():
-    root = Path("skills")
+    root = ROOT / "src" / "super_bee" / "skills"
     license_text = (root / "LICENSE").read_text()
     assert license_text.startswith("MIT License")
     assert "Copyright (c) 2025 Jesse Vincent" in license_text
@@ -59,7 +61,7 @@ def test_license_is_vendored():
 
 
 def test_skill_references_resolve():
-    root = Path("skills")
+    root = ROOT / "src" / "super_bee" / "skills"
     files = [
         root / name / "SKILL.md"
         for name in NAMES
@@ -74,6 +76,14 @@ def test_skill_references_resolve():
                 missing.append(f"{path}: ../{name}/")
 
     assert missing == []
+
+
+def test_skills_dir_points_at_the_packaged_tree():
+    from super_bee.skills import skills_dir
+
+    assert skills_dir().resolve() == (ROOT / "src" / "super_bee" / "skills").resolve()
+    assert (skills_dir() / "SOURCE.md").is_file()
+    assert (skills_dir() / "brainstorming" / "SKILL.md").is_file()
 
 
 @pytest.fixture(scope="module")

@@ -80,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dest",
         type=Path,
-        default=Path("skills"),
+        default=Path("src/super_bee/skills"),
         help="destination for vendored skills",
     )
     parser.add_argument("--ref", required=True, help="upstream commit to pin")

@@ -48,6 +48,7 @@ from super_bee.nodes.resolve import resolve_issue
 from super_bee.nodes.review import review_issue, route_after_review
 from super_bee.nodes.verify import route_after_verify, verify_issue
 from super_bee.services import Services
+from super_bee.skills import skills_dir
 from super_bee.state import GraphState
 from super_bee.targets import IssueSpec, RepoSpec, parse_target
 from super_bee.verify import detect_families, resolve_verify_command
@@ -281,13 +282,14 @@ def _services_from_configurable(configurable: Mapping[str, Any]) -> Services:
     families = detect_families(git.repo_dir, verify.argv)
     allowed_commands = resolve_allowed_commands(resolved, families, verify.argv)
     resolved = resolved.model_copy(update={"allowed_commands": allowed_commands})
+    skills = skills_dir()
     return Services(
         config=resolved,
         github=GitHub(repo.slug),
         git=git,
         agents=DeepAgentBackend(
             resolved,
-            skills_dir=_skills_dir(),
+            skills_dir=skills,
             runner=runner,
             session_id=session_id,
         ),
@@ -320,7 +322,3 @@ def _data_root() -> Path:
     base = os.environ.get("XDG_DATA_HOME")
     root = Path(base) if base else Path.home() / ".local" / "share"
     return root / "super-bee"
-
-
-def _skills_dir() -> Path:
-    return Path(__file__).resolve().parents[2] / "skills"

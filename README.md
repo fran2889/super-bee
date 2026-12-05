@@ -514,6 +514,7 @@ the protected `pypi` environment; see
 
 ## Licence
 
-GPL-3.0-only. See [LICENSE](LICENSE). The vendored skills under `skills/` are MIT
-licensed; see [skills/LICENSE](skills/LICENSE) and
-[skills/SOURCE.md](skills/SOURCE.md).
+GPL-3.0-only. See [LICENSE](LICENSE). The vendored skills under
+`src/super_bee/skills/` are MIT licensed; see
+[src/super_bee/skills/LICENSE](src/super_bee/skills/LICENSE) and
+[src/super_bee/skills/SOURCE.md](src/super_bee/skills/SOURCE.md).
