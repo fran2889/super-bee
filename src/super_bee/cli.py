@@ -127,6 +127,15 @@ def run(argv: Sequence[str] | None = None) -> int:
         return 2
     repo = target.repo if isinstance(target, IssueSpec) else target
 
+    # Fail once, before any lock, checkout, or GitHub write, when the installed
+    # skill tree is incomplete or corrupt. Queue mode must not turn one broken
+    # installation into a failure per issue.
+    try:
+        verify_manifest(skills_dir())
+    except SuperBeeError as exc:
+        _report(exc)
+        return 1
+
     if args.dry_run:
         try:
             resolution = _resolve(args, target)

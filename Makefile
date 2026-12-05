@@ -1,7 +1,8 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 # uv resolves a bare --python name itself and may pick its own managed Python,
-# so resolve the path and keep the smoke on the build interpreter.
+# so resolve the absolute path: a bare `python3` from PATH makes
+# `sys.executable` relative, which breaks tests that run it from another cwd.
 PYTHON_EXE = $(shell $(PYTHON) -c 'import os, sys; print(os.path.abspath(sys.executable))')
 ACTIONLINT ?= actionlint
 LYCHEE ?= lychee

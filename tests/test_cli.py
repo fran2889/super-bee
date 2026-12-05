@@ -915,19 +915,30 @@ def test_build_services_verifies_skills_before_checkout(monkeypatch, tmp_path):
     config = ResolvedConfig(model="test:model", review_model="test:model")
     verify = VerifyCommand("pytest -q", ("pytest", "-q"), "config")
 
+    # A real damaged tree: the directory exists but has no manifest.
     monkeypatch.setattr(cli, "skills_dir", lambda: tmp_path / "skills")
-
-    def broken(root=None):
-        raise SkillIntegrityError("skills manifest is corrupt")
 
     def forbidden(*args, **kwargs):
         raise AssertionError("checkout prepared before skills verification")
 
-    monkeypatch.setattr(cli, "verify_manifest", broken, raising=False)
     monkeypatch.setattr(cli, "prepare_checkout", forbidden)
 
-    with pytest.raises(SkillIntegrityError, match="corrupt"):
+    with pytest.raises(SkillIntegrityError, match="MANIFEST.json"):
         cli.build_services(issue, config, verify)
+
+
+def test_run_verifies_skills_before_resolution(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "skills_dir", lambda: tmp_path / "skills")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("resolution started before skills verification")
+
+    monkeypatch.setattr(cli, "_resolve", forbidden)
+
+    rc = cli.run([ISSUE_URL])
+
+    assert rc == 1
+    assert "MANIFEST.json" in capsys.readouterr().err
 
 
 def test_build_services_builds_a_fresh_git_per_issue(tmp_path):

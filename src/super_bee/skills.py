@@ -110,7 +110,7 @@ def verify_manifest(root: Path | None = None) -> None:
     source = root / "SOURCE.md"
     try:
         source_text = source.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise SkillIntegrityError(f"cannot read {source.name}: {exc}") from exc
     if f"- Ref: {manifest.ref}" not in source_text:
         raise SkillIntegrityError(f"{source.name} does not record the manifest ref")
@@ -118,7 +118,7 @@ def verify_manifest(root: Path | None = None) -> None:
     actual = {
         path.relative_to(root).as_posix()
         for path in root.rglob("*")
-        if path.is_file() and path.name not in _METADATA
+        if path.is_file() and path.relative_to(root).as_posix() not in _METADATA
     }
     expected = set(manifest.files)
     if actual != expected:

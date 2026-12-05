@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import re
 import shutil
 import subprocess
-import tarfile
+import sys
 import tempfile
 from pathlib import Path
 
@@ -49,20 +48,26 @@ def _remove(path: Path) -> None:
         shutil.rmtree(path)
 
 
-def _source_markdown(ref: str, skill_count: int, file_count: int, upstream: str) -> str:
+def _source_markdown(
+    ref: str,
+    skill_count: int,
+    file_count: int,
+    upstream: str,
+    copyright_line: str | None,
+) -> str:
     command = f"uv run python scripts/sync_skills.py --ref {ref}"
     if upstream != UPSTREAM_URL:
         command += f" --upstream {upstream}"
+    bullets = [f"- Upstream: {upstream}", f"- Ref: {ref}", "- License: MIT"]
+    if copyright_line is not None:
+        bullets.append(f"- {copyright_line}")
+    bullets.extend([f"- Skill directories: {skill_count}", f"- Files: {file_count}"])
     return (
         "# Vendored skills\n\n"
         "These skills are copied, not linked, from the upstream repository.\n"
         "Do not edit them by hand; regenerate them with the sync script.\n\n"
-        f"- Upstream: {upstream}\n"
-        f"- Ref: {ref}\n"
-        "- License: MIT\n"
-        "- Copyright (c) 2025 Jesse Vincent\n"
-        f"- Skill directories: {skill_count}\n"
-        f"- Files: {file_count}\n\n"
+        + "\n".join(bullets)
+        + "\n\n"
         "Regenerate with:\n\n"
         "```bash\n"
         f"{command}\n"
@@ -70,10 +75,71 @@ def _source_markdown(ref: str, skill_count: int, file_count: int, upstream: str)
     )
 
 
-def _extract_committed_tree(source: Path, destination: Path) -> None:
-    archive = _git(source, "archive", "--format=tar", "HEAD")
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        tar.extractall(destination, filter="data")
+def _copyright_line(license_text: str) -> str | None:
+    for line in license_text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Copyright"):
+            return stripped
+    return None
+
+
+def _committed_entries(source: Path) -> list[tuple[str, str, str, str]]:
+    """Return ``(mode, kind, object id, path)`` for every committed entry."""
+    entries: list[tuple[str, str, str, str]] = []
+    for record in _git(source, "ls-tree", "-r", "-z", "HEAD").split(b"\0"):
+        if not record:
+            continue
+        metadata, path = record.split(b"\t", 1)
+        mode, kind, object_id = metadata.decode("ascii").split(" ")
+        entries.append(
+            (
+                mode,
+                kind,
+                object_id,
+                path.decode("utf-8", "surrogateescape"),
+            )
+        )
+    return entries
+
+
+def _extract_committed_tree(source: Path, destination: Path) -> dict[str, str]:
+    """Write the committed bytes of ``skills/`` and ``LICENSE``.
+
+    Reading blobs from the object database, rather than a checkout or
+    ``git archive``, keeps the vendored bytes identical to the commit even when
+    the maintainer's Git converts line endings on checkout.
+    """
+    blobs: dict[str, str] = {}
+    for mode, kind, object_id, path in _committed_entries(source):
+        if path != "LICENSE" and not path.startswith("skills/"):
+            continue
+        if mode == "120000":
+            raise SkillSyncError(f"upstream must not contain a symlink: {path}")
+        if kind != "blob":
+            raise SkillSyncError(f"upstream entry is not a file: {path}")
+        target = destination / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(_git(source, "cat-file", "blob", object_id))
+        target.chmod(0o755 if mode == "100755" else 0o644)
+        blobs[path] = object_id
+    return blobs
+
+
+def _verify_staged_blobs(source: Path, stage: Path, blobs: dict[str, str]) -> None:
+    """Require every staged file to be the exact blob recorded in the commit."""
+    for relative, object_id in blobs.items():
+        # The extraction keeps ``skills/`` so the tree matches the repository;
+        # the staged vendor drops that prefix and keeps each skill at the root.
+        staged = (
+            relative[len("skills/") :] if relative.startswith("skills/") else relative
+        )
+        actual = (
+            _git(source, "hash-object", "--no-filters", str((stage / staged).resolve()))
+            .decode()
+            .strip()
+        )
+        if actual != object_id:
+            raise SkillSyncError(f"staged file is not the committed blob: {relative}")
 
 
 def _skill_sources(extracted: Path) -> list[Path]:
@@ -97,17 +163,13 @@ def _skill_sources(extracted: Path) -> list[Path]:
     return skills
 
 
-def _write_manifest(stage: Path, ref: str, skills: list[str], upstream: str) -> int:
-    paths = sorted(
-        (path for path in stage.rglob("*") if path.is_file()),
-        key=lambda path: path.relative_to(stage).as_posix(),
-    )
+def _write_manifest(stage: Path, ref: str, skills: list[str], upstream: str) -> None:
     files = {
         path.relative_to(stage).as_posix(): hashlib.sha256(
             path.read_bytes()
         ).hexdigest()
-        for path in paths
-        if path.name not in _METADATA
+        for path in stage.rglob("*")
+        if path.is_file() and path.relative_to(stage).as_posix() not in _METADATA
     }
     manifest = {
         "upstream": upstream,
@@ -118,10 +180,17 @@ def _write_manifest(stage: Path, ref: str, skills: list[str], upstream: str) -> 
     (stage / "MANIFEST.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    license_text = (stage / "LICENSE").read_text(encoding="utf-8")
     (stage / "SOURCE.md").write_text(
-        _source_markdown(ref, len(skills), len(files), upstream), encoding="utf-8"
+        _source_markdown(
+            ref,
+            len(skills),
+            len(files),
+            upstream,
+            _copyright_line(license_text),
+        ),
+        encoding="utf-8",
     )
-    return len(files)
 
 
 def sync_skills(
@@ -146,7 +215,7 @@ def sync_skills(
         with tempfile.TemporaryDirectory(prefix="superpowers-sync-") as temporary:
             extracted = Path(temporary) / "upstream"
             extracted.mkdir()
-            _extract_committed_tree(source, extracted)
+            blobs = _extract_committed_tree(source, extracted)
             skills = _skill_sources(extracted)
 
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -155,6 +224,7 @@ def sync_skills(
             for skill in skills:
                 shutil.copytree(skill, stage / skill.name)
             shutil.copy2(extracted / "LICENSE", stage / "LICENSE")
+            _verify_staged_blobs(source, stage, blobs)
 
             names = [skill.name for skill in skills]
             _write_manifest(stage, ref, names, upstream)
@@ -191,15 +261,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--upstream", default=UPSTREAM_URL, help="upstream git URL")
     args = parser.parse_args(argv)
 
-    if args.source is not None:
-        sync_skills(args.source, args.dest, args.ref, upstream=args.upstream)
-        return 0
+    try:
+        if args.source is not None:
+            sync_skills(args.source, args.dest, args.ref, upstream=args.upstream)
+            return 0
 
-    with tempfile.TemporaryDirectory(prefix="superpowers-clone-") as temporary:
-        source = Path(temporary) / "superpowers"
-        _run(["git", "clone", "--quiet", "--no-checkout", args.upstream, str(source)])
-        _git(source, "checkout", "--quiet", args.ref)
-        sync_skills(source, args.dest, args.ref, upstream=args.upstream)
+        with tempfile.TemporaryDirectory(prefix="superpowers-clone-") as temporary:
+            source = Path(temporary) / "superpowers"
+            _run(
+                [
+                    "git",
+                    "clone",
+                    "--quiet",
+                    "--no-checkout",
+                    args.upstream,
+                    str(source),
+                ]
+            )
+            _git(source, "checkout", "--quiet", args.ref)
+            sync_skills(source, args.dest, args.ref, upstream=args.upstream)
+    except SkillSyncError as exc:
+        print(f"sync_skills: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

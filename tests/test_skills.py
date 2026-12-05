@@ -2,8 +2,10 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -127,13 +129,57 @@ def sync_module():
     return module
 
 
+# The fixture must not depend on the maintainer's global git configuration: a
+# signing key, a commit hook, or a missing identity would otherwise change or
+# break the fixture commits.
+_NEUTRAL_GIT = (
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+)
+
+
 def git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
+    subprocess.run(
+        ["git", *_NEUTRAL_GIT, *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
-def make_upstream(tmp_path: Path) -> tuple[Path, str]:
+def head(repo: Path) -> str:
+    """Return the commit id ``HEAD`` points at."""
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def commit(repo: Path, message: str) -> str:
+    """Commit every change in ``repo`` and return the new commit id."""
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", message)
+    return head(repo)
+
+
+def make_upstream(tmp_path: Path, *, autocrlf: bool = False) -> tuple[Path, str]:
+    """Create an upstream repository with the skills ``alpha`` and ``beta``.
+
+    With ``autocrlf`` the repository checks text files out with CRLF endings,
+    as Git for Windows does by default, while the commits keep LF.
+    """
     repo = tmp_path / "upstream"
-    repo.mkdir()
+    repo.mkdir(parents=True)
     (repo / "skills" / "alpha").mkdir(parents=True)
     (repo / "skills" / "alpha" / "SKILL.md").write_text("---\nname: alpha\n---\n")
     (repo / "skills" / "alpha" / "notes.md").write_text("notes\n")
@@ -141,18 +187,34 @@ def make_upstream(tmp_path: Path) -> tuple[Path, str]:
     (repo / "skills" / "beta" / "SKILL.md").write_text("---\nname: beta\n---\n")
     (repo / "LICENSE").write_text("MIT\nCopyright (c) 2025 Jesse Vincent\n")
     git(repo, "init", "-b", "main")
-    git(repo, "config", "user.name", "Test")
-    git(repo, "config", "user.email", "test@example.com")
-    git(repo, "add", ".")
-    git(repo, "commit", "-m", "upstream")
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    sha = commit(repo, "upstream")
+    if autocrlf:
+        git(repo, "config", "core.autocrlf", "true")
+        shutil.rmtree(repo / "skills")
+        (repo / "LICENSE").unlink()
+        git(repo, "checkout", "--", ".")
     return repo, sha
+
+
+def test_fixture_commits_ignore_the_global_git_config(tmp_path, monkeypatch):
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    (hooks / "commit-msg").write_text("#!/bin/sh\nexit 1\n")
+    (hooks / "commit-msg").chmod(0o755)
+    # Signing, a failing hook, and no identity: each one would reject the
+    # fixture's commit if the global configuration reached it.
+    monkeypatch.setenv(
+        "GIT_CONFIG_GLOBAL",
+        str(tmp_path / "hostile.gitconfig"),
+    )
+    (tmp_path / "hostile.gitconfig").write_text(
+        f"[commit]\n\tgpgsign = true\n[core]\n\thooksPath = {hooks}\n"
+    )
+
+    source, sha = make_upstream(tmp_path / "fixture")
+
+    assert (source / "skills" / "alpha" / "SKILL.md").is_file()
+    assert len(sha) == 40
 
 
 def test_sync_copies_every_skill_and_writes_metadata(tmp_path, sync_module):
@@ -194,7 +256,7 @@ def test_sync_records_a_non_default_upstream(tmp_path, sync_module):
 def test_sync_rejects_a_mismatched_ref(tmp_path, sync_module):
     source, _ = make_upstream(tmp_path)
 
-    with pytest.raises(RuntimeError, match="HEAD"):
+    with pytest.raises(sync_module.SkillSyncError, match="HEAD"):
         sync_module.sync_skills(source, tmp_path / "dest", "b" * 40)
 
 
@@ -202,7 +264,7 @@ def test_sync_rejects_a_dirty_tracked_file(tmp_path, sync_module):
     source, sha = make_upstream(tmp_path)
     (source / "LICENSE").write_text("changed\n")
 
-    with pytest.raises(RuntimeError, match="clean"):
+    with pytest.raises(sync_module.SkillSyncError, match="clean"):
         sync_module.sync_skills(source, tmp_path / "dest", sha)
 
 
@@ -210,7 +272,7 @@ def test_sync_rejects_an_untracked_file(tmp_path, sync_module):
     source, sha = make_upstream(tmp_path)
     (source / "skills" / "alpha" / "extra.md").write_text("extra\n")
 
-    with pytest.raises(RuntimeError, match="clean"):
+    with pytest.raises(sync_module.SkillSyncError, match="clean"):
         sync_module.sync_skills(source, tmp_path / "dest", sha)
 
 
@@ -218,46 +280,202 @@ def test_sync_rejects_a_skill_without_skill_md(tmp_path, sync_module):
     source, _ = make_upstream(tmp_path)
     (source / "skills" / "gamma").mkdir()
     (source / "skills" / "gamma" / "README.md").write_text("not a skill\n")
-    git(source, "add", ".")
-    git(source, "commit", "-m", "bad skill")
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=source,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    sha = commit(source, "bad skill")
 
-    with pytest.raises(RuntimeError, match="SKILL.md"):
+    with pytest.raises(sync_module.SkillSyncError, match="SKILL.md"):
         sync_module.sync_skills(source, tmp_path / "dest", sha)
 
 
 def test_sync_rejects_a_symlink(tmp_path, sync_module):
     source, _ = make_upstream(tmp_path)
     (source / "skills" / "alpha" / "link.md").symlink_to("notes.md")
-    git(source, "add", ".")
-    git(source, "commit", "-m", "symlink")
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=source,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    sha = commit(source, "symlink")
 
-    with pytest.raises(RuntimeError, match="symlink"):
+    with pytest.raises(sync_module.SkillSyncError, match="symlink"):
         sync_module.sync_skills(source, tmp_path / "dest", sha)
 
 
-def test_sync_removes_stale_files(tmp_path, sync_module):
+def test_sync_rejects_a_symlink_escaping_the_skills_tree(tmp_path, sync_module):
+    source, _ = make_upstream(tmp_path)
+    (source / "skills" / "alpha" / "escape.md").symlink_to("../../LICENSE")
+    sha = commit(source, "escaping symlink")
+
+    with pytest.raises(sync_module.SkillSyncError, match="symlink"):
+        sync_module.sync_skills(source, tmp_path / "dest", sha)
+
+
+def test_sync_vendors_committed_bytes_when_git_converts_line_endings(
+    tmp_path, sync_module
+):
+    source, sha = make_upstream(tmp_path, autocrlf=True)
+    dest = tmp_path / "dest"
+    committed = {
+        "LICENSE": b"MIT\nCopyright (c) 2025 Jesse Vincent\n",
+        "alpha/SKILL.md": b"---\nname: alpha\n---\n",
+        "alpha/notes.md": b"notes\n",
+    }
+    # The checkout converts line endings; the commit does not.
+    assert (source / "skills" / "alpha" / "notes.md").read_bytes() == b"notes\r\n"
+    assert (
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(source),
+                "cat-file",
+                "blob",
+                f"{sha}:skills/alpha/notes.md",
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout
+        == b"notes\n"
+    )
+
+    sync_module.sync_skills(source, dest, sha)
+
+    for relative, blob in committed.items():
+        assert (dest / relative).read_bytes() == blob
+    manifest = json.loads((dest / "MANIFEST.json").read_text())
+    assert manifest["ref"] == sha
+    assert manifest["files"]["alpha/notes.md"] == hashlib.sha256(b"notes\n").hexdigest()
+    verify_manifest(dest)
+
+
+def test_sync_keeps_the_committed_executable_bit(tmp_path, sync_module):
+    source, _ = make_upstream(tmp_path)
+    script = source / "skills" / "alpha" / "run.sh"
+    script.write_text("#!/bin/sh\necho ok\n")
+    script.chmod(0o755)
+    sha = commit(source, "executable script")
+
+    sync_module.sync_skills(source, tmp_path / "dest", sha)
+
+    skill = tmp_path / "dest" / "alpha"
+    assert skill.joinpath("run.sh").stat().st_mode & 0o111
+    assert not skill.joinpath("notes.md").stat().st_mode & 0o111
+
+
+def test_sync_rejects_staged_bytes_that_are_not_the_commit(
+    tmp_path, sync_module, monkeypatch
+):
+    source, sha = make_upstream(tmp_path)
+    copytree = shutil.copytree
+
+    def tampering_copytree(source_dir, target, *args, **kwargs):
+        copytree(source_dir, target, *args, **kwargs)
+        if (target / "notes.md").is_file():
+            (target / "notes.md").write_text("tampered\n")
+
+    monkeypatch.setattr(
+        sync_module,
+        "shutil",
+        SimpleNamespace(
+            copytree=tampering_copytree, copy2=shutil.copy2, rmtree=shutil.rmtree
+        ),
+    )
+
+    with pytest.raises(sync_module.SkillSyncError, match="committed blob"):
+        sync_module.sync_skills(source, tmp_path / "dest", sha)
+
+    assert not (tmp_path / "dest").exists()
+
+
+def test_sync_hashes_nested_metadata_files(tmp_path, sync_module):
+    source, _ = make_upstream(tmp_path)
+    nested = b'{"alpha": true}\n'
+    (source / "skills" / "alpha" / "MANIFEST.json").write_bytes(nested)
+    sha = commit(source, "nested manifest")
+
+    sync_module.sync_skills(source, tmp_path / "dest", sha)
+
+    manifest = json.loads((tmp_path / "dest" / "MANIFEST.json").read_text())
+    assert (
+        manifest["files"]["alpha/MANIFEST.json"] == hashlib.sha256(nested).hexdigest()
+    )
+    assert list(manifest["files"])[-1] == "beta/SKILL.md"
+    verify_manifest(tmp_path / "dest")
+
+
+def test_sync_records_the_copyright_line_of_the_license(tmp_path, sync_module):
+    source, _ = make_upstream(tmp_path)
+    (source / "LICENSE").write_text("MIT License\n\nCopyright (c) 2099 Ada Lovelace\n")
+    sha = commit(source, "new copyright holder")
+
+    sync_module.sync_skills(source, tmp_path / "dest", sha)
+
+    assert (
+        "- Copyright (c) 2099 Ada Lovelace\n"
+        in (tmp_path / "dest" / "SOURCE.md").read_text()
+    )
+
+
+def test_failed_stage_rename_restores_the_previous_tree(
+    tmp_path, sync_module, monkeypatch
+):
     source, sha = make_upstream(tmp_path)
     dest = tmp_path / "dest"
     sync_module.sync_skills(source, dest, sha)
-    (dest / "stale.md").write_text("old\n")
+    before = _tree_bytes(dest)
+    (source / "skills" / "alpha" / "notes.md").write_text("second version\n")
+    sha = commit(source, "second version")
+    stage = dest.parent / f".{dest.name}.tmp"
+    rename = Path.rename
 
-    sync_module.sync_skills(source, dest, sha)
+    def failing_rename(self, target):
+        if self == stage:
+            raise OSError("simulated stage rename failure")
+        return rename(self, target)
 
-    assert not (dest / "stale.md").exists()
+    monkeypatch.setattr(Path, "rename", failing_rename)
+
+    with pytest.raises(OSError, match="simulated stage rename failure"):
+        sync_module.sync_skills(source, dest, sha)
+
+    assert _tree_bytes(dest) == before
+    assert not stage.exists()
+    assert not (dest.parent / f".{dest.name}.old").exists()
+
+
+def _tree_bytes(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_main_reports_a_sync_error_instead_of_a_traceback(
+    tmp_path, sync_module, capsys
+):
+    source, _ = make_upstream(tmp_path)
+    dest = tmp_path / "dest"
+
+    for ref, message in (
+        ("b" * 40, "does not match requested ref"),
+        ("main", "40-character"),
+    ):
+        rc = sync_module.main(
+            ["--ref", ref, "--source", str(source), "--dest", str(dest)]
+        )
+
+        err = capsys.readouterr().err
+        assert rc == 1
+        assert message in err
+        assert "Traceback" not in err
+    assert not dest.exists()
+
+
+def test_failed_sync_leaves_the_destination_untouched(tmp_path, sync_module):
+    source, _ = make_upstream(tmp_path)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    (dest / "sentinel").write_text("keep\n")
+
+    with pytest.raises(sync_module.SkillSyncError):
+        sync_module.sync_skills(source, dest, "b" * 40)
+
+    assert (dest / "sentinel").read_text() == "keep\n"
 
 
 def test_sync_is_byte_identical_on_repeat(tmp_path, sync_module):
@@ -274,18 +492,6 @@ def test_sync_is_byte_identical_on_repeat(tmp_path, sync_module):
     assert "--source" not in first[0].decode()
 
 
-def test_failed_sync_leaves_the_destination_untouched(tmp_path, sync_module):
-    source, _ = make_upstream(tmp_path)
-    dest = tmp_path / "dest"
-    dest.mkdir()
-    (dest / "sentinel").write_text("keep\n")
-
-    with pytest.raises(RuntimeError):
-        sync_module.sync_skills(source, dest, "b" * 40)
-
-    assert (dest / "sentinel").read_text() == "keep\n"
-
-
 REF = "a" * 40
 
 
@@ -298,7 +504,8 @@ def make_manifest_tree(root: Path, ref: str = REF) -> None:
     files = {
         path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in root.rglob("*")
-        if path.is_file() and path.name not in {"MANIFEST.json", "SOURCE.md"}
+        if path.is_file()
+        and path.relative_to(root).as_posix() not in {"MANIFEST.json", "SOURCE.md"}
     }
     (root / "SOURCE.md").write_text(f"- Ref: {ref}\n")
     (root / "MANIFEST.json").write_text(
@@ -378,3 +585,26 @@ def test_load_manifest_rejects_malformed_json(tmp_path):
 
     with pytest.raises(SkillIntegrityError, match="MANIFEST.json"):
         load_manifest(tmp_path / "skills")
+
+
+def test_verify_manifest_hashes_nested_metadata_files(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    nested = tmp_path / "skills" / "demo" / "SOURCE.md"
+    nested.write_text("nested\n")
+    manifest = json.loads((tmp_path / "skills" / "MANIFEST.json").read_text())
+    manifest["files"]["demo/SOURCE.md"] = hashlib.sha256(b"nested\n").hexdigest()
+    (tmp_path / "skills" / "MANIFEST.json").write_text(json.dumps(manifest))
+
+    verify_manifest(tmp_path / "skills")
+
+    nested.write_text("tampered\n")
+    with pytest.raises(SkillIntegrityError, match="hash"):
+        verify_manifest(tmp_path / "skills")
+
+
+def test_verify_manifest_rejects_invalid_utf8_source(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    (tmp_path / "skills" / "SOURCE.md").write_bytes(b"\xff\xfe")
+
+    with pytest.raises(SkillIntegrityError, match="SOURCE.md"):
+        verify_manifest(tmp_path / "skills")

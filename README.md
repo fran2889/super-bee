@@ -82,8 +82,10 @@ hand; super-bee's deviations live in `prompts.py`.
   `$XDG_DATA_HOME/super-bee/locks` is safe to leave in place.
 - **Config rejected** — unknown keys are errors. Compare the file with
   `.super-bee.example.yml` and the precedence rules below.
-- **`skills` not found** — reinstall from a current wheel or run from a checkout;
-  the wheel includes `src/super_bee/skills/`.
+- **Skills look wrong or a skill is missing** — the installed wheel is
+  incomplete or corrupt. Reinstall from a current wheel or run from a checkout.
+  Startup reports `invalid MANIFEST.json`, `hash mismatch`, or `missing files`
+  when the vendored tree does not match its manifest.
 
 ## Configure
 
