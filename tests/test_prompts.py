@@ -153,7 +153,9 @@ def test_prompts_render_empty_sections():
 
 
 def test_design_prompt_includes_issue_and_brainstorm():
-    prompt = design_prompt(_issue(), _brainstorm(), Path("/w/design.md"), "PROJECT RULES")
+    prompt = design_prompt(
+        _issue(), _brainstorm(), Path("/w/design.md"), "PROJECT RULES"
+    )
     assert "Add Postgres support" in prompt
     assert "Store widgets durably." in prompt
     assert "Add a repository layer over Postgres." in prompt
@@ -375,7 +377,11 @@ def test_review_prompt_includes_evidence_and_severities():
 
 def test_review_prompt_uses_the_reviewer_template_and_declined_list():
     prompt = prompts.review_prompt(
-        _issue(), "# Design", "# Plan", "diff", "ok",
+        _issue(),
+        "# Design",
+        "# Plan",
+        "diff",
+        "ok",
         report=ImplementationReport(summary="task evidence"),
     )
     assert "code-reviewer.md" in prompt
@@ -401,9 +407,7 @@ def test_review_prompt_renders_unfinished_work_and_task_commands():
                 title="Add the table",
                 status="done",
                 commands=[
-                    CommandEvidence(
-                        command="pytest tests/test_db.py -q", returncode=0
-                    )
+                    CommandEvidence(command="pytest tests/test_db.py -q", returncode=0)
                 ],
                 files=["app/db.py"],
             )

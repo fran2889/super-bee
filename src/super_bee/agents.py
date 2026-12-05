@@ -301,9 +301,7 @@ class DeepAgentBackend:
             "skills": [SKILLS_PATH],
             "permissions": [*SKILLS_READ_ONLY, WORKTREE_READ_ONLY],
             "response_format": TaskReviewResult,
-            "system_prompt": prompts.task_reviewer_prompt(
-                ctx.issue, ctx.instructions
-            ),
+            "system_prompt": prompts.task_reviewer_prompt(ctx.issue, ctx.instructions),
         }
         controller_permissions = [
             FilesystemPermission(

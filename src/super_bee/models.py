@@ -157,11 +157,7 @@ def _check_capabilities(
             f"model {spec!r} does not support tool calling; "
             "choose a model with tool support"
         )
-    if (
-        needs_structured_output
-        and tool_calling is False
-        and structured_output is False
-    ):
+    if needs_structured_output and tool_calling is False and structured_output is False:
         raise ModelConfigError(
             f"model {spec!r} supports neither tool calling nor structured output; "
             "the review phase cannot use it"

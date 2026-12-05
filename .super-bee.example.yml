@@ -3,8 +3,15 @@
 #
 # Precedence: CLI flag -> environment -> this file -> global config -> default.
 
-# Select a profile from the global config (default_agent is used otherwise).
+# Select a profile from the global config (the global `agent` is used otherwise).
 # agent: go
+
+# Override an entry in the global agent catalog. Only keys set here change;
+# a repo-only profile must supply a model.
+# agents:
+#   go:
+#     model: opencode-go/kimi-k3
+#     review_model: opencode-go/glm-5.3
 
 # Commit identity for the cached clone/worktree. Overrides the global values;
 # set both or neither.
@@ -42,6 +49,6 @@ base_branch: main
 #   failed: agent:failed
 #   generated: agent:generated
 
-# Added after the selected profile's instructions.
-# instructions: |
+# Added after the global instructions.
+# repo_instructions: |
 #   This repo uses the packages/ layout; run tests from the repository root.

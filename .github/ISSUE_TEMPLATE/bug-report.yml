@@ -1,0 +1,109 @@
+name: Bug Report
+description: Report a bug or unexpected behavior
+labels: ['bug']
+body:
+    - type: markdown
+      attributes:
+          value: |
+              Check the [troubleshooting section](https://github.com/fran2889/super-bee#troubleshooting) first.
+    - type: textarea
+      id: description
+      attributes:
+          label: Description
+          description: What goes wrong?
+      validations:
+          required: true
+    - type: textarea
+      id: steps
+      attributes:
+          label: Steps to Reproduce
+          description: Start from a fresh shell, list each step in order, and name the target repository and issue.
+      validations:
+          required: true
+    - type: textarea
+      id: expected
+      attributes:
+          label: Expected Behavior
+    - type: textarea
+      id: actual
+      attributes:
+          label: Actual Behavior
+      validations:
+          required: true
+    - type: input
+      id: version
+      attributes:
+          label: Version
+          description: The output of `super-bee --version`.
+          placeholder: '0.1.0'
+      validations:
+          required: true
+    - type: input
+      id: python
+      attributes:
+          label: Python version
+          placeholder: '3.12.0'
+      validations:
+          required: true
+    - type: input
+      id: git
+      attributes:
+          label: git version
+          placeholder: '2.47.0'
+      validations:
+          required: true
+    - type: input
+      id: os
+      attributes:
+          label: Operating System
+          placeholder: 'Ubuntu 24.04'
+      validations:
+          required: true
+    - type: input
+      id: command_run
+      attributes:
+          label: Command run
+          description: The exact command you ran, including the issue or repository target and any flags.
+          placeholder: 'super-bee 42 --workers 2'
+      validations:
+          required: true
+    - type: input
+      id: config
+      attributes:
+          label: Configuration
+          description: The config files or flags involved, with secrets removed. Include the agent, model, and provider names.
+          placeholder: '~/.config/super-bee/config.yml, agent: go, model: opencode-go/kimi-k3'
+      validations:
+          required: false
+    - type: input
+      id: exit_code
+      attributes:
+          label: Exit code
+          description: The code from `echo $?` after the command.
+          placeholder: '0'
+      validations:
+          required: true
+    - type: textarea
+      id: output
+      attributes:
+          label: Logs or Error Output
+          description: Paste the full stderr, traceback, or run log. Do not trim it. If there was no error, paste the unexpected output.
+          render: shell
+      validations:
+          required: true
+    - type: upload
+      id: attachments
+      attributes:
+          label: Screenshots or recordings
+          description: Drag in a capture that shows the problem. Paste text output into Logs or Error Output instead.
+      validations:
+          required: false
+    - type: checkboxes
+      id: preflight
+      attributes:
+          label: Before submitting
+          options:
+              - label: I checked the troubleshooting section and this is not a known issue
+                required: true
+              - label: I am on the latest version
+                required: true

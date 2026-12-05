@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Any
 
 from super_bee.claims import ClaimRecord
@@ -93,7 +92,6 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
         if not posted:
             _note_missing_evidence(services, state)
 
-    _remove_published_worktree(services, state)
     return {
         "outcome": "partial" if body is not None and not posted else "pr",
         "pr_url": pr_url,
@@ -162,34 +160,17 @@ def _record_pr(services: Services, state: GraphState, pr_url: str) -> None:
         existing = services.claim_store.read(repo, number)
     except SuperBeeError:
         existing = None
+    worktree = state.get("worktree_path") or (existing.worktree if existing else "")
     services.claim_store.write(
         repo,
         ClaimRecord(
             issue=number,
             source=existing.source if existing else state["claim_source"],
             branch=state.get("branch", ""),
-            worktree="",
+            worktree=worktree,
             pr_url=pr_url,
         ),
     )
-
-
-def _remove_published_worktree(services: Services, state: GraphState) -> None:
-    """Remove the issue worktree after publication, keeping its branch for the PR."""
-    branch = state.get("branch")
-    expected = Path(state["worktree_path"]) if state.get("worktree_path") else None
-    target = None
-    for worktree in services.git.list_worktrees():
-        if worktree.path.resolve() == services.git.repo_dir.resolve():
-            continue
-        if branch and worktree.branch == branch:
-            target = worktree.path
-            break
-        if expected is not None and worktree.path.resolve() == expected.resolve():
-            target = worktree.path
-    if target is not None:
-        services.git.remove_worktree(target)
-    services.git.prune()
 
 
 def _agent_decisions(state: GraphState) -> list[Decision]:
@@ -219,9 +200,7 @@ def _task_verification_section(tasks: list[TaskEvidence]) -> str:
                 f"(exit code {command.returncode})"
             )
         if task.files:
-            lines.append(
-                "  - Files: " + ", ".join(f"`{path}`" for path in task.files)
-            )
+            lines.append("  - Files: " + ", ".join(f"`{path}`" for path in task.files))
         if task.notes:
             lines.append(f"  - Notes: {_single_line(task.notes)}")
     return "\n".join(lines)

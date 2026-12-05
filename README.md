@@ -1,5 +1,9 @@
 # super-bee
 
+[![GitHub release](https://img.shields.io/github/v/release/fran2889/super-bee)](https://github.com/fran2889/super-bee/releases)
+[![License: GPLv3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/fran2889/super-bee/ci.yml?branch=main&label=build)](https://github.com/fran2889/super-bee/actions/workflows/ci.yml)
+
 super-bee turns GitHub issues into reviewed pull requests with a local,
 deterministic LangGraph workflow. It accepts either one issue or one repository:
 
@@ -42,11 +46,25 @@ startup without overriding variables already exported in the process.
 The console script is `uv run super-bee` (after `uv sync`) or `super-bee` when
 the package is installed.
 
-The vendored `skills/` directory is used from this checkout; it is not included
-in the built wheel. Run super-bee from a checkout, or install from a source tree
-that includes `skills/`. `langgraph.json` is provided for tools that understand
+The vendored `skills/` directory ships inside the wheel and is resolved from the
+installed package, so `uv tool install super-bee` and `pip install super-bee`
+work without a checkout. `langgraph.json` is provided for tools that understand
 the format, but `langgraph dev` requires installing `langgraph-cli` yourself;
 it is not a super-bee dependency or part of the normal workflow.
+
+## Troubleshooting
+
+- **Missing provider key or model error** — set the provider key in `.env` or the
+  environment, and check the `agent` and `model` names in the config.
+- **`gh` authentication** — run `gh auth login`, then `gh auth status`;
+  super-bee needs the `repo` scope.
+- **`repository lock already held`** — another super-bee process is using the
+  same repository. Wait for it to finish. The lock file under
+  `$XDG_DATA_HOME/super-bee/locks` is safe to leave in place.
+- **Config rejected** — unknown keys are errors. Compare the file with
+  `.super-bee.example.yml` and the precedence rules below.
+- **`skills` not found** — reinstall from a current wheel or run from a checkout;
+  the wheel includes `skills/`.
 
 ## Configure
 
@@ -60,19 +78,30 @@ Configuration is optional and merged from two YAML files:
 Precedence is **CLI flag → environment → repo config → global config → built-in
 default/detection**. Unknown keys are rejected.
 
+The repo file overlays the global configuration: the agent selection, the
+`agents` catalog (per-agent `model`/`review_model`, only the keys it sets), the
+run-level `model`/`review_model`, and the shared defaults. `repo_instructions`
+is additive: it is appended after the global `instructions`.
+
+If you are updating an older config: rename `default_agent` to `agent`, move
+`agents.<name>.instructions` to the top-level `instructions`, and rename the
+repo `instructions` to `repo_instructions`. The old keys are rejected with a
+message that names the replacement.
+
 ### Global example
 
 ```yaml
-default_agent: go
+agent: go
 
 agents:
   go:
     model: opencode-go/kimi-k3
     review_model: opencode-go/glm-5.3
-    instructions: |
-      Prefer small, reviewable commits.
   claude:
     model: anthropic:claude-sonnet-4-6
+
+instructions: |
+  Prefer small, reviewable commits.
 
 git_name: Fran
 git_email: 269826998+fran2889@users.noreply.github.com
@@ -88,6 +117,13 @@ labels:
   failed: agent:failed
   generated: agent:generated
 ```
+
+`agent` selects a profile from `agents`; `SUPER_BEE_AGENT` overrides the repo
+`agent`, which overrides the global `agent`. `model` resolves as
+`SUPER_BEE_MODEL` → repo `model` → the selected profile's `model`.
+`review_model` falls back to the profile's value and then to the resolved
+`model`. `instructions` is machine-wide guidance; repo guidance goes in
+`repo_instructions` and is appended after it.
 
 `workers` resolves as `--workers` → `SUPER_BEE_WORKERS` → repo `workers` →
 global `workers` → `1`. Values outside `1..8` are an error.
@@ -110,9 +146,21 @@ base_branch: main
 verify_command: "uv run pytest -q"
 allowed_commands: ["uv run", "ruff", "mypy"]
 workers: 4
-instructions: |
+repo_instructions: |
   This repo uses the packages/ layout; run tests from the repository root.
 ```
+
+A repo may also tweak the catalog for the agent it runs:
+
+```yaml
+agent: go
+agents:
+  go:
+    review_model: opencode-go/glm-5.3
+```
+
+Only `model` and `review_model` can be overridden per agent; a repo-only agent
+must supply a `model`.
 
 `verify_command` is repo-scope only. When it is omitted, super-bee detects it
 from the base checkout and requires exactly one candidate:
@@ -306,16 +354,19 @@ Claiming clears `agent:ready`, `agent:needs-input`, `agent:failed`, and
 
 Rerunning an issue whose open PR already exists is safe: super-bee does not
 brainstorm or implement again, does not push, and does not open a second PR. It
-reuses the PR, removes the worktree, keeps the branch, and ends `outcome=pr`.
-The evidence comment is not regenerated on this path. A stale local worktree or
+reuses the PR, keeps the worktree and branch, and ends `outcome=pr`. The
+evidence comment is not regenerated on this path. A stale local worktree or
 branch with no PR is removed and recreated from the current
 `origin/<base_branch>`.
 
 Cleanup removes only worktrees git has registered, deletes a local branch only
-when no open PR exists, and never deletes or force-pushes a remote branch. After
-a successful or partial publication the worktree is removed and the branch is
-kept. The claim sidecar becomes the run record and persists, with the branch and
-PR URL, until the issue is closed.
+when no open PR exists, and never deletes or force-pushes a remote branch. A
+failed run or a needs-input stop removes the worktree; after a successful or
+partial publication the worktree and branch are kept for PR feedback. The claim
+sidecar becomes the run record and persists, with the worktree, branch, and PR
+URL, until the issue is closed. There is still no automated PR-feedback loop, so
+a rerun with an open PR ends at publication and the kept worktree is for a human
+or another agent to continue in.
 
 Ctrl-C and SIGTERM are handled by **not cancelling in-flight work**. super-bee
 stops submitting new issues, waits for active model calls and subprocesses to
@@ -407,8 +458,6 @@ are graded by their effect on a reasonable user.
 - The per-task fix cap is `max_review_rounds`, not `subagent-driven-development`'s
   fixed five. Each round dispatches a fresh implementer with the prior report,
   because Deep Agents' `task` tool has no child-session resume.
-- The worktree is removed after publication instead of kept for PR feedback;
-  super-bee has no PR-feedback loop, and a rerun recreates it.
 - `finishing-a-development-branch`'s final suite run is represented by
   `verified_head`, not a literal second run.
 
@@ -446,8 +495,25 @@ whole app in a container or as a dedicated OS user.
 ## Development
 
 ```sh
-uv run pytest -v
+uv sync --locked
+uv run --no-sync make check        # fast checks
+uv run --no-sync make check-full   # full local CI gate
 ```
 
 Tests never reach the network: `gh`, git remotes, and model calls are injected
-or monkeypatched.
+or monkeypatched. The `Makefile` lists every target, and `make help` prints them.
+
+## Releases
+
+release-please turns Conventional Commit pull request titles into a draft
+release and version bump. The release workflow builds the sdist and wheel,
+smoke-tests the wheel, and attaches both to the release. Publishing to PyPI is a
+manual workflow run against a published tag, using trusted publishing through
+the protected `pypi` environment; see
+[docs/PYPI_PUBLISHING.md](docs/PYPI_PUBLISHING.md) for the runbook.
+
+## Licence
+
+GPL-3.0-only. See [LICENSE](LICENSE). The vendored skills under `skills/` are MIT
+licensed; see [skills/LICENSE](skills/LICENSE) and
+[skills/SOURCE.md](skills/SOURCE.md).

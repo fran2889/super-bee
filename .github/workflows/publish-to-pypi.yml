@@ -1,0 +1,58 @@
+name: Publish to PyPI
+
+on:
+    workflow_dispatch:
+        inputs:
+            tag:
+                description: Release tag to publish, for example v0.2.0
+                required: true
+                type: string
+
+permissions:
+    contents: read
+
+concurrency:
+    group: pypi
+    cancel-in-progress: false
+
+jobs:
+    # Validate outside the environment so a bad tag never deploys to PyPI.
+    verify-release:
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - name: Validate the tag format
+              env:
+                  TAG: ${{ inputs.tag }}
+              run: |
+                  if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                      echo "error: tag must look like v1.2.3, got '$TAG'" >&2
+                      exit 1
+                  fi
+
+    publish:
+        needs: verify-release
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        # Job-level permissions override the workflow-level block, so contents:
+        # read is repeated here. Trusted publishing also needs id-token: write.
+        permissions:
+            contents: read
+            id-token: write
+        environment:
+            name: pypi
+            url: https://pypi.org/p/super-bee
+        steps:
+            - name: Download the published release artifacts
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  GH_REPO: ${{ github.repository }}
+                  TAG: ${{ inputs.tag }}
+              run: |
+                  mkdir -p dist
+                  # A draft release is invisible to a contents: read token, so a
+                  # draft or missing release fails here. Publish the release first.
+                  gh release download "$TAG" --dir dist --pattern '*.whl' --pattern '*.tar.gz'
+                  ls -l dist
+
+            - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

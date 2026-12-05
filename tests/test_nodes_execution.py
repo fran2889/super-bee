@@ -130,16 +130,37 @@ def test_publish_posts_evidence_and_keeps_the_record(fakes, state):
     assert record.pr_url == fakes.github.pr_url
 
 
-def test_publish_records_an_empty_worktree(fakes, state):
+def test_publish_records_the_kept_worktree(fakes, state):
     register_worktree(fakes, state)
 
     publish_issue(fakes.services, state)
 
     record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
     assert record is not None
-    assert record.worktree == ""
+    assert record.worktree == state["worktree_path"]
     assert record.branch == state["branch"]
     assert record.pr_url == fakes.github.pr_url
+
+
+def test_existing_pr_reuse_preserves_the_recorded_worktree(fakes, state):
+    state.pop("worktree_path", None)
+    fakes.claims.write(
+        fakes.github.repo,
+        ClaimRecord(
+            state["issue"]["number"],
+            "queue",
+            state["branch"],
+            "/w/issue-7",
+            "https://x/pull/1",
+        ),
+    )
+    fakes.github.pr_url = "https://x/pull/1"
+
+    publish_issue(fakes.services, state)
+
+    record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
+    assert record is not None
+    assert record.worktree == "/w/issue-7"
 
 
 def test_publish_style_examples_skip_generated_pulls(fakes, state):
@@ -191,6 +212,7 @@ def test_publish_comment_failure_is_partial_and_keeps_the_pr(fakes, state):
 
     assert out["outcome"] == "partial"
     assert fakes.github.pr_url is not None
+    assert Path(state["worktree_path"]) not in fakes.git.removed
     record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
     assert record is not None and record.pr_url
 
@@ -313,9 +335,7 @@ def test_verify_preserves_changes_from_a_moved_head(fakes, state):
 
 
 def test_verify_fails_when_the_second_run_moves_the_head_again(fakes, state):
-    fakes.git.queue_heads(
-        ["expected-sha", "moved-sha", "graph-sha", "moved-again"]
-    )
+    fakes.git.queue_heads(["expected-sha", "moved-sha", "graph-sha", "moved-again"])
 
     out = verify_issue(fakes.services, state)
 
@@ -381,7 +401,11 @@ def test_implement_rejects_a_done_task_without_evidence(fakes, state):
 
 def test_implement_rejects_a_blocked_task(fakes, state):
     fakes.agents.implementation_report = ImplementationReport(
-        tasks=[TaskEvidence(title="Add the table", status="blocked", reason="Ambiguous schema")]
+        tasks=[
+            TaskEvidence(
+                title="Add the table", status="blocked", reason="Ambiguous schema"
+            )
+        ]
     )
     out = implement_issue(fakes.services, state)
     assert "blocked" in out["error"]
@@ -389,7 +413,11 @@ def test_implement_rejects_a_blocked_task(fakes, state):
 
 def test_implement_commits_nothing_for_a_blocked_report(fakes, state):
     fakes.agents.implementation_report = ImplementationReport(
-        tasks=[TaskEvidence(title="Add the table", status="blocked", reason="Ambiguous schema")]
+        tasks=[
+            TaskEvidence(
+                title="Add the table", status="blocked", reason="Ambiguous schema"
+            )
+        ]
     )
 
     implement_issue(fakes.services, state)
@@ -400,9 +428,18 @@ def test_implement_commits_nothing_for_a_blocked_report(fakes, state):
 
 def test_implement_merges_rulings_into_the_decision_log(fakes, state):
     fakes.agents.implementation_report = ImplementationReport(
-        tasks=[TaskEvidence(title="Add the table", status="done",
-                            commands=[CommandEvidence(command="pytest -q", returncode=0)])],
-        rulings=[Decision(topic="Column name", chosen="state", rationale="Matches the table.")],
+        tasks=[
+            TaskEvidence(
+                title="Add the table",
+                status="done",
+                commands=[CommandEvidence(command="pytest -q", returncode=0)],
+            )
+        ],
+        rulings=[
+            Decision(
+                topic="Column name", chosen="state", rationale="Matches the table."
+            )
+        ],
     )
     out = implement_issue(fakes.services, state)
     assert any(d["topic"] == "Column name" for d in out["decisions"])
@@ -410,7 +447,8 @@ def test_implement_merges_rulings_into_the_decision_log(fakes, state):
 
 def test_implement_fix_mode_passes_findings_and_the_prior_report(fakes, state):
     state["review"] = ReviewResult(
-        verdict="changes_requested", summary="fix",
+        verdict="changes_requested",
+        summary="fix",
         findings=[Finding(severity="major", title="Bug", detail="Broken.")],
     ).model_dump()
     state["implementation_report"] = ImplementationReport(summary="first").model_dump()
@@ -446,11 +484,18 @@ def test_implement_omits_a_green_verification_failure(fakes, state):
 
 def test_implement_deduplicates_rulings_already_in_the_decision_log(fakes, state):
     state["decisions"] = [
-        Decision(topic="Column name", chosen="state", rationale="Existing.").model_dump()
+        Decision(
+            topic="Column name", chosen="state", rationale="Existing."
+        ).model_dump()
     ]
     fakes.agents.implementation_report = ImplementationReport(
-        tasks=[TaskEvidence(title="Add the table", status="done",
-                            commands=[CommandEvidence(command="pytest -q", returncode=0)])],
+        tasks=[
+            TaskEvidence(
+                title="Add the table",
+                status="done",
+                commands=[CommandEvidence(command="pytest -q", returncode=0)],
+            )
+        ],
         rulings=[Decision(topic="column NAME", chosen="State", rationale="Duplicate.")],
     )
 
@@ -537,7 +582,9 @@ def test_review_passes_the_report_to_the_agent(fakes, state):
 
 def test_review_keeps_declined_to_judge_lines(fakes, state):
     fakes.agents.review_result = ReviewResult(
-        verdict="approve", summary="ok", findings=[],
+        verdict="approve",
+        summary="ok",
+        findings=[],
         declined_to_judge=["Concurrency is outside the spec."],
     )
     out = review_issue(fakes.services, state)
@@ -707,13 +754,13 @@ def test_needs_input_cleans_up_when_the_label_update_fails(fakes, state):
     assert fakes.claims.read("acme/widgets", 7) is None
 
 
-def test_publish_removes_the_worktree_but_keeps_the_branch(fakes, state):
+def test_publish_keeps_the_worktree_and_the_branch(fakes, state):
     register_worktree(fakes, state)
 
     out = publish_issue(fakes.services, state)
 
     assert out["outcome"] == "pr"
-    assert Path(state["worktree_path"]) in fakes.git.removed
+    assert Path(state["worktree_path"]) not in fakes.git.removed
     assert state["branch"] in fakes.git.branches
 
 
@@ -780,8 +827,15 @@ def test_publish_omits_non_blocking_section_without_minor_findings(fakes, state)
 def test_evidence_comment_lists_task_verification(fakes, state):
     register_worktree(fakes, state)
     state["implementation_report"] = ImplementationReport(
-        tasks=[TaskEvidence(title="Add the table", status="done",
-                            commands=[CommandEvidence(command="pytest tests/test_db.py -q", returncode=0)])]
+        tasks=[
+            TaskEvidence(
+                title="Add the table",
+                status="done",
+                commands=[
+                    CommandEvidence(command="pytest tests/test_db.py -q", returncode=0)
+                ],
+            )
+        ]
     ).model_dump()
     publish_issue(fakes.services, state)
     comment = fakes.github.pr_comments[-1]
@@ -793,8 +847,13 @@ def test_evidence_comment_lists_task_verification(fakes, state):
 def test_evidence_comment_lists_unfinished_work(fakes, state):
     register_worktree(fakes, state)
     state["implementation_report"] = ImplementationReport(
-        tasks=[TaskEvidence(title="Add the table", status="done",
-                            commands=[CommandEvidence(command="pytest -q", returncode=0)])],
+        tasks=[
+            TaskEvidence(
+                title="Add the table",
+                status="done",
+                commands=[CommandEvidence(command="pytest -q", returncode=0)],
+            )
+        ],
         unfinished="The migration is not wired into CI.",
     ).model_dump()
 
@@ -808,10 +867,14 @@ def test_evidence_comment_lists_unfinished_work(fakes, state):
 def test_evidence_comment_lists_deferred_minors_and_declined_lines(fakes, state):
     register_worktree(fakes, state)
     state["implementation_report"] = ImplementationReport(
-        deferred_minors=[Finding(severity="minor", title="Rename", detail="Shorter name.")]
+        deferred_minors=[
+            Finding(severity="minor", title="Rename", detail="Shorter name.")
+        ]
     ).model_dump()
     state["review"] = ReviewResult(
-        verdict="approve", summary="ok", findings=[],
+        verdict="approve",
+        summary="ok",
+        findings=[],
         declined_to_judge=["Concurrency is outside the spec."],
     ).model_dump()
     publish_issue(fakes.services, state)

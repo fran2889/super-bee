@@ -132,16 +132,12 @@ class GitHub:
 
     def view_issue(self, number: int) -> Issue:
         """Fetch an issue with its labels and comments."""
-        data = _object(
-            self._call(self.client.issues.get, issue_number=number), "issue"
-        )
+        data = _object(self._call(self.client.issues.get, issue_number=number), "issue")
         labels = tuple(
             _text(label.get("name"))
             for label in _object_list(data.get("labels"), "issue labels")
         )
-        comments = tuple(
-            _parse_comment(payload) for payload in self._comments(number)
-        )
+        comments = tuple(_parse_comment(payload) for payload in self._comments(number))
         return Issue(
             number=int(data.get("number", number)),
             title=_text(data.get("title")),
@@ -512,9 +508,7 @@ def _object_list(value: Any, context: str) -> list[dict[str, Any]]:
     try:
         items = list(value)
     except TypeError as exc:
-        raise GitHubError(
-            f"expected a JSON array of objects for {context}"
-        ) from exc
+        raise GitHubError(f"expected a JSON array of objects for {context}") from exc
     if not all(isinstance(item, dict) for item in items):
         raise GitHubError(f"expected a JSON array of objects for {context}")
     return items

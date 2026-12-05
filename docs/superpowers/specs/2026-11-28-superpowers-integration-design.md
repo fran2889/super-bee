@@ -46,7 +46,8 @@ Two frictions motivated the change:
 - Parallel implementation tasks. SDD subagents are sequential; the speed win is
   fresh context and cheaper models, not concurrency.
 - Resuming interrupted runs; rerunning the target remains the recovery path.
-- A PR-feedback loop. The worktree is removed after publication.
+- A PR-feedback loop. The worktree is kept after publication so a human or
+  another agent can continue there, but the harness still ends at publication.
 - Changing deferred approval: the PR reviewer approves design, plan, and code
   together.
 - A model-chosen verification command.
@@ -227,10 +228,10 @@ Two frictions motivated the change:
   table.
 - The publish agent remains read-only on the worktree and does not re-run the
   suite.
-- The worktree is still removed after publication. This is the documented
-  deviation from `finishing-a-development-branch` Option 2, which keeps it for
-  PR feedback: coder-bee has no PR-feedback loop, and a rerun recreates the
-  worktree.
+- The worktree is kept after publication for PR feedback, matching
+  `finishing-a-development-branch` Option 2. super-bee still has no automated
+  PR-feedback loop; a rerun with an open PR reuses the kept worktree and ends at
+  publication.
 
 ### Command surface
 
@@ -336,7 +337,6 @@ resolve -> claim -> prepare
   instead of an inline conversation.
 - The reviewer's declined-to-judge lines are surfaced to the PR reviewer rather
   than ruled on by the executor.
-- The worktree is removed after publication instead of kept for PR feedback.
 - The per-task cap is `max_review_rounds`, not SDD's fixed five, and the
   controller re-dispatches a fresh implementer with the prior report instead of
   resuming a live subagent or escalating models, because Deep Agents' `task` tool

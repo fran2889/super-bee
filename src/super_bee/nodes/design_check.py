@@ -24,9 +24,7 @@ def check_design(services: Services, state: GraphState) -> dict[str, Any]:
     result = services.agents.builder_check(agent_context(services, state), design, path)
 
     if result.answered or result.minor_decisions:
-        path.write_text(
-            design.rstrip() + "\n\n" + _addendum(result), encoding="utf-8"
-        )
+        path.write_text(design.rstrip() + "\n\n" + _addendum(result), encoding="utf-8")
         number = state["issue"]["number"]
         services.git.commit_file(
             path,
@@ -42,9 +40,7 @@ def check_design(services: Services, state: GraphState) -> dict[str, Any]:
     open_questions = [
         # The blocking pile is authoritative: a question there stops the run even
         # when the agent mislabels it as having a clear best candidate.
-        question.model_copy(
-            update={"has_clear_best_candidate": False}
-        ).model_dump()
+        question.model_copy(update={"has_clear_best_candidate": False}).model_dump()
         for question in result.blocking_questions
     ]
     return {

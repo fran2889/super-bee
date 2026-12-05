@@ -1,0 +1,114 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+        branches: ['**']
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-${{ github.ref }}
+    # Only supersede pull request runs; a main run must finish.
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    lint:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Lint workflows
+              uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0
+              with:
+                  version: '1.7.12'
+                  pyflakes: false
+            # Workflow checks run first: zizmor needs pip, which the uv venv omits.
+            - name: Audit workflows
+              uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+              with:
+                  # Keep findings failing the job.
+                  advanced-security: false
+                  version: '1.33.1'
+            - uses: $/.github/actions/setup
+            - run: make format-check lint PYTHON=python
+
+    doc-links:
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Check documentation links
+              uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+              with:
+                  args: >-
+                      --config .lychee.toml
+                      '*.md' docs .github
+                  fail: true
+
+    test:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            # macOS runs in nightly.yml; Windows needs a cross-platform lock.
+            - uses: $/.github/actions/setup
+            - run: python -m pytest
+
+    coverage:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: $/.github/actions/setup
+            - run: make coverage PYTHON=python
+            - name: Upload coverage results
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: coverage-report
+                  path: |
+                      coverage.xml
+                      htmlcov/
+                  retention-days: 7
+
+    build:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: $/.github/actions/setup
+            - name: Build and smoke-test the wheel
+              run: make smoke PYTHON=python
+
+    audit:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: $/.github/actions/setup
+            - name: Audit dependencies
+              run: make audit PYTHON=python
+
+    merge-gate:
+        runs-on: ubuntu-latest
+        if: always()
+        needs: [lint, doc-links, test, coverage, build, audit]
+        steps:
+            - name: Check for failures
+              if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+              run: exit 1
+            - run: echo "All required jobs succeeded!"

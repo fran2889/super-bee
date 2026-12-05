@@ -1,9 +1,13 @@
 """Configuration models and global/repo/environment resolution.
 
 Two optional YAML files supply configuration: a global file with agent
-profiles and portable defaults, and a repo file with overrides. Values are
-resolved with the precedence ``CLI flag -> environment -> repo -> global ->
-built-in default``.
+profiles and portable defaults, and a repo file with overrides plus
+repo-specific settings. Values are resolved with the precedence
+``CLI flag -> environment -> repo -> global -> built-in default``.
+
+Environment values come from :mod:`pydantic_settings`; the YAML files keep
+separate schemas because the repo file is normally read from a git object and
+may only partially override the global agent catalog.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ import re
 import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import (
@@ -22,7 +26,15 @@ from pydantic import (
     Field,
     ValidationError,
     field_validator,
+    model_validator,
 )
+from pydantic_settings import (
+    BaseSettings,
+    EnvSettingsSource,
+    SettingsConfigDict,
+)
+from pydantic_settings.sources import YamlConfigSettingsSource
+from pydantic_settings.sources.utils import parse_env_vars
 
 from super_bee.verify import FAMILY_COMMANDS, Family
 
@@ -112,14 +124,41 @@ class LabelSet(BaseModel):
         return LabelSet.model_validate({**self.model_dump(), **overrides})
 
 
-class AgentProfile(BaseModel):
-    """A named model configuration from the global config."""
+class _AgentEntry(BaseModel):
+    """Shared validation for an agent profile or repo overlay."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_instructions(cls, data: object) -> object:
+        if isinstance(data, dict) and "instructions" in data:
+            raise ValueError(
+                "agent instructions moved to the top-level instructions key"
+            )
+        return data
+
+
+class AgentProfile(_AgentEntry):
+    """A named model configuration from the global config."""
+
     model: NonEmptyString
     review_model: NonEmptyString | None = None
-    instructions: str = ""
+
+
+class AgentOverride(_AgentEntry):
+    """A partial agent profile read from the repo config."""
+
+    model: NonEmptyString | None = None
+    review_model: NonEmptyString | None = None
+
+
+def _validate_agent_names[ProfileT](
+    agents: dict[str, ProfileT],
+) -> dict[str, ProfileT]:
+    for name in agents:
+        _validate_profile_name(name)
+    return agents
 
 
 class GlobalConfig(BaseModel):
@@ -127,8 +166,9 @@ class GlobalConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    default_agent: ProfileName | None = None
+    agent: ProfileName | None = None
     agents: dict[str, AgentProfile] = Field(default_factory=dict)
+    instructions: str = ""
     git_name: NonEmptyString | None = None
     git_email: NonEmptyString | None = None
     workers: int = Field(default=1, ge=1, le=8)
@@ -137,14 +177,19 @@ class GlobalConfig(BaseModel):
     labels: dict[LabelKey, LabelName] = Field(default_factory=dict)
     base_branch: NonEmptyString = "main"
 
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_default_agent(cls, data: object) -> object:
+        if isinstance(data, dict) and "default_agent" in data:
+            raise ValueError("default_agent was renamed to agent")
+        return data
+
     @field_validator("agents")
     @classmethod
     def _validate_agent_names(
         cls, agents: dict[str, AgentProfile]
     ) -> dict[str, AgentProfile]:
-        for name in agents:
-            _validate_profile_name(name)
-        return agents
+        return _validate_agent_names(agents)
 
 
 class RepoConfig(BaseModel):
@@ -153,6 +198,7 @@ class RepoConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     agent: ProfileName | None = None
+    agents: dict[str, AgentOverride] = Field(default_factory=dict)
     model: NonEmptyString | None = None
     review_model: NonEmptyString | None = None
     git_name: NonEmptyString | None = None
@@ -164,7 +210,64 @@ class RepoConfig(BaseModel):
     max_review_rounds: int | None = Field(default=None, ge=1, le=5)
     workers: int | None = Field(default=None, ge=1, le=8)
     labels: dict[LabelKey, LabelName] = Field(default_factory=dict)
-    instructions: str = ""
+    repo_instructions: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_instructions(cls, data: object) -> object:
+        if isinstance(data, dict) and "instructions" in data:
+            raise ValueError("repo instructions were renamed to repo_instructions")
+        return data
+
+    @field_validator("agents")
+    @classmethod
+    def _validate_agent_names(
+        cls, agents: dict[str, AgentOverride]
+    ) -> dict[str, AgentOverride]:
+        return _validate_agent_names(agents)
+
+
+class EnvSettings(BaseSettings):
+    """The ``SUPER_BEE_*`` process environment."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="SUPER_BEE_",
+        env_ignore_empty=True,
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    agent: NonEmptyString | None = None
+    model: NonEmptyString | None = None
+    workers: int | None = Field(default=None, ge=1, le=8)
+
+    @field_validator("agent", "model", "workers", mode="before")
+    @classmethod
+    def _strip(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
+
+class _MappingEnvSource(EnvSettingsSource):
+    """Read ``SUPER_BEE_*`` values from an explicit mapping.
+
+    The settings class still owns prefix handling, blank filtering, and
+    validation; this source only replaces ``os.environ`` as the input.
+    """
+
+    def __init__(self, settings_cls: type[EnvSettings], env: Mapping[str, str]) -> None:
+        self._explicit_env = env
+        super().__init__(settings_cls)
+
+    def _load_env_vars(self) -> Mapping[str, str | None]:
+        return parse_env_vars(
+            self._explicit_env,
+            self.case_sensitive,
+            self.env_ignore_empty,
+            self.env_parse_none_str,
+        )
 
 
 class ResolvedConfig(BaseModel):
@@ -190,14 +293,9 @@ class ResolvedConfig(BaseModel):
     repo_config_path: Path | None = None
 
 
-def _model_from_text[ModelT: BaseModel](
-    text: str, source: Path, model: type[ModelT]
+def _validated[ModelT: BaseModel](
+    data: object, source: Path, model: type[ModelT]
 ) -> ModelT:
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        raise ConfigError(f"invalid YAML in config file {source}: {exc}") from exc
-
     if data is None:
         data = {}
     if not isinstance(data, dict):
@@ -209,13 +307,29 @@ def _model_from_text[ModelT: BaseModel](
         raise ConfigError(f"invalid config file {source}:\n{exc}") from exc
 
 
+def _model_from_text[ModelT: BaseModel](
+    text: str, source: Path, model: type[ModelT]
+) -> ModelT:
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"invalid YAML in config file {source}: {exc}") from exc
+    return _validated(data, source, model)
+
+
 def _load_model[ModelT: BaseModel](path: Path, model: type[ModelT]) -> ModelT:
     path = Path(path)
+    if not path.is_file():
+        raise ConfigError(f"cannot read config file {path}: file does not exist")
     try:
-        text = path.read_text(encoding="utf-8")
+        data = YamlConfigSettingsSource(model, yaml_file=path).yaml_data
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"invalid YAML in config file {path}: {exc}") from exc
     except OSError as exc:
         raise ConfigError(f"cannot read config file {path}: {exc}") from exc
-    return _model_from_text(text, path, model)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"config file {path} must contain a mapping of keys") from exc
+    return _validated(data, path, model)
 
 
 def load_global(path: Path) -> GlobalConfig:
@@ -236,22 +350,38 @@ def load_repo_text(text: str, source: Path | str) -> RepoConfig:
     return _model_from_text(text, Path(str(source)), RepoConfig)
 
 
-def _env_value(env: Mapping[str, str], key: str) -> str | None:
-    value = env.get(key)
-    if value is None:
-        return None
-    value = value.strip()
-    return value or None
-
-
-def _env_int(env: Mapping[str, str], key: str) -> int | None:
-    value = _env_value(env, key)
-    if value is None:
-        return None
+def _env_settings(env: Mapping[str, str]) -> EnvSettings:
+    source = _MappingEnvSource(EnvSettings, env)
     try:
-        return int(value)
-    except ValueError:
-        raise ConfigError(f"{key} must be an integer, got {value!r}") from None
+        return EnvSettings(_build_sources=((source,), {}))
+    except ValidationError as exc:
+        raise ConfigError(f"invalid environment configuration:\n{exc}") from exc
+
+
+def _merged_agents(
+    global_config: GlobalConfig, repo_config: RepoConfig
+) -> dict[str, AgentProfile]:
+    """Overlay repo agent entries onto the global catalog, field by field."""
+    merged = dict(global_config.agents)
+    for name, override in repo_config.agents.items():
+        base = merged.get(name)
+        data: dict[str, Any] = base.model_dump() if base is not None else {}
+        for field in override.model_fields_set:
+            data[field] = getattr(override, field)
+        if not data.get("model"):
+            raise ConfigError(
+                f"agent profile {name!r} has no model: set agents.{name}.model "
+                "in the repo config or define the profile in the global config"
+            )
+        try:
+            merged[name] = AgentProfile.model_validate(data)
+        except ValidationError as exc:
+            raise ConfigError(f"invalid agent profile {name!r}:\n{exc}") from exc
+    return merged
+
+
+def _join_instructions(*parts: str) -> str:
+    return "\n\n".join(part.strip() for part in parts if part.strip())
 
 
 def resolve_config(
@@ -269,27 +399,27 @@ def resolve_config(
     selected, when the selected profile is unknown, or when an environment
     override is malformed.
     """
-    agent_name = (
-        _env_value(env, "SUPER_BEE_AGENT")
-        or repo_config.agent
-        or global_config.default_agent
-    )
+    env_config = _env_settings(env)
+    catalog = _merged_agents(global_config, repo_config)
+
+    agent_name = env_config.agent or repo_config.agent or global_config.agent
 
     profile = None
     if agent_name is not None:
-        profile = global_config.agents.get(agent_name)
+        profile = catalog.get(agent_name)
         if profile is None:
             raise ConfigError(f"unknown agent profile: {agent_name!r}")
 
     model = (
-        _env_value(env, "SUPER_BEE_MODEL")
+        env_config.model
         or repo_config.model
         or (profile.model if profile is not None else None)
     )
     if model is None:
         raise ConfigError(
-            "no agent profile or model configured: set default_agent, "
-            "agent/model in the repo config, or SUPER_BEE_AGENT/SUPER_BEE_MODEL"
+            "no agent profile or model configured: set agent, "
+            "agents.<name>.model, or model in the repo config, or "
+            "SUPER_BEE_AGENT/SUPER_BEE_MODEL"
         )
 
     review_model = (
@@ -305,7 +435,7 @@ def resolve_config(
 
     workers = cli_workers
     if workers is None:
-        workers = _env_int(env, "SUPER_BEE_WORKERS")
+        workers = env_config.workers
     if workers is None:
         workers = repo_config.workers
     if workers is None:
@@ -329,13 +459,8 @@ def resolve_config(
         LabelSet().merged_with(global_config.labels).merged_with(repo_config.labels)
     )
 
-    instructions = "\n\n".join(
-        part.strip()
-        for part in (
-            profile.instructions if profile is not None else "",
-            repo_config.instructions,
-        )
-        if part.strip()
+    instructions = _join_instructions(
+        global_config.instructions, repo_config.repo_instructions
     )
 
     repo_path = repo_config.repo_path
