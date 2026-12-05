@@ -781,9 +781,7 @@ def _task_evidence_section(tasks: Sequence[TaskEvidence]) -> str:
                 f"  - Command: `{command.command}` — exit code {command.returncode}"
             )
         if task.files:
-            lines.append(
-                "  - Files: " + ", ".join(f"`{path}`" for path in task.files)
-            )
+            lines.append("  - Files: " + ", ".join(f"`{path}`" for path in task.files))
     return "\n".join(lines)
 
 

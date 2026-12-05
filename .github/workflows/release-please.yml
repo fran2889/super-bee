@@ -1,0 +1,76 @@
+name: Release Please
+
+on:
+    push:
+        branches:
+            - main
+
+permissions:
+    contents: read
+
+# Never cancel a release run halfway: a cancelled run can leave a tag with no
+# artifacts, which is the state this workflow is built to avoid.
+concurrency:
+    group: release-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    release-please:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        # A release build must not read a cache a pull request can write.
+        cache-mode: none
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            # GITHUB_TOKEN cannot trigger workflows from the release PR.
+            - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              id: app-token
+              with:
+                  client-id: ${{ secrets.RELEASE_APP_ID }}
+                  private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+                  permission-contents: write
+                  permission-issues: write
+                  permission-pull-requests: write
+
+            - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+              id: release
+              with:
+                  config-file: release-please-config.json
+                  manifest-file: .release-please-manifest.json
+                  token: ${{ steps.app-token.outputs.token }}
+
+            # release_created is true only in the creating run; the tag must
+            # name this commit.
+            - name: Verify the release commit
+              if: ${{ steps.release.outputs.release_created }}
+              env:
+                  RELEASE_SHA: ${{ steps.release.outputs.sha }}
+              run: |
+                  if [ "$RELEASE_SHA" != "$GITHUB_SHA" ]; then
+                      echo "Tag points at $RELEASE_SHA, checkout is $GITHUB_SHA" >&2
+                      exit 1
+                  fi
+
+            - uses: $/.github/actions/setup
+              if: ${{ steps.release.outputs.release_created }}
+
+            - name: Build and check artifacts
+              if: ${{ steps.release.outputs.release_created }}
+              run: make build PYTHON=python
+
+            - name: Upload to release
+              if: ${{ steps.release.outputs.release_created }}
+              run: gh release upload "$TAG" dist/*
+              env:
+                  TAG: ${{ steps.release.outputs.tag_name }}
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}
+
+            - name: Publish release
+              if: ${{ steps.release.outputs.release_created }}
+              run: gh release edit "$TAG" --draft=false
+              env:
+                  TAG: ${{ steps.release.outputs.tag_name }}
+                  GH_TOKEN: ${{ steps.app-token.outputs.token }}

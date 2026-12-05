@@ -1,0 +1,18 @@
+{
+    "force-tag-creation": true,
+    "packages": {
+        ".": {
+            "release-type": "python",
+            "package-name": "super-bee",
+            "include-component-in-tag": false,
+            "draft": true,
+            "extra-files": [
+                {
+                    "type": "toml",
+                    "path": "uv.lock",
+                    "jsonpath": "$.package[?(@.name.value == 'super-bee')].version"
+                }
+            ]
+        }
+    }
+}

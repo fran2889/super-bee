@@ -145,9 +145,7 @@ class FakeGhApi:
             ]
             return self.issue_labels
         if name == "issues.add_assignees":
-            self.assigned.append(
-                (kwargs["issue_number"], tuple(kwargs["assignees"]))
-            )
+            self.assigned.append((kwargs["issue_number"], tuple(kwargs["assignees"])))
             return self.issue
         if name == "issues.create_comment":
             comment = _comment_payload(
@@ -304,9 +302,7 @@ def test_view_issue_flattens_paginated_comment_pages():
         "third",
     ]
     comment_pages = [
-        call[2]["page"]
-        for call in api.calls
-        if call[0] == "issues.list_comments"
+        call[2]["page"] for call in api.calls if call[0] == "issues.list_comments"
     ]
     assert comment_pages == [1, 2, 3, 4]
 
@@ -699,9 +695,7 @@ def test_recent_merged_pulls_excludes_generated_and_overfetches():
         },
     ]
 
-    pulls = _github(api).recent_merged_pulls(
-        2, exclude_labels=("agent:generated",)
-    )
+    pulls = _github(api).recent_merged_pulls(2, exclude_labels=("agent:generated",))
 
     assert [pull.number for pull in pulls] == [8, 7]
     name, _, kwargs = api.calls[0]
@@ -891,9 +885,7 @@ def test_recent_merged_pulls_accepts_fastcore_lists():
         ]
     )
 
-    pulls = _github(api).recent_merged_pulls(
-        2, exclude_labels=("agent:generated",)
-    )
+    pulls = _github(api).recent_merged_pulls(2, exclude_labels=("agent:generated",))
 
     assert [pull.number for pull in pulls] == [8]
 

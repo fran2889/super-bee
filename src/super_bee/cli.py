@@ -18,6 +18,7 @@ import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,7 @@ from super_bee.config import (
     resolve_allowed_commands,
     resolve_config,
 )
-from super_bee.errors import SuperBeeError, InputError
+from super_bee.errors import InputError, SuperBeeError
 from super_bee.github import GitHub, IssueSummary
 from super_bee.gitops import Git, RepoPathError, prepare_checkout
 from super_bee.graph import build_graph
@@ -739,6 +740,9 @@ def _data_root() -> Path:
 
 
 def _skills_dir() -> Path:
+    packaged = files("super_bee").joinpath("skills")
+    if packaged.is_dir():
+        return Path(packaged)
     return Path(__file__).resolve().parents[2] / "skills"
 
 

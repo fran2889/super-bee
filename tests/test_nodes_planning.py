@@ -387,8 +387,16 @@ def test_document_paths_follow_the_skill_layout(fakes, state):
 
 def test_builder_check_appends_answers_and_commits(fakes, state):
     fakes.agents.builder_check_result = BuilderCheckResult(
-        answered=[BuilderAnswer(question="Which DB?", answer="Postgres", location="Constraints")],
-        minor_decisions=[Decision(topic="Table name", chosen="oauth_state", rationale="Matches the repo.")],
+        answered=[
+            BuilderAnswer(
+                question="Which DB?", answer="Postgres", location="Constraints"
+            )
+        ],
+        minor_decisions=[
+            Decision(
+                topic="Table name", chosen="oauth_state", rationale="Matches the repo."
+            )
+        ],
     )
     out = check_design(fakes.services, state)
     text = Path(state["design_path"]).read_text()
@@ -401,10 +409,14 @@ def test_builder_check_appends_answers_and_commits(fakes, state):
 
 def test_builder_check_blocking_question_routes_to_input(fakes, state):
     fakes.agents.builder_check_result = BuilderCheckResult(
-        blocking_questions=[Question(
-            question="Which tenant model?", context="It changes the schema.",
-            options=["shared", "per-tenant"], has_clear_best_candidate=False,
-        )]
+        blocking_questions=[
+            Question(
+                question="Which tenant model?",
+                context="It changes the schema.",
+                options=["shared", "per-tenant"],
+                has_clear_best_candidate=False,
+            )
+        ]
     )
     out = check_design(fakes.services, state)
     assert out["open_questions"][0]["question"] == "Which tenant model?"
@@ -429,9 +441,7 @@ def test_builder_check_blocking_pile_wins_over_a_mis_flagged_question(fakes, sta
 
     out = check_design(fakes.services, state)
 
-    assert [q["question"] for q in out["open_questions"]] == [
-        "Which tenant model?"
-    ]
+    assert [q["question"] for q in out["open_questions"]] == ["Which tenant model?"]
     assert out["open_questions"][0]["has_clear_best_candidate"] is False
     assert route_after_design_check({**state, **out}) == "request_input"
 

@@ -65,9 +65,7 @@ def test_native_provider_delegates(monkeypatch, spec):
 
 def test_missing_provider_package_is_a_config_error(monkeypatch):
     def fake_init(spec):
-        raise ImportError(
-            "Initializing ChatGroq requires the langchain-groq package"
-        )
+        raise ImportError("Initializing ChatGroq requires the langchain-groq package")
 
     monkeypatch.setattr(models, "init_chat_model", fake_init)
     with pytest.raises(models.ModelConfigError, match="langchain-groq"):
@@ -183,9 +181,7 @@ def test_model_with_neither_capability_is_rejected_for_review(monkeypatch):
 
 
 def test_missing_profile_passes(monkeypatch):
-    monkeypatch.setattr(
-        models, "init_chat_model", lambda spec: _Profiled(None)
-    )
+    monkeypatch.setattr(models, "init_chat_model", lambda spec: _Profiled(None))
     model = models.build_chat_model("x:y", session_id="s", environ={})
     assert model is not None
 

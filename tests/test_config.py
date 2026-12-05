@@ -4,21 +4,22 @@ import pytest
 from pydantic import ValidationError
 
 from super_bee.config import (
+    DEFAULT_ALLOWED_COMMANDS,
     AgentProfile,
     ConfigError,
     GlobalConfig,
     LabelSet,
     RepoConfig,
+    ResolvedConfig,
     load_global,
     load_repo,
+    resolve_allowed_commands,
     resolve_config,
 )
 
 
 def g(**kw):
-    return GlobalConfig(
-        agent="go", agents={"go": AgentProfile(model="m-go")}, **kw
-    )
+    return GlobalConfig(agent="go", agents={"go": AgentProfile(model="m-go")}, **kw)
 
 
 def test_profile_then_repo_then_env():
@@ -161,9 +162,7 @@ def test_repo_agent_overlay_can_clear_review_model():
 def test_repo_can_add_an_agent_profile():
     cfg = resolve_config(
         global_config=GlobalConfig(),
-        repo_config=RepoConfig(
-            agent="fresh", agents={"fresh": {"model": "m-fresh"}}
-        ),
+        repo_config=RepoConfig(agent="fresh", agents={"fresh": {"model": "m-fresh"}}),
         env={},
     )
     assert cfg.agent_name == "fresh"
@@ -557,16 +556,11 @@ def test_git_identity_resolves_and_requires_both_fields():
         )
 
 
-from super_bee.config import (
-    DEFAULT_ALLOWED_COMMANDS,
-    ResolvedConfig,
-    resolve_allowed_commands,
-)
-
-
 def _resolved(commands, *, explicit):
     return ResolvedConfig(
-        model="a:b", review_model="a:b", allowed_commands=commands,
+        model="a:b",
+        review_model="a:b",
+        allowed_commands=commands,
         allowed_commands_explicit=explicit,
     )
 
@@ -600,9 +594,10 @@ def test_no_family_with_a_direct_config_falls_back_to_defaults():
 
 def test_verify_command_is_appended_whole_when_not_covered():
     config = _resolved(("pytest",), explicit=True)
-    assert resolve_allowed_commands(
-        config, frozenset(), ("tool", "--check")
-    ) == ("pytest", "tool --check")
+    assert resolve_allowed_commands(config, frozenset(), ("tool", "--check")) == (
+        "pytest",
+        "tool --check",
+    )
 
 
 def test_mvn_verify_command_does_not_add_a_bare_mvn_prefix():
@@ -629,8 +624,9 @@ def test_npx_verify_command_does_not_add_a_bare_npx_prefix():
 
 def test_allowed_commands_explicitness_is_recorded():
     assert (
-        resolve_config(global_config=g(), repo_config=RepoConfig(), env={})
-        .allowed_commands_explicit
+        resolve_config(
+            global_config=g(), repo_config=RepoConfig(), env={}
+        ).allowed_commands_explicit
         is False
     )
     assert (

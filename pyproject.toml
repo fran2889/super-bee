@@ -1,8 +1,35 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
 [project]
 name = "super-bee"
 version = "0.1.0"
 description = "Turn GitHub issues into reviewed pull requests with a local LangGraph workflow"
+readme = "README.md"
 requires-python = ">=3.12"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [{ name = "Fran" }]
+keywords = [
+    "github",
+    "issues",
+    "pull-requests",
+    "automation",
+    "langgraph",
+    "llm",
+    "agents",
+    "cli",
+]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
     "deepagents",
     "langgraph",
@@ -21,16 +48,61 @@ dependencies = [
 [project.scripts]
 super-bee = "super_bee.cli:main"
 
-[dependency-groups]
-dev = ["pytest"]
+[project.urls]
+Homepage = "https://github.com/fran2889/super-bee"
+Repository = "https://github.com/fran2889/super-bee"
+Issues = "https://github.com/fran2889/super-bee/issues"
+Releases = "https://github.com/fran2889/super-bee/releases"
 
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "pytest-cov>=6",
+    "ruff>=0.16",
+    "build>=1.6",
+    "twine>=6",
+    "pip-audit>=2.10",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/super_bee"]
 
+# The vendored skills are part of the runtime: the agent mounts them into the
+# worktree. They live at the repository root for a checkout, so map them into
+# the package when building the wheel.
+[tool.hatch.build.targets.wheel.force-include]
+"skills" = "super_bee/skills"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-p no:langsmith_plugin"
+addopts = ["-p", "no:langsmith_plugin", "-ra", "--strict-config", "--strict-markers"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.format]
+docstring-code-format = true
+line-ending = "lf"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["super_bee"]
+
+[tool.coverage.run]
+source = ["super_bee"]
+# Statements and branches: a one-sided conditional is not fully covered.
+branch = true
+relative_files = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+precision = 1
+# A floor, not a target: it catches a large drop without forcing tests for
+# trivial code.
+fail_under = 90

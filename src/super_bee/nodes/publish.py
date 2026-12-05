@@ -200,9 +200,7 @@ def _task_verification_section(tasks: list[TaskEvidence]) -> str:
                 f"(exit code {command.returncode})"
             )
         if task.files:
-            lines.append(
-                "  - Files: " + ", ".join(f"`{path}`" for path in task.files)
-            )
+            lines.append("  - Files: " + ", ".join(f"`{path}`" for path in task.files))
         if task.notes:
             lines.append(f"  - Notes: {_single_line(task.notes)}")
     return "\n".join(lines)

@@ -1,0 +1,25 @@
+name: Set up super-bee
+description: Install Python and super-bee from the locked uv environment
+
+inputs:
+    python-version:
+        description: Python version to install
+        required: false
+        default: '3.12'
+
+# A local action is read from the workspace; the checkout stays in the calling job.
+runs:
+    using: composite
+    steps:
+        # Activate the venv so later steps, including the calling job's, use
+        # python, make, and console scripts without a `uv run` prefix.
+        - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+          with:
+              version: '0.9.26'
+              python-version: ${{ inputs.python-version }}
+              enable-cache: true
+              cache-dependency-glob: uv.lock
+              activate-environment: true
+        - name: Install super-bee from uv.lock
+          shell: bash
+          run: uv sync --locked --group dev

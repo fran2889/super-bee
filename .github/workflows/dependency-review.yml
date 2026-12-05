@@ -1,0 +1,20 @@
+name: Dependency Review
+
+on:
+    pull_request:
+        branches: ['**']
+
+permissions:
+    contents: read
+
+jobs:
+    dependency-review:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        # No checkout: the refs come from the event payload and the diff from the API.
+        steps:
+            - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+              with:
+                  # super-bee shells out to git and runs model-driven agents, so a
+                  # moderate dependency finding is not cosmetic.
+                  fail-on-severity: moderate

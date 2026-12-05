@@ -1,4 +1,4 @@
-from super_bee.errors import SuperBeeError, InputError, RunFailure
+from super_bee.errors import InputError, RunFailure, SuperBeeError
 
 
 def test_input_error_is_a_super_bee_error():

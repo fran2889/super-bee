@@ -57,9 +57,7 @@ def make_repo(tmp_path: Path) -> Path:
 
 def write_global_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "global.yml"
-    path.write_text(
-        "agent: go\nagents:\n  go:\n    model: openai:gpt-5.1\n"
-    )
+    path.write_text("agent: go\nagents:\n  go:\n    model: openai:gpt-5.1\n")
     monkeypatch.setenv("SUPER_BEE_GLOBAL_CONFIG", str(path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
@@ -194,9 +192,7 @@ def test_dry_run_reads_the_repo_config_from_the_base_checkout(
     capsys, monkeypatch, tmp_path
 ):
     repo = make_repo(tmp_path)
-    (repo / ".super-bee.yml").write_text(
-        "repo_instructions: Use the repo guide.\n"
-    )
+    (repo / ".super-bee.yml").write_text("repo_instructions: Use the repo guide.\n")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "config")
     git(repo, "push", "origin", "main")
@@ -1035,3 +1031,10 @@ def test_jvm_marker_survives_a_non_jvm_verify_command(monkeypatch, tmp_path):
     assert resolution.verify.command == "make test"
     assert "make" in resolution.config.allowed_commands
     assert "./gradlew test" in resolution.config.allowed_commands
+
+
+def test_skills_dir_contains_the_vendored_skills():
+    skills = cli._skills_dir()
+
+    assert (skills / "SOURCE.md").is_file()
+    assert (skills / "brainstorming" / "SKILL.md").is_file()

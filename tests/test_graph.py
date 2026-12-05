@@ -136,9 +136,7 @@ def test_builder_check_addendum_is_committed_before_planning(fakes):
     assert "docs: address builder check for issue #7" in [
         message for _, message in fakes.git.file_commits
     ]
-    assert any(
-        decision["topic"] == "Table name" for decision in result["decisions"]
-    )
+    assert any(decision["topic"] == "Table name" for decision in result["decisions"])
     assert fakes.github.needs_input == []
 
 

@@ -216,9 +216,7 @@ class RepoConfig(BaseModel):
     @classmethod
     def _reject_instructions(cls, data: object) -> object:
         if isinstance(data, dict) and "instructions" in data:
-            raise ValueError(
-                "repo instructions were renamed to repo_instructions"
-            )
+            raise ValueError("repo instructions were renamed to repo_instructions")
         return data
 
     @field_validator("agents")
@@ -259,9 +257,7 @@ class _MappingEnvSource(EnvSettingsSource):
     validation; this source only replaces ``os.environ`` as the input.
     """
 
-    def __init__(
-        self, settings_cls: type[EnvSettings], env: Mapping[str, str]
-    ) -> None:
+    def __init__(self, settings_cls: type[EnvSettings], env: Mapping[str, str]) -> None:
         self._explicit_env = env
         super().__init__(settings_cls)
 
@@ -332,9 +328,7 @@ def _load_model[ModelT: BaseModel](path: Path, model: type[ModelT]) -> ModelT:
     except OSError as exc:
         raise ConfigError(f"cannot read config file {path}: {exc}") from exc
     except (TypeError, ValueError) as exc:
-        raise ConfigError(
-            f"config file {path} must contain a mapping of keys"
-        ) from exc
+        raise ConfigError(f"config file {path} must contain a mapping of keys") from exc
     return _validated(data, path, model)
 
 

@@ -1,5 +1,9 @@
 # super-bee
 
+[![GitHub release](https://img.shields.io/github/v/release/fran2889/super-bee)](https://github.com/fran2889/super-bee/releases)
+[![License: GPLv3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/fran2889/super-bee/ci.yml?branch=main&label=build)](https://github.com/fran2889/super-bee/actions/workflows/ci.yml)
+
 super-bee turns GitHub issues into reviewed pull requests with a local,
 deterministic LangGraph workflow. It accepts either one issue or one repository:
 
@@ -42,11 +46,25 @@ startup without overriding variables already exported in the process.
 The console script is `uv run super-bee` (after `uv sync`) or `super-bee` when
 the package is installed.
 
-The vendored `skills/` directory is used from this checkout; it is not included
-in the built wheel. Run super-bee from a checkout, or install from a source tree
-that includes `skills/`. `langgraph.json` is provided for tools that understand
+The vendored `skills/` directory ships inside the wheel and is resolved from the
+installed package, so `uv tool install super-bee` and `pip install super-bee`
+work without a checkout. `langgraph.json` is provided for tools that understand
 the format, but `langgraph dev` requires installing `langgraph-cli` yourself;
 it is not a super-bee dependency or part of the normal workflow.
+
+## Troubleshooting
+
+- **Missing provider key or model error** — set the provider key in `.env` or the
+  environment, and check the `agent` and `model` names in the config.
+- **`gh` authentication** — run `gh auth login`, then `gh auth status`;
+  super-bee needs the `repo` scope.
+- **`repository lock already held`** — another super-bee process is using the
+  same repository. Wait for it to finish. The lock file under
+  `$XDG_DATA_HOME/super-bee/locks` is safe to leave in place.
+- **Config rejected** — unknown keys are errors. Compare the file with
+  `.super-bee.example.yml` and the precedence rules below.
+- **`skills` not found** — reinstall from a current wheel or run from a checkout;
+  the wheel includes `skills/`.
 
 ## Configure
 
@@ -477,8 +495,24 @@ whole app in a container or as a dedicated OS user.
 ## Development
 
 ```sh
-uv run pytest -v
+uv sync --locked
+uv run --no-sync make check        # fast checks
+uv run --no-sync make check-full   # full local CI gate
 ```
 
 Tests never reach the network: `gh`, git remotes, and model calls are injected
-or monkeypatched.
+or monkeypatched. The `Makefile` lists every target, and `make help` prints them.
+
+## Releases
+
+release-please turns Conventional Commit pull request titles into a draft
+release and version bump. The release workflow builds the sdist and wheel,
+smoke-tests the wheel, and attaches both to the release. Publishing to PyPI is a
+manual workflow run against a published tag, using trusted publishing through
+the protected `pypi` environment.
+
+## Licence
+
+GPL-3.0-only. See [LICENSE](LICENSE). The vendored skills under `skills/` are MIT
+licensed; see [skills/LICENSE](skills/LICENSE) and
+[skills/SOURCE.md](skills/SOURCE.md).

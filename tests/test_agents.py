@@ -510,16 +510,16 @@ def test_implement_builds_the_sdd_controller_and_subagents(monkeypatch, tmp_path
     assert implementer["model"] is not None
     assert [t.name for t in implementer["tools"]] == ["run_command"]
     assert reviewer["response_format"] is TaskReviewResult
-    assert any(
-        p.mode == "deny" and "/**" in p.paths for p in reviewer["permissions"]
-    )
+    assert any(p.mode == "deny" and "/**" in p.paths for p in reviewer["permissions"])
     assert "/ledger/" in seen["backend"].routes
     prompt = seen["payload"]["messages"][-1]["content"]
     assert "subagent-driven-development" in prompt
     assert "verification-before-completion" in prompt
 
 
-def test_implement_fix_mode_includes_findings_and_the_prior_report(monkeypatch, tmp_path):
+def test_implement_fix_mode_includes_findings_and_the_prior_report(
+    monkeypatch, tmp_path
+):
     seen = {}
     report = ImplementationReport(mode="fix", summary="fixed")
     prior = ImplementationReport(summary="first pass")
