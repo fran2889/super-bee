@@ -107,8 +107,11 @@ but is not shown; it carries no information once the gate has passed.
 ```markdown
 ## Review
 
-- Verdict: `approve`
-- Summary: The production change matches the design and the plan...
+**Verdict:** `approve`
+
+### Summary
+
+The production change matches the design and the plan...
 
 ### Non-blocking findings
 
@@ -189,6 +192,8 @@ With five or more, one `<details>` per decision, with the choice in the summary:
 ```markdown
 <details>
 <summary><strong>Disabled-marker reads</strong>: parse and compare, never write</summary>
+
+&nbsp;
 
 ...context...
 

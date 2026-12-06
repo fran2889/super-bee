@@ -197,6 +197,18 @@ def test_review_findings_render_as_separate_items(fakes, state):
     assert "First detail.\n\n- **[minor] Second** (`b.py:2`)" in review
 
 
+def test_review_comment_renders_verdict_and_summary_as_sections(fakes, state):
+    register_worktree(fakes, state)
+
+    publish_issue(fakes.services, state)
+
+    review = fakes.github.pr_comments[1]
+    assert "**Verdict:** `approve`" in review
+    assert "### Summary" in review
+    assert "- Verdict:" not in review
+    assert "- Summary:" not in review
+
+
 def test_decisions_comment_renders_open_sections(fakes, state):
     register_worktree(fakes, state)
     state["decisions"] = [
@@ -255,6 +267,16 @@ def test_five_decisions_collapse(fakes, state):
     assert decisions.count("<details>") == 5
     assert "<summary><strong>Decision 0</strong>: Postgres</summary>" in decisions
     assert "\n---\n" not in decisions
+
+
+def test_collapsed_decision_separates_summary_from_content(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [_decision(f"Decision {index}") for index in range(5)]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert decisions.count("</summary>\n\n&nbsp;\n\n") == 5
 
 
 def test_collapsed_decision_escapes_summary_html(fakes, state):

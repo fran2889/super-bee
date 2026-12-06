@@ -180,8 +180,11 @@ def _review_comment(state: GraphState) -> str | None:
         block = [
             "## Review",
             "",
-            f"- Verdict: `{review.verdict}`",
-            f"- Summary: {review.summary.strip()}",
+            f"**Verdict:** `{review.verdict}`",
+            "",
+            "### Summary",
+            "",
+            review.summary.strip(),
         ]
         minors = minor_findings(review)
         if minors:
@@ -233,6 +236,8 @@ def _collapsed_decision(decision: Decision) -> str:
         [
             "<details>",
             f"<summary><strong>{topic}</strong>: {chosen}</summary>",
+            "",
+            "&nbsp;",
             "",
             _decision_body(decision),
             "",
