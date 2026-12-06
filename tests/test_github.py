@@ -2,12 +2,13 @@ import os
 import shutil
 import subprocess
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 from fastcore.foundation import L
 
 import super_bee.github as github_module
-from super_bee.config import LabelSet
+from super_bee.config import LABEL_STYLES, LabelKey, LabelSet
 from super_bee.errors import SuperBeeError
 from super_bee.github import (
     DECISIONS_MARKER,
@@ -87,6 +88,7 @@ class FakeGhApi:
         self.created_comments = []
         self.updated_comments = []
         self.created_labels = []
+        self.updated_labels = []
         self.set_label_calls = []
         self.added_labels = []
         self.assigned = []
@@ -100,6 +102,7 @@ class FakeGhApi:
             list_labels_for_repo=FakeEndpoint("issues.list_labels_for_repo", self),
             list_labels_on_issue=FakeEndpoint("issues.list_labels_on_issue", self),
             create_label=FakeEndpoint("issues.create_label", self),
+            update_label=FakeEndpoint("issues.update_label", self),
             set_labels=FakeEndpoint("issues.set_labels", self),
             add_labels=FakeEndpoint("issues.add_labels", self),
             add_assignees=FakeEndpoint("issues.add_assignees", self),
@@ -128,8 +131,20 @@ class FakeGhApi:
         if name == "issues.list_labels_on_issue":
             return self.issue_labels if page == 1 else []
         if name == "issues.create_label":
-            label = {"name": kwargs["name"], "color": kwargs.get("color")}
+            label = {
+                "name": kwargs["name"],
+                "color": kwargs.get("color"),
+                "description": kwargs.get("description"),
+            }
             self.created_labels.append(label)
+            return label
+        if name == "issues.update_label":
+            label = {
+                "name": kwargs["name"],
+                "color": kwargs.get("color"),
+                "description": kwargs.get("description"),
+            }
+            self.updated_labels.append(label)
             return label
         if name == "issues.set_labels":
             labels = list(kwargs["labels"])
@@ -397,38 +412,127 @@ def test_list_in_progress_returns_sorted_numbers_and_drops_pull_requests():
 # --- labels ----------------------------------------------------------------
 
 
-def test_ensure_labels_creates_only_missing_labels():
-    api = FakeGhApi()
-    api.label_pages = [[{"name": "agent:ready"}]]
-
-    _github(api).ensure_labels(LabelSet())
-
-    assert [label["name"] for label in api.created_labels] == [
-        "agent:in-progress",
-        "agent:needs-input",
-        "agent:review",
-        "agent:failed",
-        "agent:generated",
-    ]
-    assert all(label["color"] == "ededed" for label in api.created_labels)
-
-
-def test_ensure_labels_creates_nothing_when_all_exist():
+def test_ensure_labels_creates_missing_labels_with_their_style():
     api = FakeGhApi()
     api.label_pages = [
         [
-            {"name": "agent:ready"},
-            {"name": "agent:in-progress"},
-            {"name": "agent:needs-input"},
-            {"name": "agent:review"},
-            {"name": "agent:failed"},
-            {"name": "agent:generated"},
+            {
+                "name": "agent:ready",
+                "color": "0e8a16",
+                "description": "Queued for super-bee repository mode.",
+            }
         ]
     ]
 
     _github(api).ensure_labels(LabelSet())
 
+    assert api.created_labels == [
+        {
+            "name": "agent:in-progress",
+            "color": "fbca04",
+            "description": (
+                "Claimed by a super-bee run and assigned to the authenticated account."
+            ),
+        },
+        {
+            "name": "agent:needs-input",
+            "color": "d93f0b",
+            "description": (
+                "Paused by super-bee until a human answers the open question."
+            ),
+        },
+        {
+            "name": "agent:review",
+            "color": "1d76db",
+            "description": (
+                "super-bee opened a pull request and is waiting for human review."
+            ),
+        },
+        {
+            "name": "agent:failed",
+            "color": "b60205",
+            "description": "A super-bee run failed and needs attention.",
+        },
+        {
+            "name": "agent:generated",
+            "color": "5319e7",
+            "description": (
+                "Applied to pull requests created by super-bee; "
+                "excluded from style examples."
+            ),
+        },
+    ]
+    assert api.updated_labels == []
+
+
+def test_ensure_labels_creates_and_updates_nothing_when_all_match():
+    api = FakeGhApi()
+    labels = LabelSet()
+    api.label_pages = [
+        [
+            {
+                "name": getattr(labels, key),
+                "color": style.color,
+                "description": style.description,
+            }
+            for key, style in LABEL_STYLES.items()
+        ]
+    ]
+
+    _github(api).ensure_labels(labels)
+
     assert api.created_labels == []
+    assert api.updated_labels == []
+
+
+def test_ensure_labels_updates_labels_with_stale_metadata():
+    api = FakeGhApi()
+    labels = LabelSet()
+    api.label_pages = [
+        [
+            {"name": getattr(labels, key), "color": "ededed", "description": None}
+            for key in LABEL_STYLES
+        ]
+    ]
+
+    _github(api).ensure_labels(labels)
+
+    assert api.created_labels == []
+    assert api.updated_labels == [
+        {
+            "name": getattr(labels, key),
+            "color": style.color,
+            "description": style.description,
+        }
+        for key, style in LABEL_STYLES.items()
+    ]
+
+
+def test_ensure_labels_updates_only_labels_that_differ():
+    api = FakeGhApi()
+    labels = LabelSet()
+    api.label_pages = [
+        [
+            {
+                "name": getattr(labels, key),
+                "color": style.color,
+                "description": "" if key == "review" else style.description,
+            }
+            for key, style in LABEL_STYLES.items()
+        ]
+    ]
+
+    _github(api).ensure_labels(labels)
+
+    assert api.updated_labels == [
+        {
+            "name": "agent:review",
+            "color": "1d76db",
+            "description": (
+                "super-bee opened a pull request and is waiting for human review."
+            ),
+        }
+    ]
 
 
 def test_ensure_labels_deduplicates_repeated_label_values():
@@ -444,7 +548,17 @@ def test_ensure_labels_deduplicates_repeated_label_values():
 
     _github(api).ensure_labels(labels)
 
-    assert [label["name"] for label in api.created_labels] == ["agent:todo"]
+    assert api.created_labels == [
+        {
+            "name": "agent:todo",
+            "color": "0e8a16",
+            "description": "Queued for super-bee repository mode.",
+        }
+    ]
+
+
+def test_every_label_key_has_a_style():
+    assert set(LABEL_STYLES) == set(get_args(LabelKey))
 
 
 # --- label transitions -----------------------------------------------------

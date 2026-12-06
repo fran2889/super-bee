@@ -18,7 +18,7 @@ from typing import Any
 from ghapi.all import GhApi
 from ghapi.page import sync_paged
 
-from super_bee.config import LabelSet
+from super_bee.config import LABEL_STYLES, LabelSet
 from super_bee.errors import SuperBeeError
 
 NEEDS_INPUT_MARKER = "<!-- super-bee:needs-input -->"
@@ -32,7 +32,6 @@ AGENT_MARKERS = (
     PARTIAL_MARKER,
 )
 
-_MISSING_LABEL_COLOR = "ededed"
 _PR_URL_RE = re.compile(
     r"^https?://(?:www\.)?github\.com/([^/]+/[^/]+)/pull/(\d+)(?:[/?#].*)?$"
 )
@@ -167,19 +166,37 @@ class GitHub:
         return sorted(int(item["number"]) for item in self._issue_list(label))
 
     def ensure_labels(self, labels: LabelSet) -> None:
-        """Create any configured label the repository does not have yet."""
+        """Create missing labels and align existing ones with their style."""
         existing = {
-            _text(item.get("name"))
+            _text(item.get("name")): item
             for item in self._paged_objects(
                 self.client.issues.list_labels_for_repo, "repository labels"
             )
         }
-        for name in dict.fromkeys(labels.model_dump().values()):
-            if name not in existing:
+        names = labels.model_dump()
+        seen: set[str] = set()
+        for key, style in LABEL_STYLES.items():
+            name = names[key]
+            if name in seen:
+                continue
+            seen.add(name)
+            current = existing.get(name)
+            if current is None:
                 self._call(
                     self.client.issues.create_label,
                     name=name,
-                    color=_MISSING_LABEL_COLOR,
+                    color=style.color,
+                    description=style.description,
+                )
+            elif (
+                _text(current.get("color")).lower() != style.color
+                or _text(current.get("description")) != style.description
+            ):
+                self._call(
+                    self.client.issues.update_label,
+                    name=name,
+                    color=style.color,
+                    description=style.description,
                 )
 
     def claim(self, number: int, labels: LabelSet) -> None:
