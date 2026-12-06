@@ -325,7 +325,8 @@ Claiming removes `agent:ready`, `agent:needs-input`, and `agent:failed`, and
 adds `agent:in-progress`. A successful run ends on `agent:review`; the failure
 and needs-input paths remove the in-progress label. Missing labels are created
 with these colors and descriptions on the first mutating run; labels that
-already exist are updated to match.
+already exist are updated to match. Styles are keyed by the label names above,
+so a renamed label is created in the default gray and is not restyled later.
 
 When brainstorming or the builder check after design finds a question with no
 clear best candidate, super-bee posts a comment ending in

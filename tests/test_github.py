@@ -2,13 +2,12 @@ import os
 import shutil
 import subprocess
 from types import SimpleNamespace
-from typing import get_args
 
 import pytest
 from fastcore.foundation import L
 
 import super_bee.github as github_module
-from super_bee.config import LABEL_STYLES, LabelKey, LabelSet
+from super_bee.config import LABEL_STYLES, LabelSet
 from super_bee.errors import SuperBeeError
 from super_bee.github import (
     DECISIONS_MARKER,
@@ -412,55 +411,22 @@ def test_list_in_progress_returns_sorted_numbers_and_drops_pull_requests():
 # --- labels ----------------------------------------------------------------
 
 
+def _label_payload(name, style):
+    return {"name": name, "color": style.color, "description": style.description}
+
+
 def test_ensure_labels_creates_missing_labels_with_their_style():
     api = FakeGhApi()
-    api.label_pages = [
-        [
-            {
-                "name": "agent:ready",
-                "color": "0e8a16",
-                "description": "Queued for super-bee repository mode.",
-            }
-        ]
-    ]
+    labels = LabelSet()
+    existing_name = labels.ready
+    api.label_pages = [[_label_payload(existing_name, LABEL_STYLES[existing_name])]]
 
-    _github(api).ensure_labels(LabelSet())
+    _github(api).ensure_labels(labels)
 
     assert api.created_labels == [
-        {
-            "name": "agent:in-progress",
-            "color": "fbca04",
-            "description": (
-                "Claimed by a super-bee run and assigned to the authenticated account."
-            ),
-        },
-        {
-            "name": "agent:needs-input",
-            "color": "d93f0b",
-            "description": (
-                "Paused by super-bee until a human answers the open question."
-            ),
-        },
-        {
-            "name": "agent:review",
-            "color": "1d76db",
-            "description": (
-                "super-bee opened a pull request and is waiting for human review."
-            ),
-        },
-        {
-            "name": "agent:failed",
-            "color": "b60205",
-            "description": "A super-bee run failed and needs attention.",
-        },
-        {
-            "name": "agent:generated",
-            "color": "5319e7",
-            "description": (
-                "Applied to pull requests created by super-bee; "
-                "excluded from style examples."
-            ),
-        },
+        _label_payload(name, LABEL_STYLES[name])
+        for name in labels.model_dump().values()
+        if name != existing_name
     ]
     assert api.updated_labels == []
 
@@ -469,14 +435,7 @@ def test_ensure_labels_creates_and_updates_nothing_when_all_match():
     api = FakeGhApi()
     labels = LabelSet()
     api.label_pages = [
-        [
-            {
-                "name": getattr(labels, key),
-                "color": style.color,
-                "description": style.description,
-            }
-            for key, style in LABEL_STYLES.items()
-        ]
+        [_label_payload(name, style) for name, style in LABEL_STYLES.items()]
     ]
 
     _github(api).ensure_labels(labels)
@@ -490,8 +449,8 @@ def test_ensure_labels_updates_labels_with_stale_metadata():
     labels = LabelSet()
     api.label_pages = [
         [
-            {"name": getattr(labels, key), "color": "ededed", "description": None}
-            for key in LABEL_STYLES
+            {"name": name, "color": "ededed", "description": None}
+            for name in LABEL_STYLES
         ]
     ]
 
@@ -499,40 +458,49 @@ def test_ensure_labels_updates_labels_with_stale_metadata():
 
     assert api.created_labels == []
     assert api.updated_labels == [
-        {
-            "name": getattr(labels, key),
-            "color": style.color,
-            "description": style.description,
-        }
-        for key, style in LABEL_STYLES.items()
+        _label_payload(name, style) for name, style in LABEL_STYLES.items()
     ]
 
 
 def test_ensure_labels_updates_only_labels_that_differ():
     api = FakeGhApi()
     labels = LabelSet()
+    stale = labels.review
     api.label_pages = [
         [
             {
-                "name": getattr(labels, key),
+                "name": name,
                 "color": style.color,
-                "description": "" if key == "review" else style.description,
+                "description": "" if name == stale else style.description,
             }
-            for key, style in LABEL_STYLES.items()
+            for name, style in LABEL_STYLES.items()
         ]
     ]
 
     _github(api).ensure_labels(labels)
 
-    assert api.updated_labels == [
-        {
-            "name": "agent:review",
-            "color": "1d76db",
-            "description": (
-                "super-bee opened a pull request and is waiting for human review."
-            ),
-        }
+    assert api.updated_labels == [_label_payload(stale, LABEL_STYLES[stale])]
+
+
+def test_ensure_labels_updates_a_label_when_only_its_color_differs():
+    api = FakeGhApi()
+    labels = LabelSet()
+    stale = labels.review
+    api.label_pages = [
+        [
+            {
+                "name": name,
+                "color": "000000" if name == stale else style.color,
+                "description": style.description,
+            }
+            for name, style in LABEL_STYLES.items()
+        ]
     ]
+
+    _github(api).ensure_labels(labels)
+
+    assert api.created_labels == []
+    assert api.updated_labels == [_label_payload(stale, LABEL_STYLES[stale])]
 
 
 def test_ensure_labels_deduplicates_repeated_label_values():
@@ -548,17 +516,19 @@ def test_ensure_labels_deduplicates_repeated_label_values():
 
     _github(api).ensure_labels(labels)
 
-    assert api.created_labels == [
-        {
-            "name": "agent:todo",
-            "color": "0e8a16",
-            "description": "Queued for super-bee repository mode.",
-        }
+    assert [label["name"] for label in api.created_labels] == ["agent:todo"]
+
+
+def test_ensure_labels_leaves_a_renamed_label_unstyled():
+    api = FakeGhApi()
+    labels = LabelSet(ready="agent:todo")
+    api.label_pages = [
+        [{"name": "agent:todo", "color": "123456", "description": "custom"}]
     ]
 
+    _github(api).ensure_labels(labels)
 
-def test_every_label_key_has_a_style():
-    assert set(LABEL_STYLES) == set(get_args(LabelKey))
+    assert api.updated_labels == []
 
 
 # --- label transitions -----------------------------------------------------

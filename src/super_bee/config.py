@@ -154,32 +154,34 @@ class LabelStyle(BaseModel):
     description: LabelDescription
 
 
-LABEL_STYLES: dict[LabelKey, LabelStyle] = {
-    "ready": LabelStyle(
+# Styles are keyed by label name, not by the role that points at it: a renamed
+# label must not silently inherit the style of whichever role uses it.
+LABEL_STYLES: dict[str, LabelStyle] = {
+    "agent:ready": LabelStyle(
         color="0e8a16",
         description="Queued for super-bee repository mode.",
     ),
-    "in_progress": LabelStyle(
+    "agent:in-progress": LabelStyle(
         color="fbca04",
         description=(
             "Claimed by a super-bee run and assigned to the authenticated account."
         ),
     ),
-    "needs_input": LabelStyle(
+    "agent:needs-input": LabelStyle(
         color="d93f0b",
         description="Paused by super-bee until a human answers the open question.",
     ),
-    "review": LabelStyle(
+    "agent:review": LabelStyle(
         color="1d76db",
         description=(
             "super-bee opened a pull request and is waiting for human review."
         ),
     ),
-    "failed": LabelStyle(
+    "agent:failed": LabelStyle(
         color="b60205",
         description="A super-bee run failed and needs attention.",
     ),
-    "generated": LabelStyle(
+    "agent:generated": LabelStyle(
         color="5319e7",
         description=(
             "Applied to pull requests created by super-bee; "
@@ -187,6 +189,8 @@ LABEL_STYLES: dict[LabelKey, LabelStyle] = {
         ),
     ),
 }
+
+FALLBACK_LABEL_STYLE = LabelStyle(color="ededed", description="")
 
 
 class _AgentEntry(BaseModel):
