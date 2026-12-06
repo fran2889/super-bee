@@ -37,7 +37,7 @@ test: ## Run the test suite
 	$(PYTHON_EXE) -m pytest
 
 coverage: ## Run tests with a coverage report
-	$(PYTHON) -m pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
+	$(PYTHON_EXE) -m pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
 
 build: ## Build the sdist and wheel
 	rm -rf build dist
