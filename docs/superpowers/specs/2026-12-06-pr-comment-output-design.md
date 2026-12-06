@@ -193,8 +193,6 @@ With five or more, one `<details>` per decision, with the choice in the summary:
 <details>
 <summary><strong>Disabled-marker reads</strong>: parse and compare, never write</summary>
 
-&nbsp;
-
 ...context...
 
 **Decision:** ...

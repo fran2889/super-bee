@@ -269,16 +269,6 @@ def test_five_decisions_collapse(fakes, state):
     assert "\n---\n" not in decisions
 
 
-def test_collapsed_decision_separates_summary_from_content(fakes, state):
-    register_worktree(fakes, state)
-    state["decisions"] = [_decision(f"Decision {index}") for index in range(5)]
-
-    publish_issue(fakes.services, state)
-
-    decisions = fakes.github.pr_comments[-1]
-    assert decisions.count("</summary>\n\n&nbsp;\n\n") == 5
-
-
 def test_collapsed_decision_escapes_summary_html(fakes, state):
     register_worktree(fakes, state)
     state["decisions"] = [

@@ -237,8 +237,6 @@ def _collapsed_decision(decision: Decision) -> str:
             "<details>",
             f"<summary><strong>{topic}</strong>: {chosen}</summary>",
             "",
-            "&nbsp;",
-            "",
             _decision_body(decision),
             "",
             "</details>",
