@@ -107,6 +107,7 @@ def test_cross_skill_references_resolve():
 
 def test_relative_markdown_links_resolve():
     missing = []
+    root = SKILLS.resolve()
     for path in SKILLS.rglob("*.md"):
         if path.relative_to(SKILLS).as_posix() == ILLUSTRATIVE:
             continue
@@ -114,7 +115,12 @@ def test_relative_markdown_links_resolve():
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue
             target = target.split("#", 1)[0]
-            if not (path.parent / target).exists():
+            resolved = (path.parent / target).resolve()
+            # A link that leaves the mounted tree is broken even when the
+            # target happens to exist in the surrounding checkout.
+            if not resolved.is_relative_to(root):
+                missing.append(f"{path}: {target} escapes the skill tree")
+            elif not resolved.exists():
                 missing.append(f"{path}: {target}")
     assert missing == []
 
