@@ -157,7 +157,9 @@ context: str = Field(
 The default keeps old checkpoints valid. `settled_decision()` copies the
 question's `context` into it, and the brainstorm prompt asks for one or two
 sentences of situation. `chosen` and `rationale` stay separate under the hood;
-the merge into one "Decision" paragraph is presentation only.
+the merge into one "Decision" paragraph is presentation only. A settled
+decision stores the same sentence as both `context` and `rationale`, so the
+comment renders it once and omits the duplicate context paragraph.
 
 With four or fewer decisions, a section per decision separated by rules:
 
