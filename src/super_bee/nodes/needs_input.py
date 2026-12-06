@@ -88,7 +88,7 @@ def _comment(services: Services, state: GraphState) -> str:
     lines += ["", "<details>", "<summary>Decisions already made</summary>", ""]
     if decisions:
         lines += [
-            f"- **{decision.topic}**: {decision.chosen} — {decision.rationale}"
+            f"- **{decision.topic}**: {decision.chosen}. {decision.rationale}"
             for decision in decisions
         ]
     else:
@@ -96,7 +96,7 @@ def _comment(services: Services, state: GraphState) -> str:
     if settled:
         lines += ["", "Settled without asking:"]
         lines += [
-            f"- **{question.question}** — {settled_choice(question)}"
+            f"- **{question.question}**: {settled_choice(question)}"
             for question in settled
         ]
     lines += ["", "</details>"]

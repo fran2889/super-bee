@@ -380,6 +380,14 @@ def test_needs_input_posts_comment_without_requeue(fakes, state):
     assert fakes.github.released == [(7, False)]
 
 
+def test_needs_input_comment_has_no_em_dash(fakes, state):
+    request_input(fakes.services, state)
+
+    body = fakes.github.issue_comments[-1].body
+    assert "—" not in body
+    assert "**Database**: Postgres. The queue store already runs Postgres." in body
+
+
 def test_existing_pr_is_reused_not_recreated(fakes, state):
     fakes.github.pr_url = "https://github.com/acme/widgets/pull/9"
     out = publish_issue(fakes.services, state)
