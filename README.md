@@ -46,11 +46,31 @@ startup without overriding variables already exported in the process.
 The console script is `uv run super-bee` (after `uv sync`) or `super-bee` when
 the package is installed.
 
-The vendored `skills/` directory ships inside the wheel and is resolved from the
-installed package, so `uv tool install super-bee` and `pip install super-bee`
-work without a checkout. `langgraph.json` is provided for tools that understand
-the format, but `langgraph dev` requires installing `langgraph-cli` yourself;
-it is not a super-bee dependency or part of the normal workflow.
+The vendored skill tree at `src/super_bee/skills/` ships inside the wheel. It is
+pinned to `22f0b463e7a5e579904dd6211a520321035526f7` and verified by a manifest,
+so `uv tool install super-bee` and `pip install super-bee` work without a
+checkout. `langgraph.json` is provided for tools that understand the format, but
+`langgraph dev` requires installing `langgraph-cli` yourself; it is not a
+super-bee dependency or part of the normal workflow.
+
+### Vendored superpowers skills
+
+`src/super_bee/skills/` is a verbatim copy of the `skills/` tree from
+[obra/superpowers](https://github.com/obra/superpowers) at commit
+`22f0b463e7a5e579904dd6211a520321035526f7`. It is MIT licensed; see
+`src/super_bee/skills/LICENSE` and `src/super_bee/skills/SOURCE.md`. The files
+ship inside the wheel and are mounted read-only at `/skills/`.
+
+To update the pin:
+
+```bash
+uv run python scripts/sync_skills.py --ref <40-character-commit-sha>
+```
+
+Review the diff, update the pin in this README, run `make check` and `make
+smoke`, and commit the tree, `MANIFEST.json`, `SOURCE.md`, and the README
+together. Do not edit the vendored files by hand; super-bee's deviations live
+in `prompts.py`.
 
 ## Troubleshooting
 
@@ -63,8 +83,10 @@ it is not a super-bee dependency or part of the normal workflow.
   `$XDG_DATA_HOME/super-bee/locks` is safe to leave in place.
 - **Config rejected** — unknown keys are errors. Compare the file with
   `.super-bee.example.yml` and the precedence rules below.
-- **`skills` not found** — reinstall from a current wheel or run from a checkout;
-  the wheel includes `skills/`.
+- **Skills look wrong or a skill is missing** — the installed wheel is
+  incomplete or corrupt. Reinstall from a current wheel or run from a checkout.
+  Startup reports `invalid MANIFEST.json`, `hash mismatch`, or `missing files`
+  when the vendored tree does not match its manifest.
 
 ## Configure
 
@@ -448,6 +470,8 @@ are graded by their effect on a reasonable user.
 
 **Deviations from superpowers:**
 
+- Vendored skill files are byte-identical to the pinned upstream commit; every
+  deviation below is applied by `prompts.py`, not by editing the skill files.
 - `brainstorming` normally gates implementation on human approval of the design.
   super-bee defers that approval to pull-request review, so the reviewer approves
   the design, plan, and code together.
@@ -514,6 +538,7 @@ the protected `pypi` environment; see
 
 ## Licence
 
-GPL-3.0-only. See [LICENSE](LICENSE). The vendored skills under `skills/` are MIT
-licensed; see [skills/LICENSE](skills/LICENSE) and
-[skills/SOURCE.md](skills/SOURCE.md).
+GPL-3.0-only. See [LICENSE](LICENSE). The vendored skills under
+`src/super_bee/skills/` are MIT licensed; see
+[src/super_bee/skills/LICENSE](src/super_bee/skills/LICENSE) and
+[src/super_bee/skills/SOURCE.md](src/super_bee/skills/SOURCE.md).

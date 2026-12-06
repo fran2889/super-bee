@@ -899,6 +899,48 @@ def test_cleanup_remaining_removes_an_unpublished_sidecar(tmp_path, monkeypatch)
 # --- service construction ----------------------------------------------------------
 
 
+def test_build_services_verifies_skills_before_checkout(monkeypatch, tmp_path):
+    from super_bee.skills import SkillIntegrityError
+
+    issue = IssueSpec(
+        repo=RepoSpec(
+            owner="acme",
+            name="widgets",
+            slug=REPO,
+            clone_url=f"https://github.com/{REPO}.git",
+        ),
+        number=7,
+        url=ISSUE_URL,
+    )
+    config = ResolvedConfig(model="test:model", review_model="test:model")
+    verify = VerifyCommand("pytest -q", ("pytest", "-q"), "config")
+
+    # A real damaged tree: the path has no manifest.
+    monkeypatch.setattr(cli, "skills_dir", lambda: tmp_path / "skills")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("checkout prepared before skills verification")
+
+    monkeypatch.setattr(cli, "prepare_checkout", forbidden)
+
+    with pytest.raises(SkillIntegrityError, match="MANIFEST.json"):
+        cli.build_services(issue, config, verify)
+
+
+def test_run_verifies_skills_before_resolution(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "skills_dir", lambda: tmp_path / "skills")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("resolution started before skills verification")
+
+    monkeypatch.setattr(cli, "_resolve", forbidden)
+
+    rc = cli.run([ISSUE_URL])
+
+    assert rc == 1
+    assert "MANIFEST.json" in capsys.readouterr().err
+
+
 def test_build_services_builds_a_fresh_git_per_issue(tmp_path):
     repo_spec = RepoSpec(
         owner="acme",
@@ -1034,7 +1076,9 @@ def test_jvm_marker_survives_a_non_jvm_verify_command(monkeypatch, tmp_path):
 
 
 def test_skills_dir_contains_the_vendored_skills():
-    skills = cli._skills_dir()
+    from super_bee.skills import skills_dir
+
+    skills = skills_dir()
 
     assert (skills / "SOURCE.md").is_file()
     assert (skills / "brainstorming" / "SKILL.md").is_file()

@@ -1,8 +1,9 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 # uv resolves a bare --python name itself and may pick its own managed Python,
-# so resolve the path and keep the smoke on the build interpreter.
-PYTHON_EXE = $(shell $(PYTHON) -c 'import sys; print(sys.executable)')
+# so resolve the absolute path: a bare `python3` from PATH makes
+# `sys.executable` relative, which breaks tests that run it from another cwd.
+PYTHON_EXE = $(shell $(PYTHON) -c 'import os, sys; print(os.path.abspath(sys.executable))')
 ACTIONLINT ?= actionlint
 LYCHEE ?= lychee
 ZIZMOR ?= zizmor
@@ -33,10 +34,10 @@ lint-fix: ## Lint and apply safe fixes
 	$(PYTHON) -m ruff check --fix $(SOURCES)
 
 test: ## Run the test suite
-	$(PYTHON) -m pytest
+	$(PYTHON_EXE) -m pytest
 
 coverage: ## Run tests with a coverage report
-	$(PYTHON) -m pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
+	$(PYTHON_EXE) -m pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
 
 build: ## Build the sdist and wheel
 	rm -rf build dist
@@ -69,7 +70,7 @@ check-repo: workflow-lint workflow-security doc-links ## Run the workflow and li
 smoke: build ## Run the built wheel's console script in a fresh environment
 	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl super-bee --version
 	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl super-bee --help
-	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl python -c "from importlib.resources import files; p = files('super_bee') / 'skills' / 'SOURCE.md'; raise SystemExit(0 if p.is_file() else p)"
+	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl python scripts/check_wheel_skills.py
 
 clean: ## Remove build artifacts and caches
 	rm -rf build dist .pytest_cache .ruff_cache htmlcov .coverage coverage.xml

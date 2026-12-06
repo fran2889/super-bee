@@ -67,12 +67,6 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/super_bee"]
 
-# The vendored skills are part of the runtime: the agent mounts them into the
-# worktree. They live at the repository root for a checkout, so map them into
-# the package when building the wheel.
-[tool.hatch.build.targets.wheel.force-include]
-"skills" = "super_bee/skills"
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["-p", "no:langsmith_plugin", "-ra", "--strict-config", "--strict-markers"]
@@ -82,6 +76,7 @@ filterwarnings = ["error"]
 [tool.ruff]
 line-length = 88
 target-version = "py312"
+extend-exclude = ["src/super_bee/skills"]
 
 [tool.ruff.format]
 docstring-code-format = true

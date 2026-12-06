@@ -18,7 +18,6 @@ import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +53,7 @@ from super_bee.recovery import (
     sidecar_is_published,
 )
 from super_bee.services import Services
+from super_bee.skills import skills_dir, verify_manifest
 from super_bee.state import initial_state
 from super_bee.targets import IssueSpec, RepoSpec, Target, parse_target
 from super_bee.tools import CommandPolicy
@@ -127,6 +127,15 @@ def run(argv: Sequence[str] | None = None) -> int:
         return 2
     repo = target.repo if isinstance(target, IssueSpec) else target
 
+    # Fail once, before any lock, checkout, or GitHub write, when the installed
+    # skill tree is incomplete or corrupt. Queue mode must not turn one broken
+    # installation into a failure per issue.
+    try:
+        verify_manifest(skills_dir())
+    except SuperBeeError as exc:
+        _report(exc)
+        return 1
+
     if args.dry_run:
         try:
             resolution = _resolve(args, target)
@@ -189,6 +198,8 @@ def build_services(
     command_runner = runner or SubprocessRunner()
     root = data_root or _data_root()
     workspaces = root / "workspaces"
+    skills = skills_dir()
+    verify_manifest(skills)
 
     if repo_dir is None:
         checkout = prepare_checkout(
@@ -208,7 +219,7 @@ def build_services(
         git=Git(Path(repo_dir), command_runner),
         agents=DeepAgentBackend(
             config,
-            skills_dir=_skills_dir(),
+            skills_dir=skills,
             runner=command_runner,
             session_id=session_id,
         ),
@@ -737,13 +748,6 @@ def _data_root() -> Path:
     base = os.environ.get("XDG_DATA_HOME")
     root = Path(base).expanduser() if base else Path.home() / ".local" / "share"
     return root / _SUPER_BEE_DIR
-
-
-def _skills_dir() -> Path:
-    packaged = files("super_bee").joinpath("skills")
-    if packaged.is_dir():
-        return Path(packaged)
-    return Path(__file__).resolve().parents[2] / "skills"
 
 
 def _report(exc: BaseException) -> None:

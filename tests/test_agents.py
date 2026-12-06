@@ -1,6 +1,5 @@
 import re
 import shutil
-from pathlib import Path
 
 import pytest
 from deepagents.middleware.filesystem import FilesystemMiddleware
@@ -239,7 +238,10 @@ def test_design_rejects_a_path_outside_the_worktree(monkeypatch, tmp_path):
 def test_skills_are_read_only_for_every_agent_phase(monkeypatch, tmp_path):
     seen = {}
     skills_dir = tmp_path / "skills"
-    shutil.copytree(Path("skills"), skills_dir)
+    from super_bee.skills import skills_dir as packaged_skills_dir
+
+    source_skills = packaged_skills_dir()
+    shutil.copytree(source_skills, skills_dir)
     skill_file = skills_dir / "brainstorming" / "SKILL.md"
     original = skill_file.read_text()
 
