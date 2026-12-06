@@ -291,7 +291,7 @@ def test_minor_review_findings_still_publish(fakes):
     result = run_graph(fakes)
 
     assert result["outcome"] == "pr"
-    comment = fakes.github.pr_comments[-1]
+    comment = fakes.github.pr_comments[1]
     assert "## Non-blocking findings" in comment
     assert "Style nit" in comment
     assert fakes.github.failed == []
