@@ -1099,11 +1099,11 @@ def test_publish_omits_empty_task_and_deferral_sections(fakes, state):
 
     publish_issue(fakes.services, state)
 
-    comment = fakes.github.pr_comments[-1]
-    assert "## Task verification" not in comment
-    assert "## Deferred minors" not in comment
-    assert "## Reviewer declined to judge" not in comment
-    assert "## Unfinished work" not in comment
+    body = "\n".join(fakes.github.pr_comments)
+    assert "## Task verification" not in body
+    assert "## Deferred minors" not in body
+    assert "## Reviewer declined to judge" not in body
+    assert "## Unfinished work" not in body
 
 
 def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
