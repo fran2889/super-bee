@@ -226,11 +226,11 @@ def _decisions_comment(state: GraphState) -> str | None:
 
 
 def _open_decision(decision: Decision) -> str:
-    return f"### {decision.topic}\n\n{_decision_body(decision)}"
+    return f"### {_single_line(decision.topic)}\n\n{_decision_body(decision)}"
 
 
 def _collapsed_decision(decision: Decision) -> str:
-    topic = html.escape(decision.topic, quote=False)
+    topic = html.escape(_single_line(decision.topic), quote=False)
     chosen = html.escape(_single_line(decision.chosen), quote=False)
     return "\n".join(
         [

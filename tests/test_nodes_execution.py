@@ -303,6 +303,29 @@ def test_collapsed_decision_escapes_summary_html(fakes, state):
     assert "x &amp; y" in decisions
 
 
+def test_open_decision_topic_stays_on_one_line(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [_decision("First line\nSecond line")]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert "### First line Second line" in decisions
+
+
+def test_collapsed_decision_topic_stays_on_one_line(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [
+        _decision("First line\nSecond line"),
+        *[_decision(f"Decision {index}") for index in range(4)],
+    ]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert "<summary><strong>First line Second line</strong>" in decisions
+
+
 def test_publish_marks_partial_when_one_comment_fails(fakes, state):
     register_worktree(fakes, state)
     fakes.github.fail_pr_markers = {REVIEW_MARKER}
