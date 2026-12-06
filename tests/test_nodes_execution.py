@@ -1129,6 +1129,32 @@ def test_publish_omits_empty_task_and_deferral_sections(fakes, state):
     assert "## Unfinished work" not in body
 
 
+def test_publish_skips_the_decisions_comment_when_there_are_none(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = []
+
+    publish_issue(fakes.services, state)
+
+    assert len(fakes.github.pr_comments) == 2
+    assert all(
+        "Decisions made without user input" not in comment
+        for comment in fakes.github.pr_comments
+    )
+    assert all(DECISIONS_MARKER not in comment for comment in fakes.github.pr_comments)
+
+
+def test_publish_skips_the_review_comment_when_there_is_no_review(fakes, state):
+    register_worktree(fakes, state)
+    state.pop("review")
+    state.pop("implementation_report")
+
+    publish_issue(fakes.services, state)
+
+    assert len(fakes.github.pr_comments) == 2
+    assert all(REVIEW_MARKER not in comment for comment in fakes.github.pr_comments)
+    assert all("## Review" not in comment for comment in fakes.github.pr_comments)
+
+
 def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
     state["decisions"] = [
         {
