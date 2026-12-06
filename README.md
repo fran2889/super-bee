@@ -312,19 +312,21 @@ or creates worktrees.
 
 ## Labels and the needs-input loop
 
-| Label | Meaning |
-| --- | --- |
-| `agent:ready` | Queued for repository mode. |
-| `agent:in-progress` | Claimed by a run; the issue is assigned to the authenticated account. |
-| `agent:needs-input` | Paused on a genuine question. Removed from the ready queue. |
-| `agent:review` | A pull request is open and waiting for human review. |
-| `agent:failed` | The run failed and needs attention. |
-| `agent:generated` | Applied to pull requests super-bee creates; excluded from style examples. |
+| Label | Color | Description |
+| --- | --- | --- |
+| `agent:ready` | `#0E8A16` | Queued for super-bee repository mode. |
+| `agent:in-progress` | `#FBCA04` | Claimed by a super-bee run and assigned to the authenticated account. |
+| `agent:needs-input` | `#D93F0B` | Paused by super-bee until a human answers the open question. |
+| `agent:review` | `#1D76DB` | super-bee opened a pull request and is waiting for human review. |
+| `agent:failed` | `#B60205` | A super-bee run failed and needs attention. |
+| `agent:generated` | `#5319E7` | Applied to pull requests created by super-bee; excluded from style examples. |
 
 Claiming removes `agent:ready`, `agent:needs-input`, and `agent:failed`, and
 adds `agent:in-progress`. A successful run ends on `agent:review`; the failure
 and needs-input paths remove the in-progress label. Missing labels are created
-with `gh label create` on the first mutating run.
+with these colors and descriptions on the first mutating run; labels that
+already exist are updated to match. Styles are keyed by the label names above,
+so a renamed label is created in the default gray and is not restyled later.
 
 When brainstorming or the builder check after design finds a question with no
 clear best candidate, super-bee posts a comment ending in

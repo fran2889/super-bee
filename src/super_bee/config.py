@@ -40,6 +40,8 @@ from super_bee.verify import FAMILY_COMMANDS, Family
 
 PROFILE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _LABEL_MAX_LENGTH = 50
+_LABEL_DESCRIPTION_MAX_LENGTH = 100
+_LABEL_COLOR_PATTERN = re.compile(r"^[0-9a-f]{6}$")
 
 DEFAULT_ALLOWED_COMMANDS = (
     "uv run",
@@ -79,6 +81,23 @@ def _validate_label(value: str) -> str:
     return value
 
 
+def _validate_label_color(value: str) -> str:
+    if _LABEL_COLOR_PATTERN.fullmatch(value) is None:
+        raise ValueError("label color must be six hexadecimal characters without '#'")
+    return value
+
+
+def _validate_label_description(value: str) -> str:
+    if len(value) > _LABEL_DESCRIPTION_MAX_LENGTH:
+        raise ValueError(
+            "label description must be at most "
+            f"{_LABEL_DESCRIPTION_MAX_LENGTH} characters"
+        )
+    if "\n" in value or "\r" in value:
+        raise ValueError("label description must be a single line")
+    return value
+
+
 def _validate_command_prefix(value: str) -> str:
     if not value.strip():
         raise ValueError("command prefix must not be empty")
@@ -102,6 +121,8 @@ def _validate_profile_name(value: str) -> str:
 
 
 LabelName = Annotated[str, AfterValidator(_validate_label)]
+LabelColor = Annotated[str, AfterValidator(_validate_label_color)]
+LabelDescription = Annotated[str, AfterValidator(_validate_label_description)]
 CommandPrefix = Annotated[str, AfterValidator(_validate_command_prefix)]
 NonEmptyString = Annotated[str, AfterValidator(_validate_non_empty)]
 ProfileName = Annotated[str, AfterValidator(_validate_profile_name)]
@@ -122,6 +143,54 @@ class LabelSet(BaseModel):
     def merged_with(self, overrides: dict[str, str]) -> LabelSet:
         """Return a new label set with the given per-key overrides applied."""
         return LabelSet.model_validate({**self.model_dump(), **overrides})
+
+
+class LabelStyle(BaseModel):
+    """The color and description super-bee gives a label on GitHub."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    color: LabelColor
+    description: LabelDescription
+
+
+# Styles are keyed by label name, not by the role that points at it: a renamed
+# label must not silently inherit the style of whichever role uses it.
+LABEL_STYLES: dict[str, LabelStyle] = {
+    "agent:ready": LabelStyle(
+        color="0e8a16",
+        description="Queued for super-bee repository mode.",
+    ),
+    "agent:in-progress": LabelStyle(
+        color="fbca04",
+        description=(
+            "Claimed by a super-bee run and assigned to the authenticated account."
+        ),
+    ),
+    "agent:needs-input": LabelStyle(
+        color="d93f0b",
+        description="Paused by super-bee until a human answers the open question.",
+    ),
+    "agent:review": LabelStyle(
+        color="1d76db",
+        description=(
+            "super-bee opened a pull request and is waiting for human review."
+        ),
+    ),
+    "agent:failed": LabelStyle(
+        color="b60205",
+        description="A super-bee run failed and needs attention.",
+    ),
+    "agent:generated": LabelStyle(
+        color="5319e7",
+        description=(
+            "Applied to pull requests created by super-bee; "
+            "excluded from style examples."
+        ),
+    ),
+}
+
+FALLBACK_LABEL_STYLE = LabelStyle(color="ededed", description="")
 
 
 class _AgentEntry(BaseModel):

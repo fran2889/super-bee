@@ -7,7 +7,7 @@ import pytest
 from fastcore.foundation import L
 
 import super_bee.github as github_module
-from super_bee.config import LabelSet
+from super_bee.config import LABEL_STYLES, LabelSet
 from super_bee.errors import SuperBeeError
 from super_bee.github import (
     DECISIONS_MARKER,
@@ -87,6 +87,7 @@ class FakeGhApi:
         self.created_comments = []
         self.updated_comments = []
         self.created_labels = []
+        self.updated_labels = []
         self.set_label_calls = []
         self.added_labels = []
         self.assigned = []
@@ -100,6 +101,7 @@ class FakeGhApi:
             list_labels_for_repo=FakeEndpoint("issues.list_labels_for_repo", self),
             list_labels_on_issue=FakeEndpoint("issues.list_labels_on_issue", self),
             create_label=FakeEndpoint("issues.create_label", self),
+            update_label=FakeEndpoint("issues.update_label", self),
             set_labels=FakeEndpoint("issues.set_labels", self),
             add_labels=FakeEndpoint("issues.add_labels", self),
             add_assignees=FakeEndpoint("issues.add_assignees", self),
@@ -128,8 +130,20 @@ class FakeGhApi:
         if name == "issues.list_labels_on_issue":
             return self.issue_labels if page == 1 else []
         if name == "issues.create_label":
-            label = {"name": kwargs["name"], "color": kwargs.get("color")}
+            label = {
+                "name": kwargs["name"],
+                "color": kwargs.get("color"),
+                "description": kwargs.get("description"),
+            }
             self.created_labels.append(label)
+            return label
+        if name == "issues.update_label":
+            label = {
+                "name": kwargs["name"],
+                "color": kwargs.get("color"),
+                "description": kwargs.get("description"),
+            }
+            self.updated_labels.append(label)
             return label
         if name == "issues.set_labels":
             labels = list(kwargs["labels"])
@@ -397,38 +411,96 @@ def test_list_in_progress_returns_sorted_numbers_and_drops_pull_requests():
 # --- labels ----------------------------------------------------------------
 
 
-def test_ensure_labels_creates_only_missing_labels():
+def _label_payload(name, style):
+    return {"name": name, "color": style.color, "description": style.description}
+
+
+def test_ensure_labels_creates_missing_labels_with_their_style():
     api = FakeGhApi()
-    api.label_pages = [[{"name": "agent:ready"}]]
+    labels = LabelSet()
+    existing_name = labels.ready
+    api.label_pages = [[_label_payload(existing_name, LABEL_STYLES[existing_name])]]
 
-    _github(api).ensure_labels(LabelSet())
+    _github(api).ensure_labels(labels)
 
-    assert [label["name"] for label in api.created_labels] == [
-        "agent:in-progress",
-        "agent:needs-input",
-        "agent:review",
-        "agent:failed",
-        "agent:generated",
+    assert api.created_labels == [
+        _label_payload(name, LABEL_STYLES[name])
+        for name in labels.model_dump().values()
+        if name != existing_name
     ]
-    assert all(label["color"] == "ededed" for label in api.created_labels)
+    assert api.updated_labels == []
 
 
-def test_ensure_labels_creates_nothing_when_all_exist():
+def test_ensure_labels_creates_and_updates_nothing_when_all_match():
     api = FakeGhApi()
+    labels = LabelSet()
+    api.label_pages = [
+        [_label_payload(name, style) for name, style in LABEL_STYLES.items()]
+    ]
+
+    _github(api).ensure_labels(labels)
+
+    assert api.created_labels == []
+    assert api.updated_labels == []
+
+
+def test_ensure_labels_updates_labels_with_stale_metadata():
+    api = FakeGhApi()
+    labels = LabelSet()
     api.label_pages = [
         [
-            {"name": "agent:ready"},
-            {"name": "agent:in-progress"},
-            {"name": "agent:needs-input"},
-            {"name": "agent:review"},
-            {"name": "agent:failed"},
-            {"name": "agent:generated"},
+            {"name": name, "color": "ededed", "description": None}
+            for name in LABEL_STYLES
         ]
     ]
 
-    _github(api).ensure_labels(LabelSet())
+    _github(api).ensure_labels(labels)
 
     assert api.created_labels == []
+    assert api.updated_labels == [
+        _label_payload(name, style) for name, style in LABEL_STYLES.items()
+    ]
+
+
+def test_ensure_labels_updates_only_labels_that_differ():
+    api = FakeGhApi()
+    labels = LabelSet()
+    stale = labels.review
+    api.label_pages = [
+        [
+            {
+                "name": name,
+                "color": style.color,
+                "description": "" if name == stale else style.description,
+            }
+            for name, style in LABEL_STYLES.items()
+        ]
+    ]
+
+    _github(api).ensure_labels(labels)
+
+    assert api.updated_labels == [_label_payload(stale, LABEL_STYLES[stale])]
+
+
+def test_ensure_labels_updates_a_label_when_only_its_color_differs():
+    api = FakeGhApi()
+    labels = LabelSet()
+    stale = labels.review
+    api.label_pages = [
+        [
+            {
+                "name": name,
+                "color": "000000" if name == stale else style.color,
+                "description": style.description,
+            }
+            for name, style in LABEL_STYLES.items()
+        ]
+    ]
+
+    _github(api).ensure_labels(labels)
+
+    assert api.created_labels == []
+    assert api.updated_labels == [_label_payload(stale, LABEL_STYLES[stale])]
 
 
 def test_ensure_labels_deduplicates_repeated_label_values():
@@ -445,6 +517,18 @@ def test_ensure_labels_deduplicates_repeated_label_values():
     _github(api).ensure_labels(labels)
 
     assert [label["name"] for label in api.created_labels] == ["agent:todo"]
+
+
+def test_ensure_labels_leaves_a_renamed_label_unstyled():
+    api = FakeGhApi()
+    labels = LabelSet(ready="agent:todo")
+    api.label_pages = [
+        [{"name": "agent:todo", "color": "123456", "description": "custom"}]
+    ]
+
+    _github(api).ensure_labels(labels)
+
+    assert api.updated_labels == []
 
 
 # --- label transitions -----------------------------------------------------
