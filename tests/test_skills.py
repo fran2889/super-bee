@@ -73,6 +73,10 @@ def test_source_records_pin_and_command():
     assert f"scripts/sync_skills.py --ref {PIN}" in source
 
 
+def test_readme_records_the_manifest_pin():
+    assert load_manifest().ref in (ROOT / "README.md").read_text()
+
+
 def test_skills_have_frontmatter():
     for name in EXPECTED:
         text = (SKILLS / name / "SKILL.md").read_text()

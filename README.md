@@ -67,9 +67,10 @@ To update the pin:
 uv run python scripts/sync_skills.py --ref <40-character-commit-sha>
 ```
 
-Review the diff, run `make check` and `make smoke`, and commit the tree,
-`MANIFEST.json`, and `SOURCE.md` together. Do not edit the vendored files by
-hand; super-bee's deviations live in `prompts.py`.
+Review the diff, update the pin in this README, run `make check` and `make
+smoke`, and commit the tree, `MANIFEST.json`, `SOURCE.md`, and the README
+together. Do not edit the vendored files by hand; super-bee's deviations live
+in `prompts.py`.
 
 ## Troubleshooting
 
