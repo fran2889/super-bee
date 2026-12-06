@@ -51,7 +51,14 @@ MODEL_FIELDS = [
     ),
     (
         Decision,
-        ("topic", "chosen", "rationale", "alternatives", "made_without_user_input"),
+        (
+            "topic",
+            "context",
+            "chosen",
+            "rationale",
+            "alternatives",
+            "made_without_user_input",
+        ),
     ),
     (
         Question,
@@ -73,6 +80,11 @@ def test_decision_defaults_to_user_free():
     decision = Decision(topic="t", chosen="c", rationale="r")
     assert decision.made_without_user_input is True
     assert decision.alternatives == []
+
+
+def test_decision_context_defaults_to_empty():
+    decision = Decision(topic="t", chosen="c", rationale="r")
+    assert decision.context == ""
 
 
 def test_decision_can_record_human_input():
