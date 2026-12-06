@@ -76,7 +76,8 @@ filterwarnings = ["error"]
 [tool.ruff]
 line-length = 88
 target-version = "py312"
-extend-exclude = ["src/super_bee/skills"]
+# Markdown is left to mdformat; Ruff only owns Python.
+extend-exclude = ["src/super_bee/skills", "*.md"]
 
 [tool.ruff.format]
 docstring-code-format = true

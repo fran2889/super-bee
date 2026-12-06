@@ -7,7 +7,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from super_bee.claims import ClaimRecord
-from super_bee.github import PullRequestSummary
+from super_bee.github import (
+    DECISIONS_MARKER,
+    REVIEW_MARKER,
+    VERIFICATION_MARKER,
+    PullRequestSummary,
+)
 from super_bee.gitops import WorktreeRef
 from super_bee.nodes.brainstorm import brainstorm_issue, route_after_brainstorm
 from super_bee.nodes.fail import fail_issue
@@ -121,13 +126,263 @@ def test_publish_posts_evidence_and_keeps_the_record(fakes, state):
     out = publish_issue(fakes.services, state)
 
     assert out["outcome"] == "pr"
-    comment = fakes.github.pr_comments[-1]
-    assert "## Verification" in comment
-    assert "## Review" in comment
-    assert "## Decisions made without user input" in comment
+    assert len(fakes.github.pr_comments) == 3
+    verification, review, decisions = fakes.github.pr_comments
+    assert "## Verification" in verification
+    assert "## Review" in review
+    assert "## Decisions made without user input" in decisions
     record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
     assert record is not None
     assert record.pr_url == fakes.github.pr_url
+
+
+def test_publish_marks_every_comment(fakes, state):
+    register_worktree(fakes, state)
+
+    publish_issue(fakes.services, state)
+
+    verification, review, decisions = fakes.github.pr_comments
+    assert VERIFICATION_MARKER in verification
+    assert REVIEW_MARKER in review
+    assert DECISIONS_MARKER in decisions
+
+
+def test_publish_updates_existing_comments_on_reuse(fakes, state):
+    register_worktree(fakes, state)
+
+    publish_issue(fakes.services, state)
+    first = list(fakes.github.pr_comments)
+    publish_issue(fakes.services, state)
+
+    assert fakes.github.pr_comments == first
+
+
+def test_verification_comment_names_the_command_only(fakes, state):
+    register_worktree(fakes, state)
+
+    publish_issue(fakes.services, state)
+
+    comment = fakes.github.pr_comments[0]
+    assert "✅ `pytest -q` passed" in comment
+    assert "1 passed" not in comment
+    assert "exit code" not in comment
+
+
+def test_review_findings_render_as_separate_items(fakes, state):
+    register_worktree(fakes, state)
+    state["review"] = ReviewResult(
+        verdict="approve",
+        summary="Sound.",
+        findings=[
+            Finding(
+                severity="minor",
+                title="First",
+                file="a.py",
+                line=1,
+                detail="First detail.",
+            ),
+            Finding(
+                severity="minor",
+                title="Second",
+                file="b.py",
+                line=2,
+                detail="Second detail.",
+            ),
+        ],
+    ).model_dump()
+
+    publish_issue(fakes.services, state)
+
+    review = fakes.github.pr_comments[1]
+    assert "First detail.\n\n- **[minor] Second** (`b.py:2`)" in review
+
+
+def test_review_comment_renders_verdict_and_summary_as_sections(fakes, state):
+    register_worktree(fakes, state)
+
+    publish_issue(fakes.services, state)
+
+    review = fakes.github.pr_comments[1]
+    assert "**Verdict:** `approve`" in review
+    assert "### Summary" in review
+    assert "- Verdict:" not in review
+    assert "- Summary:" not in review
+
+
+def test_decisions_comment_renders_open_sections(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [
+        {
+            "topic": "Disabled-marker reads",
+            "context": "The marker doubles as a timestamp.",
+            "chosen": "Parse and compare; never write.",
+            "rationale": "A write makes every lookup mutate storage.",
+            "alternatives": ["Keep the write", "Move cleanup"],
+            "made_without_user_input": True,
+        }
+    ]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert "### Disabled-marker reads" in decisions
+    assert "The marker doubles as a timestamp." in decisions
+    assert (
+        "**Decision:** Parse and compare; never write. "
+        "A write makes every lookup mutate storage."
+    ) in decisions
+    assert "**Alternatives considered:**" in decisions
+    assert "<details>" not in decisions
+
+
+def test_settled_decision_does_not_repeat_its_context(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [
+        {
+            "topic": "Which ORM?",
+            "context": "Either library works.",
+            "chosen": "SQLAlchemy",
+            "rationale": "Either library works.",
+            "alternatives": ["asyncpg"],
+            "made_without_user_input": True,
+        }
+    ]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert decisions.count("Either library works.") == 1
+    assert "**Decision:** SQLAlchemy. Either library works." in decisions
+
+
+def _decision(topic, chosen="Postgres", context="", rationale="Existing store."):
+    return {
+        "topic": topic,
+        "context": context,
+        "chosen": chosen,
+        "rationale": rationale,
+        "alternatives": ["SQLite"],
+        "made_without_user_input": True,
+    }
+
+
+def test_four_decisions_stay_open(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [_decision(f"Decision {index}") for index in range(4)]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert decisions.count("<details>") == 0
+    assert decisions.count("### Decision ") == 4
+
+
+def test_five_decisions_collapse(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [_decision(f"Decision {index}") for index in range(5)]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert decisions.count("<details>") == 5
+    assert "<summary><strong>Decision 0</strong>: Postgres</summary>" in decisions
+    assert "\n---\n" not in decisions
+
+
+def test_collapsed_decision_escapes_summary_html(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [
+        _decision("A < B & C", chosen="x & y"),
+        *[_decision(f"Decision {index}") for index in range(4)],
+    ]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert "A &lt; B &amp; C" in decisions
+    assert "x &amp; y" in decisions
+
+
+def test_open_decision_topic_stays_on_one_line(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [_decision("First line\nSecond line")]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert "### First line Second line" in decisions
+
+
+def test_collapsed_decision_topic_stays_on_one_line(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [
+        _decision("First line\nSecond line"),
+        *[_decision(f"Decision {index}") for index in range(4)],
+    ]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert "<summary><strong>First line Second line</strong>" in decisions
+
+
+def test_publish_marks_partial_when_one_comment_fails(fakes, state):
+    register_worktree(fakes, state)
+    fakes.github.fail_pr_markers = {REVIEW_MARKER}
+
+    out = publish_issue(fakes.services, state)
+
+    assert out["outcome"] == "partial"
+    assert len(fakes.github.pr_comments) == 2
+    assert "## Verification" in fakes.github.pr_comments[0]
+    assert "## Decisions made without user input" in fakes.github.pr_comments[1]
+    assert "evidence comments" in fakes.github.issue_comments[-1].body
+
+
+def test_rendered_comments_have_no_em_dash(fakes, state):
+    register_worktree(fakes, state)
+    state["implementation_report"] = ImplementationReport(
+        tasks=[
+            TaskEvidence(
+                title="Add the table",
+                status="done",
+                commands=[CommandEvidence(command="pytest -q", returncode=0)],
+            )
+        ],
+        deferred_minors=[
+            Finding(severity="minor", title="Rename", detail="Shorter name.")
+        ],
+        unfinished="The migration is not wired into CI.",
+    ).model_dump()
+    state["review"] = ReviewResult(
+        verdict="approve",
+        summary="Sound.",
+        findings=[
+            Finding(
+                severity="minor",
+                title="Style nit",
+                file="app/oauth.py",
+                line=4,
+                detail="Prefer a shorter variable name.",
+            )
+        ],
+        declined_to_judge=["Concurrency is outside the spec."],
+    ).model_dump()
+    state["decisions"] = [
+        {
+            "topic": "Database",
+            "chosen": "Postgres",
+            "rationale": "Existing store.",
+            "alternatives": ["SQLite"],
+            "made_without_user_input": True,
+            "context": "The queue needs durability.",
+        }
+    ]
+
+    publish_issue(fakes.services, state)
+
+    for comment in fakes.github.pr_comments:
+        assert "—" not in comment
 
 
 def test_publish_records_the_kept_worktree(fakes, state):
@@ -222,6 +477,14 @@ def test_needs_input_posts_comment_without_requeue(fakes, state):
     assert out["outcome"] == "needs_input"
     assert fakes.github.issue_comments[-1].body.startswith("## Agent needs input")
     assert fakes.github.released == [(7, False)]
+
+
+def test_needs_input_comment_has_no_em_dash(fakes, state):
+    request_input(fakes.services, state)
+
+    body = fakes.github.issue_comments[-1].body
+    assert "—" not in body
+    assert "**Database**: Postgres. The queue store already runs Postgres." in body
 
 
 def test_existing_pr_is_reused_not_recreated(fakes, state):
@@ -764,40 +1027,6 @@ def test_publish_keeps_the_worktree_and_the_branch(fakes, state):
     assert state["branch"] in fakes.git.branches
 
 
-def test_publish_evidence_fence_survives_backticks_in_output(fakes, state):
-    state["test_evidence"] = {
-        "command": "pytest -q",
-        "returncode": 0,
-        "output": "ok\n```\nnot a real fence",
-    }
-
-    publish_issue(fakes.services, state)
-
-    comment = fakes.github.pr_comments[-1]
-    assert "````" in comment
-    assert "ok\n```\nnot a real fence" in comment
-
-
-def test_decisions_table_includes_escaped_alternatives(fakes, state):
-    state["decisions"] = [
-        {
-            "topic": "DB | choice",
-            "chosen": "Postgres",
-            "rationale": "line one\nline two",
-            "alternatives": ["SQLite", "DuckDB"],
-            "made_without_user_input": True,
-        }
-    ]
-
-    publish_issue(fakes.services, state)
-
-    comment = fakes.github.pr_comments[-1]
-    assert "| Alternatives considered |" in comment
-    assert "DB \\| choice" in comment
-    assert "line one<br>line two" in comment
-    assert "SQLite, DuckDB" in comment
-
-
 def test_publish_lists_minor_findings_as_non_blocking(fakes, state):
     minor = Finding(
         severity="minor",
@@ -812,7 +1041,7 @@ def test_publish_lists_minor_findings_as_non_blocking(fakes, state):
 
     publish_issue(fakes.services, state)
 
-    comment = fakes.github.pr_comments[-1]
+    comment = fakes.github.pr_comments[1]
     assert "## Non-blocking findings" in comment
     assert "Style nit" in comment
     assert "app/oauth.py:4" in comment
@@ -821,7 +1050,7 @@ def test_publish_lists_minor_findings_as_non_blocking(fakes, state):
 def test_publish_omits_non_blocking_section_without_minor_findings(fakes, state):
     publish_issue(fakes.services, state)
 
-    assert "Non-blocking findings" not in fakes.github.pr_comments[-1]
+    assert "Non-blocking findings" not in fakes.github.pr_comments[1]
 
 
 def test_evidence_comment_lists_task_verification(fakes, state):
@@ -838,7 +1067,7 @@ def test_evidence_comment_lists_task_verification(fakes, state):
         ]
     ).model_dump()
     publish_issue(fakes.services, state)
-    comment = fakes.github.pr_comments[-1]
+    comment = fakes.github.pr_comments[0]
     assert "## Task verification" in comment
     assert "Add the table" in comment
     assert "pytest tests/test_db.py -q" in comment
@@ -859,7 +1088,7 @@ def test_evidence_comment_lists_unfinished_work(fakes, state):
 
     publish_issue(fakes.services, state)
 
-    comment = fakes.github.pr_comments[-1]
+    comment = fakes.github.pr_comments[1]
     assert "## Unfinished work" in comment
     assert "The migration is not wired into CI." in comment
 
@@ -878,7 +1107,7 @@ def test_evidence_comment_lists_deferred_minors_and_declined_lines(fakes, state)
         declined_to_judge=["Concurrency is outside the spec."],
     ).model_dump()
     publish_issue(fakes.services, state)
-    comment = fakes.github.pr_comments[-1]
+    comment = fakes.github.pr_comments[1]
     assert "## Deferred minors" in comment and "Rename" in comment
     assert "## Reviewer declined to judge" in comment
     assert "Concurrency is outside the spec." in comment
@@ -893,11 +1122,37 @@ def test_publish_omits_empty_task_and_deferral_sections(fakes, state):
 
     publish_issue(fakes.services, state)
 
-    comment = fakes.github.pr_comments[-1]
-    assert "## Task verification" not in comment
-    assert "## Deferred minors" not in comment
-    assert "## Reviewer declined to judge" not in comment
-    assert "## Unfinished work" not in comment
+    body = "\n".join(fakes.github.pr_comments)
+    assert "## Task verification" not in body
+    assert "## Deferred minors" not in body
+    assert "## Reviewer declined to judge" not in body
+    assert "## Unfinished work" not in body
+
+
+def test_publish_skips_the_decisions_comment_when_there_are_none(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = []
+
+    publish_issue(fakes.services, state)
+
+    assert len(fakes.github.pr_comments) == 2
+    assert all(
+        "Decisions made without user input" not in comment
+        for comment in fakes.github.pr_comments
+    )
+    assert all(DECISIONS_MARKER not in comment for comment in fakes.github.pr_comments)
+
+
+def test_publish_skips_the_review_comment_when_there_is_no_review(fakes, state):
+    register_worktree(fakes, state)
+    state.pop("review")
+    state.pop("implementation_report")
+
+    publish_issue(fakes.services, state)
+
+    assert len(fakes.github.pr_comments) == 2
+    assert all(REVIEW_MARKER not in comment for comment in fakes.github.pr_comments)
+    assert all("## Review" not in comment for comment in fakes.github.pr_comments)
 
 
 def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
@@ -926,23 +1181,25 @@ def test_publish_only_logs_decisions_made_without_the_user(fakes, state):
     assert "CallbackStore" not in comment
 
 
-def test_publish_retries_the_evidence_comment(fakes, state):
+def test_publish_retries_a_failing_comment(fakes, state):
     fakes.github.pr_comment_failures = 2
 
     out = publish_issue(fakes.services, state)
 
     assert out["outcome"] == "pr"
-    assert fakes.github.pr_comment_attempts == 3
-    assert len(fakes.github.pr_comments) == 1
+    assert fakes.github.pr_comment_attempts == 5
+    assert len(fakes.github.pr_comments) == 3
 
 
-def test_publish_notes_a_missing_evidence_comment(fakes, state):
+def test_publish_notes_missing_evidence_comments(fakes, state):
     fakes.github.fail_pr_comment = True
 
     publish_issue(fakes.services, state)
 
-    assert fakes.github.pr_comment_attempts == 3
-    assert "evidence comment" in fakes.github.issue_comments[-1].body
+    assert fakes.github.pr_comment_attempts == 9
+    body = fakes.github.issue_comments[-1].body
+    assert "## Evidence comments missing" in body
+    assert "one or more evidence comments" in body
 
 
 def test_publish_refuses_a_remote_branch_without_a_pr(fakes, state):
@@ -985,7 +1242,7 @@ def test_existing_pr_does_not_push_or_create(fakes, state):
     assert fakes.git.pushes == []
     assert fakes.github.created_prs == []
     assert fakes.github.reviewed == [7]
-    assert "## Verification" in fakes.github.pr_comments[-1]
+    assert any("## Verification" in comment for comment in fakes.github.pr_comments)
 
 
 def test_existing_pr_partial_comment_failure_keeps_the_url(fakes, state):

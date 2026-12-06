@@ -379,8 +379,9 @@ Claiming clears `agent:ready`, `agent:needs-input`, `agent:failed`, and
 Rerunning an issue whose open PR already exists is safe: super-bee does not
 brainstorm or implement again, does not push, and does not open a second PR. It
 reuses the PR, keeps the worktree and branch, and ends `outcome=pr`. The
-evidence comment is not regenerated on this path. A stale local worktree or
-branch with no PR is removed and recreated from the current
+evidence comments are not regenerated on a normal rerun; a resumed run only
+refreshes the comments whose content is still in state. A stale local worktree
+or branch with no PR is removed and recreated from the current
 `origin/<base_branch>`.
 
 Cleanup removes only worktrees git has registered, deletes a local branch only
@@ -487,15 +488,15 @@ are graded by their effect on a reasonable user.
 - `finishing-a-development-branch`'s final suite run is represented by
   `verified_head`, not a literal second run.
 
-Every judgment call made without the user is recorded and listed in a PR
-comment. The comment has sections for the canonical verification output,
-per-task verification evidence, unfinished work, review findings, deferred
-minors, reviewer declined-to-judge lines, and the decision table. When the
-implementation report records work left undone, the comment lists it under
-`## Unfinished work`; the graph does not fail the run for it, so it stays
-visible to the PR reviewer. The branch is only ever pushed
-with `git push -u origin <branch>`; super-bee never force-pushes or deletes a
-remote branch.
+Every judgment call made without the user is recorded on the pull request in
+three comments. A verification comment states the canonical command and any
+per-task command evidence. A review comment carries the verdict, summary,
+non-blocking findings, deferred minors, unfinished work, and the reviewer's
+declined-to-judge lines. A decisions comment gives each decision a short
+section with its context, the decision and its reason, and the alternatives
+considered; five or more decisions collapse behind `<details>`. The branch is
+only ever pushed with `git push -u origin <branch>`; super-bee never
+force-pushes or deletes a remote branch.
 
 The branch name, pull request title, and body are written by the agents, which
 read the repository's `AGENTS.md`, `CONTRIBUTING.md`, and pull request template.

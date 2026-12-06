@@ -104,8 +104,8 @@ Ask only what truly blocks implementation, and prefer deciding.
 Return one `BrainstormResult` object:
 - `summary`: what the issue asks for and the constraints that shape it.
 - `approach`: the implementation approach the design should follow.
-- `decisions`: every judgment call, with its rationale and the alternatives
-  considered.
+- `decisions`: every judgment call, with its context, rationale, and the
+  alternatives considered.
 - `open_questions`: only genuinely unresolved questions. Set
   `has_clear_best_candidate` to `False` only when a human must choose;
   otherwise the run continues with the recommendation or the best option.
@@ -679,7 +679,12 @@ def _decisions_section(decisions: Sequence[Decision]) -> str:
         )
         blocks.append(
             f"- **{decision.topic}**: {decision.chosen} — {decision.rationale}\n"
-            f"  - Alternatives: {alternatives}\n"
+            + (
+                f"  - Context: {decision.context.strip()}\n"
+                if decision.context.strip()
+                else ""
+            )
+            + f"  - Alternatives: {alternatives}\n"
             f"  - Source: {source}"
         )
     return "\n".join(blocks)
