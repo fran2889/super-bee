@@ -133,7 +133,11 @@ def verify_manifest(root: Path | None = None) -> None:
         )
 
     for relative, digest in manifest.files.items():
-        computed = hashlib.sha256((root / relative).read_bytes()).hexdigest()
+        try:
+            content = (root / relative).read_bytes()
+        except OSError as exc:
+            raise SkillIntegrityError(f"cannot read {relative}: {exc}") from exc
+        computed = hashlib.sha256(content).hexdigest()
         if computed != digest:
             raise SkillIntegrityError(
                 f"hash mismatch for {relative}: expected {digest}, got {computed}"

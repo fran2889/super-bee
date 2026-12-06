@@ -572,6 +572,21 @@ def test_verify_manifest_rejects_a_changed_file(tmp_path):
         verify_manifest(tmp_path / "skills")
 
 
+def test_verify_manifest_wraps_an_unreadable_file(tmp_path, monkeypatch):
+    make_manifest_tree(tmp_path / "skills")
+    read_bytes = Path.read_bytes
+
+    def unreadable(path):
+        if path.name == "SKILL.md":
+            raise PermissionError("permission denied")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable)
+
+    with pytest.raises(SkillIntegrityError, match="cannot read demo/SKILL.md"):
+        verify_manifest(tmp_path / "skills")
+
+
 def test_verify_manifest_rejects_a_symlink(tmp_path):
     make_manifest_tree(tmp_path / "skills")
     (tmp_path / "skills" / "demo" / "link.md").symlink_to(
