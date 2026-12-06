@@ -379,8 +379,9 @@ Claiming clears `agent:ready`, `agent:needs-input`, `agent:failed`, and
 Rerunning an issue whose open PR already exists is safe: super-bee does not
 brainstorm or implement again, does not push, and does not open a second PR. It
 reuses the PR, keeps the worktree and branch, and ends `outcome=pr`. The
-evidence comment is not regenerated on this path. A stale local worktree or
-branch with no PR is removed and recreated from the current
+evidence comments are not regenerated on a normal rerun; a resumed run only
+refreshes the comments whose content is still in state. A stale local worktree
+or branch with no PR is removed and recreated from the current
 `origin/<base_branch>`.
 
 Cleanup removes only worktrees git has registered, deletes a local branch only
