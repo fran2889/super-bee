@@ -155,6 +155,10 @@ class FakeGitHub:
             if self.pr_comment_failures:
                 self.pr_comment_failures -= 1
             raise GitHubError("pull request comment failed")
+        for index in range(len(self.pr_comments) - 1, -1, -1):
+            if marker in self.pr_comments[index]:
+                self.pr_comments[index] = body
+                return f"{pr_url}#issuecomment-fake"
         self.pr_comments.append(body)
         return f"{pr_url}#issuecomment-fake"
 

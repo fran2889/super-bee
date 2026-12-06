@@ -114,7 +114,9 @@ def _post_pr_comment(
 ) -> str | None:
     for _ in range(_COMMENT_ATTEMPTS):
         try:
-            return services.github.upsert_pr_comment(pr_url, body, marker)
+            return services.github.upsert_pr_comment(
+                pr_url, f"{body}\n\n{marker}\n", marker
+            )
         except SuperBeeError:
             continue
     return None

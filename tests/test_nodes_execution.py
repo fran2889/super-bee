@@ -7,7 +7,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from super_bee.claims import ClaimRecord
-from super_bee.github import REVIEW_MARKER, PullRequestSummary
+from super_bee.github import (
+    DECISIONS_MARKER,
+    REVIEW_MARKER,
+    VERIFICATION_MARKER,
+    PullRequestSummary,
+)
 from super_bee.gitops import WorktreeRef
 from super_bee.nodes.brainstorm import brainstorm_issue, route_after_brainstorm
 from super_bee.nodes.fail import fail_issue
@@ -129,6 +134,27 @@ def test_publish_posts_evidence_and_keeps_the_record(fakes, state):
     record = fakes.claims.read(fakes.github.repo, state["issue"]["number"])
     assert record is not None
     assert record.pr_url == fakes.github.pr_url
+
+
+def test_publish_marks_every_comment(fakes, state):
+    register_worktree(fakes, state)
+
+    publish_issue(fakes.services, state)
+
+    verification, review, decisions = fakes.github.pr_comments
+    assert VERIFICATION_MARKER in verification
+    assert REVIEW_MARKER in review
+    assert DECISIONS_MARKER in decisions
+
+
+def test_publish_updates_existing_comments_on_reuse(fakes, state):
+    register_worktree(fakes, state)
+
+    publish_issue(fakes.services, state)
+    first = list(fakes.github.pr_comments)
+    publish_issue(fakes.services, state)
+
+    assert fakes.github.pr_comments == first
 
 
 def test_verification_comment_names_the_command_only(fakes, state):
@@ -267,7 +293,25 @@ def test_rendered_comments_have_no_em_dash(fakes, state):
                 status="done",
                 commands=[CommandEvidence(command="pytest -q", returncode=0)],
             )
-        ]
+        ],
+        deferred_minors=[
+            Finding(severity="minor", title="Rename", detail="Shorter name.")
+        ],
+        unfinished="The migration is not wired into CI.",
+    ).model_dump()
+    state["review"] = ReviewResult(
+        verdict="approve",
+        summary="Sound.",
+        findings=[
+            Finding(
+                severity="minor",
+                title="Style nit",
+                file="app/oauth.py",
+                line=4,
+                detail="Prefer a shorter variable name.",
+            )
+        ],
+        declined_to_judge=["Concurrency is outside the spec."],
     ).model_dump()
     state["decisions"] = [
         {
