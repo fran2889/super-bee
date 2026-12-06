@@ -235,6 +235,26 @@ def test_decisions_comment_renders_open_sections(fakes, state):
     assert "<details>" not in decisions
 
 
+def test_settled_decision_does_not_repeat_its_context(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [
+        {
+            "topic": "Which ORM?",
+            "context": "Either library works.",
+            "chosen": "SQLAlchemy",
+            "rationale": "Either library works.",
+            "alternatives": ["asyncpg"],
+            "made_without_user_input": True,
+        }
+    ]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert decisions.count("Either library works.") == 1
+    assert "**Decision:** SQLAlchemy. Either library works." in decisions
+
+
 def _decision(topic, chosen="Postgres", context="", rationale="Existing store."):
     return {
         "topic": topic,

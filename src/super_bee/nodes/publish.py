@@ -247,7 +247,10 @@ def _collapsed_decision(decision: Decision) -> str:
 def _decision_body(decision: Decision) -> str:
     parts: list[str] = []
     context = _single_line(decision.context)
-    if context:
+    rationale = _single_line(decision.rationale)
+    # Settled decisions carry the question's context as both context and
+    # rationale, so render it once rather than in two consecutive paragraphs.
+    if context and context != rationale:
         parts += [context, ""]
     parts += [f"**Decision:** {_merged_decision(decision)}", ""]
     alternatives = _alternatives_block(decision.alternatives)
