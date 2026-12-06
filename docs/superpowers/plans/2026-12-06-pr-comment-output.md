@@ -105,9 +105,11 @@ In `src/super_bee/schemas.py`, add the field after `topic`:
 In `src/super_bee/nodes/_common.py`, add `context=` to the `Decision(...)` in
 `settled_decision`:
 
+<!-- fmt: off -->
 ```python
         context=question.context.strip(),
 ```
+<!-- fmt: on -->
 
 In `src/super_bee/prompts.py`, change the brainstorm contract bullet to:
 
@@ -291,11 +293,17 @@ def test_review_findings_render_as_separate_items(fakes, state):
         summary="Sound.",
         findings=[
             Finding(
-                severity="minor", title="First", file="a.py", line=1,
+                severity="minor",
+                title="First",
+                file="a.py",
+                line=1,
                 detail="First detail.",
             ),
             Finding(
-                severity="minor", title="Second", file="b.py", line=2,
+                severity="minor",
+                title="Second",
+                file="b.py",
+                line=2,
                 detail="Second detail.",
             ),
         ],
@@ -561,9 +569,7 @@ def _merged_decision(decision: Decision) -> str:
         return text
 
     return " ".join(
-        sentence(part)
-        for part in (decision.chosen, decision.rationale)
-        if part.strip()
+        sentence(part) for part in (decision.chosen, decision.rationale) if part.strip()
     )
 
 
@@ -774,9 +780,7 @@ def test_needs_input_comment_has_no_em_dash(fakes, state):
 
     body = fakes.github.issue_comments[-1].body
     assert "—" not in body
-    assert (
-        "**Database**: Postgres. The queue store already runs Postgres."
-    ) in body
+    assert ("**Database**: Postgres. The queue store already runs Postgres.") in body
 ```
 
 - [ ] **Step 2: Run the test and confirm it fails**
