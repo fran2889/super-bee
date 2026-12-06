@@ -531,6 +531,13 @@ def make_manifest_tree(root: Path, ref: str = REF) -> None:
     )
 
 
+def update_manifest(root: Path, **updates) -> None:
+    path = root / "MANIFEST.json"
+    data = json.loads(path.read_text())
+    data.update(updates)
+    path.write_text(json.dumps(data))
+
+
 def test_verify_manifest_accepts_a_matching_tree(tmp_path):
     make_manifest_tree(tmp_path / "skills")
 
@@ -611,6 +618,41 @@ def test_load_manifest_rejects_malformed_json(tmp_path):
 
     with pytest.raises(SkillIntegrityError, match="MANIFEST.json"):
         load_manifest(tmp_path / "skills")
+
+
+def test_load_manifest_rejects_non_object_json(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    (tmp_path / "skills" / "MANIFEST.json").write_text("[]")
+
+    with pytest.raises(SkillIntegrityError, match="JSON object"):
+        load_manifest(tmp_path / "skills")
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("upstream", 1, "upstream must be a string"),
+        ("ref", "abc", "ref must be 40 hexadecimal"),
+        ("skills", "demo", "skills must be a list"),
+        ("skills", ["demo", 1], "skills must be a list"),
+        ("files", [], "files must map"),
+        ("files", {"demo/SKILL.md": "nothex"}, "SHA-256 hex"),
+    ],
+)
+def test_load_manifest_rejects_invalid_fields(tmp_path, field, value, message):
+    make_manifest_tree(tmp_path / "skills")
+    update_manifest(tmp_path / "skills", **{field: value})
+
+    with pytest.raises(SkillIntegrityError, match=message):
+        load_manifest(tmp_path / "skills")
+
+
+def test_verify_manifest_rejects_an_extra_skill_directory(tmp_path):
+    make_manifest_tree(tmp_path / "skills")
+    (tmp_path / "skills" / "extra").mkdir()
+
+    with pytest.raises(SkillIntegrityError, match="skill directories"):
+        verify_manifest(tmp_path / "skills")
 
 
 def test_verify_manifest_hashes_nested_metadata_files(tmp_path):
