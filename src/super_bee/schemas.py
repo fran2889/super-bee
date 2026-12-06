@@ -18,6 +18,10 @@ class Decision(BaseModel):
     """A judgment call settled during brainstorming."""
 
     topic: str = Field(description="The area of the design or implementation settled.")
+    context: str = Field(
+        default="",
+        description="What the decision was about and the constraint that forced it.",
+    )
     chosen: str = Field(description="The option that was chosen.")
     rationale: str = Field(description="Why this option was chosen.")
     alternatives: list[str] = Field(

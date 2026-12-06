@@ -201,6 +201,23 @@ def test_design_prompt_lists_open_questions_as_settled_by_recommendation():
     assert "SQLAlchemy" in prompt
 
 
+def test_design_prompt_includes_decision_context():
+    brainstorm = _brainstorm().model_copy(
+        update={
+            "decisions": [
+                Decision(
+                    topic="database",
+                    context="The queue needs a durable store.",
+                    chosen="Postgres",
+                    rationale="Existing infrastructure.",
+                )
+            ]
+        }
+    )
+    prompt = design_prompt(_issue(), brainstorm, Path("/w/design.md"))
+    assert "The queue needs a durable store." in prompt
+
+
 def test_builder_check_prompt_points_at_the_skill_and_classifies_questions():
     prompt = builder_check_prompt(_issue(), Path("/w/design.md"), "PROJECT RULES")
 

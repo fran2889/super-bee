@@ -23,11 +23,15 @@ from super_bee.errors import SuperBeeError
 
 NEEDS_INPUT_MARKER = "<!-- super-bee:needs-input -->"
 DECISIONS_MARKER = "<!-- super-bee:decisions -->"
+VERIFICATION_MARKER = "<!-- super-bee:verification -->"
+REVIEW_MARKER = "<!-- super-bee:review -->"
 FAILED_MARKER = "<!-- super-bee:failed -->"
 PARTIAL_MARKER = "<!-- super-bee:partial -->"
 AGENT_MARKERS = (
     NEEDS_INPUT_MARKER,
     DECISIONS_MARKER,
+    VERIFICATION_MARKER,
+    REVIEW_MARKER,
     FAILED_MARKER,
     PARTIAL_MARKER,
 )

@@ -12,6 +12,8 @@ from super_bee.errors import SuperBeeError
 from super_bee.github import (
     DECISIONS_MARKER,
     NEEDS_INPUT_MARKER,
+    REVIEW_MARKER,
+    VERIFICATION_MARKER,
     Comment,
     GitHub,
     GitHubError,
@@ -230,7 +232,9 @@ def test_agent_marker_comments_are_never_human_answers():
         Comment("a", "Use Postgres", "u1", "t1"),
         Comment("bot", "failed marker <!-- super-bee:failed -->", "u2", "t2"),
         Comment("bot", "partial marker <!-- super-bee:partial -->", "u3", "t3"),
-        Comment("a", "Also add tests", "u4", "t4"),
+        Comment("bot", f"verification {VERIFICATION_MARKER}", "u4", "t4"),
+        Comment("bot", f"review {REVIEW_MARKER}", "u5", "t5"),
+        Comment("a", "Also add tests", "u6", "t6"),
     ]
     assert [c.body for c in human_answers(cs)] == ["Use Postgres", "Also add tests"]
 

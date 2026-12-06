@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-import re
+import html
 from typing import Any
 
 from super_bee.claims import ClaimRecord
 from super_bee.errors import SuperBeeError
-from super_bee.github import DECISIONS_MARKER, PARTIAL_MARKER
+from super_bee.github import (
+    DECISIONS_MARKER,
+    PARTIAL_MARKER,
+    REVIEW_MARKER,
+    VERIFICATION_MARKER,
+)
 from super_bee.nodes._common import agent_context, minor_findings, review_from_state
 from super_bee.schemas import Decision, Finding, ImplementationReport, TaskEvidence
 from super_bee.services import Services
@@ -15,6 +20,7 @@ from super_bee.state import GraphState
 from super_bee.tools import make_open_pull_request_tool, make_recent_pull_requests_tool
 
 _COMMENT_ATTEMPTS = 3
+DECISION_OPEN_LIMIT = 4
 
 
 def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
@@ -76,81 +82,44 @@ def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
 
     _record_pr(services, state, pr_url)
     services.github.mark_review(number, services.config.labels)
-    body = _evidence_comment(state)
+
+    comments = (
+        (_verification_comment, VERIFICATION_MARKER),
+        (_review_comment, REVIEW_MARKER),
+        (_decisions_comment, DECISIONS_MARKER),
+    )
     comment_url = None
-    posted = False
-    if body is not None:
-        for _ in range(_COMMENT_ATTEMPTS):
-            try:
-                comment_url = services.github.upsert_pr_comment(
-                    pr_url, body, DECISIONS_MARKER
-                )
-                posted = True
-                break
-            except SuperBeeError:
-                continue
-        if not posted:
-            _note_missing_evidence(services, state)
+    failed = False
+    for builder, marker in comments:
+        body = builder(state)
+        if body is None:
+            continue
+        url = _post_pr_comment(services, pr_url, body, marker)
+        if url is None:
+            failed = True
+        else:
+            comment_url = url
+    if failed:
+        _note_missing_evidence(services, state)
 
     return {
-        "outcome": "partial" if body is not None and not posted else "pr",
+        "outcome": "partial" if failed else "pr",
         "pr_url": pr_url,
         "comment_url": comment_url,
     }
 
 
-def _evidence_comment(state: GraphState) -> str | None:
-    sections: list[str] = []
-    evidence = state.get("test_evidence")
-    if evidence:
-        output = evidence.get("output", "").strip()
-        block = [
-            "## Verification",
-            "",
-            f"- `verify_command`: `{evidence.get('command', '')}`",
-            (
-                f"- Result: {'passed' if evidence.get('returncode') == 0 else 'failed'} "
-                f"(exit code {evidence.get('returncode', '')})"
-            ),
-        ]
-        if output:
-            block += ["", _fenced(output)]
-        sections.append("\n".join(block))
-
-    report = _implementation_report(state)
-    if report is not None and report.tasks:
-        sections.append(_task_verification_section(report.tasks))
-
-    if report is not None and report.unfinished.strip():
-        sections.append(_unfinished_section(report.unfinished))
-
-    review = review_from_state(state)
-    if review is not None:
-        block = [
-            "## Review",
-            "",
-            f"- Verdict: `{review.verdict}`",
-            f"- Summary: {review.summary.strip()}",
-        ]
-        minors = minor_findings(review)
-        if minors:
-            block += ["", "### Non-blocking findings", ""]
-            block += [_finding_line(finding) for finding in minors]
-        sections.append("\n".join(block))
-
-    if report is not None and report.deferred_minors:
-        sections.append(_deferred_minors_section(report.deferred_minors))
-
-    if review is not None and review.declined_to_judge:
-        sections.append(_declined_to_judge_section(review.declined_to_judge))
-
-    decisions = _agent_decisions(state)
-    if decisions:
-        sections.append(_decisions_section(decisions))
-
-    if not sections:
-        return None
-    return "\n\n".join(sections) + f"\n\n{DECISIONS_MARKER}\n"
+def _post_pr_comment(
+    services: Services, pr_url: str, body: str, marker: str
+) -> str | None:
+    for _ in range(_COMMENT_ATTEMPTS):
+        try:
+            return services.github.upsert_pr_comment(
+                pr_url, f"{body}\n\n{marker}\n", marker
+            )
+        except SuperBeeError:
+            continue
+    return None
 
 
 def _record_pr(services: Services, state: GraphState, pr_url: str) -> None:
@@ -187,18 +156,138 @@ def _implementation_report(state: GraphState) -> ImplementationReport | None:
     return ImplementationReport.model_validate(report) if report else None
 
 
+def _verification_comment(state: GraphState) -> str | None:
+    evidence = state.get("test_evidence")
+    if not evidence:
+        return None
+    passed = evidence.get("returncode") == 0
+    command = _single_line(evidence.get("command", ""))
+    lines = [
+        "## Verification",
+        "",
+        f"{'✅' if passed else '❌'} `{command}` {'passed' if passed else 'failed'}",
+    ]
+    report = _implementation_report(state)
+    if report is not None and report.tasks:
+        lines += ["", _task_verification_section(report.tasks)]
+    return "\n".join(lines)
+
+
+def _review_comment(state: GraphState) -> str | None:
+    sections: list[str] = []
+    review = review_from_state(state)
+    if review is not None:
+        block = [
+            "## Review",
+            "",
+            f"**Verdict:** `{review.verdict}`",
+            "",
+            "### Summary",
+            "",
+            review.summary.strip(),
+        ]
+        minors = minor_findings(review)
+        if minors:
+            block += ["", "### Non-blocking findings", ""]
+            block.append("\n\n".join(_finding_item(item) for item in minors))
+        sections.append("\n".join(block))
+
+    report = _implementation_report(state)
+    if report is not None and report.deferred_minors:
+        sections.append(_deferred_minors_section(report.deferred_minors))
+    if report is not None and report.unfinished.strip():
+        sections.append(_unfinished_section(report.unfinished))
+    if review is not None and review.declined_to_judge:
+        sections.append(_declined_to_judge_section(review.declined_to_judge))
+
+    if not sections:
+        return None
+    return "\n\n".join(sections)
+
+
+def _decisions_comment(state: GraphState) -> str | None:
+    decisions = _agent_decisions(state)
+    if not decisions:
+        return None
+    if len(decisions) <= DECISION_OPEN_LIMIT:
+        body = "\n\n---\n\n".join(_open_decision(item) for item in decisions)
+    else:
+        body = "\n\n".join(_collapsed_decision(item) for item in decisions)
+    return "\n".join(
+        [
+            "## Decisions made without user input",
+            "",
+            "These were judgment calls with a defensible default; none blocked "
+            "implementation.",
+            "",
+            body,
+        ]
+    )
+
+
+def _open_decision(decision: Decision) -> str:
+    return f"### {_single_line(decision.topic)}\n\n{_decision_body(decision)}"
+
+
+def _collapsed_decision(decision: Decision) -> str:
+    topic = html.escape(_single_line(decision.topic), quote=False)
+    chosen = html.escape(_single_line(decision.chosen), quote=False)
+    return "\n".join(
+        [
+            "<details>",
+            f"<summary><strong>{topic}</strong>: {chosen}</summary>",
+            "",
+            _decision_body(decision),
+            "",
+            "</details>",
+        ]
+    )
+
+
+def _decision_body(decision: Decision) -> str:
+    parts: list[str] = []
+    context = _single_line(decision.context)
+    rationale = _single_line(decision.rationale)
+    # Settled decisions carry the question's context as both context and
+    # rationale, so render it once rather than in two consecutive paragraphs.
+    if context and context != rationale:
+        parts += [context, ""]
+    parts += [f"**Decision:** {_merged_decision(decision)}", ""]
+    alternatives = _alternatives_block(decision.alternatives)
+    if alternatives:
+        parts.append(alternatives)
+    return "\n".join(parts).rstrip()
+
+
+def _merged_decision(decision: Decision) -> str:
+    def sentence(text: str) -> str:
+        text = _single_line(text)
+        if text and text[-1] not in ".!?":
+            text += "."
+        return text
+
+    return " ".join(
+        sentence(part) for part in (decision.chosen, decision.rationale) if part.strip()
+    )
+
+
+def _alternatives_block(alternatives: list[str]) -> str:
+    items = [_single_line(item) for item in alternatives]
+    items = [item for item in items if item]
+    if not items:
+        return ""
+    return "\n".join(["**Alternatives considered:**", *(f"- {item}" for item in items)])
+
+
 def _task_verification_section(tasks: list[TaskEvidence]) -> str:
     lines = ["## Task verification", ""]
     for task in tasks:
-        lines.append(f"- **{_single_line(task.title)}** — `{task.status}`")
+        lines.append(f"- **{_single_line(task.title)}**: `{task.status}`")
         if task.reason:
             lines.append(f"  - Reason: {_single_line(task.reason)}")
         for command in task.commands:
             result = "passed" if command.returncode == 0 else "failed"
-            lines.append(
-                f"  - `{_single_line(command.command)}` — {result} "
-                f"(exit code {command.returncode})"
-            )
+            lines.append(f"  - `{_single_line(command.command)}` {result}")
         if task.files:
             lines.append("  - Files: " + ", ".join(f"`{path}`" for path in task.files))
         if task.notes:
@@ -215,14 +304,15 @@ The implementation report records work left undone:
 
 
 def _deferred_minors_section(minors: list[Finding]) -> str:
-    lines = [
-        "## Deferred minors",
-        "",
-        "These non-blocking findings were left for a later change.",
-        "",
-    ]
-    lines.extend(f"- {_finding_line(finding)}" for finding in minors)
-    return "\n".join(lines)
+    return "\n".join(
+        [
+            "## Deferred minors",
+            "",
+            "These non-blocking findings were left for a later change.",
+            "",
+            "\n\n".join(_finding_item(finding) for finding in minors),
+        ]
+    )
 
 
 def _declined_to_judge_section(questions: list[str]) -> str:
@@ -236,6 +326,17 @@ def _declined_to_judge_section(questions: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _finding_item(finding: Finding) -> str:
+    location = finding.file or ""
+    if location and finding.line is not None:
+        location = f"{location}:{finding.line}"
+    title = f"**[{finding.severity}] {finding.title}**"
+    if location:
+        title += f" (`{location}`)"
+    detail = _single_line(finding.detail)
+    return f"- {title}\n  {detail}" if detail else f"- {title}"
+
+
 def _single_line(value: str) -> str:
     """Collapse whitespace so one value stays on one Markdown line."""
     return " ".join(value.split())
@@ -243,73 +344,14 @@ def _single_line(value: str) -> str:
 
 def _note_missing_evidence(services: Services, state: GraphState) -> None:
     number = state["issue"]["number"]
-    body = f"""## Evidence comment missing
+    body = f"""## Evidence comments missing
 
-The pull request is ready for review, but the evidence comment could not be
-posted after {_COMMENT_ATTEMPTS} attempts. The pull request itself is complete.
+The pull request is ready for review, but one or more evidence comments could
+not be posted after {_COMMENT_ATTEMPTS} attempts. The pull request itself is
+complete.
 
 {PARTIAL_MARKER}"""
     try:
         services.github.upsert_issue_comment(number, body, PARTIAL_MARKER)
     except SuperBeeError:
         pass
-
-
-def _decisions_section(decisions: list[Decision]) -> str:
-    rows = "\n".join(
-        "| "
-        + " | ".join(
-            _table_cell(value)
-            for value in (
-                decision.topic,
-                decision.chosen,
-                decision.rationale,
-                ", ".join(decision.alternatives) or "—",
-            )
-        )
-        + " |"
-        for decision in decisions
-    )
-    return f"""## Decisions made without user input
-
-Brainstorming settled these without asking. Each was a judgment call with a
-defensible default; none blocked implementation.
-
-| Area | Decision | Rationale | Alternatives considered |
-|---|---|---|---|
-{rows}
-"""
-
-
-def _table_cell(value: str) -> str:
-    """Make one Markdown table cell safe: no column breaks or line breaks."""
-    return (
-        value.replace("\\", "\\\\")
-        .replace("|", "\\|")
-        .replace("\r\n", "<br>")
-        .replace("\n", "<br>")
-        .replace("\r", "<br>")
-        .strip()
-    )
-
-
-def _fenced(text: str, language: str = "") -> str:
-    """Wrap text in a fence longer than any backtick run it contains."""
-    longest = max((len(run) for run in _backtick_runs(text)), default=0)
-    fence = "`" * max(3, longest + 1)
-    return f"{fence}{language}\n{text}\n{fence}"
-
-
-_BACKTICKS = re.compile(r"`+")
-
-
-def _backtick_runs(text: str) -> list[str]:
-    return _BACKTICKS.findall(text)
-
-
-def _finding_line(finding: Finding) -> str:
-    location = finding.file or ""
-    if location and finding.line is not None:
-        location = f"{location}:{finding.line}"
-    prefix = f"`{location}` — " if location else ""
-    return f"**[{finding.severity}] {finding.title}** {prefix}{finding.detail.strip()}"

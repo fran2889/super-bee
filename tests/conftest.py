@@ -101,6 +101,7 @@ class FakeGitHub:
         self.recent_pulls: list[PullRequestSummary] = []
         self.recent_pull_labels: dict[int, tuple[str, ...]] = {}
         self.fail_pr_comment = False
+        self.fail_pr_markers: set[str] = set()
         self.pr_comment_failures = 0
         self.fail_issue_comment = False
         self.fail_mark_failed = False
@@ -146,10 +147,18 @@ class FakeGitHub:
 
     def upsert_pr_comment(self, pr_url: str, body: str, marker: str) -> str:
         self.pr_comment_attempts += 1
-        if self.fail_pr_comment or self.pr_comment_failures:
+        if (
+            self.fail_pr_comment
+            or self.pr_comment_failures
+            or marker in self.fail_pr_markers
+        ):
             if self.pr_comment_failures:
                 self.pr_comment_failures -= 1
             raise GitHubError("pull request comment failed")
+        for index in range(len(self.pr_comments) - 1, -1, -1):
+            if marker in self.pr_comments[index]:
+                self.pr_comments[index] = body
+                return f"{pr_url}#issuecomment-fake"
         self.pr_comments.append(body)
         return f"{pr_url}#issuecomment-fake"
 

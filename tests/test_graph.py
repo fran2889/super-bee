@@ -111,7 +111,9 @@ def test_clear_best_questions_become_agent_decisions_on_the_pr(fakes):
 
     assert result["outcome"] == "pr"
     assert any(
-        decision["topic"] == "Which ORM?" and decision["chosen"] == "SQLAlchemy"
+        decision["topic"] == "Which ORM?"
+        and decision["chosen"] == "SQLAlchemy"
+        and decision["context"] == "Either library works."
         for decision in result["decisions"]
     )
     comment = fakes.github.pr_comments[-1]
@@ -289,7 +291,7 @@ def test_minor_review_findings_still_publish(fakes):
     result = run_graph(fakes)
 
     assert result["outcome"] == "pr"
-    comment = fakes.github.pr_comments[-1]
+    comment = fakes.github.pr_comments[1]
     assert "## Non-blocking findings" in comment
     assert "Style nit" in comment
     assert fakes.github.failed == []
