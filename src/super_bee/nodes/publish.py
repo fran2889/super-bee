@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from typing import Any
 
 from super_bee.claims import ClaimRecord
@@ -203,7 +204,10 @@ def _decisions_comment(state: GraphState) -> str | None:
     decisions = _agent_decisions(state)
     if not decisions:
         return None
-    body = "\n\n---\n\n".join(_open_decision(item) for item in decisions)
+    if len(decisions) <= DECISION_OPEN_LIMIT:
+        body = "\n\n---\n\n".join(_open_decision(item) for item in decisions)
+    else:
+        body = "\n\n".join(_collapsed_decision(item) for item in decisions)
     return "\n".join(
         [
             "## Decisions made without user input",
@@ -218,6 +222,21 @@ def _decisions_comment(state: GraphState) -> str | None:
 
 def _open_decision(decision: Decision) -> str:
     return f"### {decision.topic}\n\n{_decision_body(decision)}"
+
+
+def _collapsed_decision(decision: Decision) -> str:
+    topic = html.escape(decision.topic, quote=False)
+    chosen = html.escape(_single_line(decision.chosen), quote=False)
+    return "\n".join(
+        [
+            "<details>",
+            f"<summary><strong>{topic}</strong>: {chosen}</summary>",
+            "",
+            _decision_body(decision),
+            "",
+            "</details>",
+        ]
+    )
 
 
 def _decision_body(decision: Decision) -> str:

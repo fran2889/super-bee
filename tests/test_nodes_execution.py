@@ -197,6 +197,54 @@ def test_decisions_comment_renders_open_sections(fakes, state):
     assert "<details>" not in decisions
 
 
+def _decision(topic, chosen="Postgres", context="", rationale="Existing store."):
+    return {
+        "topic": topic,
+        "context": context,
+        "chosen": chosen,
+        "rationale": rationale,
+        "alternatives": ["SQLite"],
+        "made_without_user_input": True,
+    }
+
+
+def test_four_decisions_stay_open(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [_decision(f"Decision {index}") for index in range(4)]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert decisions.count("<details>") == 0
+    assert decisions.count("### Decision ") == 4
+
+
+def test_five_decisions_collapse(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [_decision(f"Decision {index}") for index in range(5)]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert decisions.count("<details>") == 5
+    assert "<summary><strong>Decision 0</strong>: Postgres</summary>" in decisions
+    assert "\n---\n" not in decisions
+
+
+def test_collapsed_decision_escapes_summary_html(fakes, state):
+    register_worktree(fakes, state)
+    state["decisions"] = [
+        _decision("A < B & C", chosen="x & y"),
+        *[_decision(f"Decision {index}") for index in range(4)],
+    ]
+
+    publish_issue(fakes.services, state)
+
+    decisions = fakes.github.pr_comments[-1]
+    assert "A &lt; B &amp; C" in decisions
+    assert "x &amp; y" in decisions
+
+
 def test_publish_marks_partial_when_one_comment_fails(fakes, state):
     register_worktree(fakes, state)
     fakes.github.fail_pr_markers = {REVIEW_MARKER}
