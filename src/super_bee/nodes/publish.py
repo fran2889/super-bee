@@ -344,7 +344,7 @@ def _single_line(value: str) -> str:
 
 def _note_missing_evidence(services: Services, state: GraphState) -> None:
     number = state["issue"]["number"]
-    body = f"""## Evidence comment missing
+    body = f"""## Evidence comments missing
 
 The pull request is ready for review, but one or more evidence comments could
 not be posted after {_COMMENT_ATTEMPTS} attempts. The pull request itself is

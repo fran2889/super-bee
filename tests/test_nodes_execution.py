@@ -336,7 +336,7 @@ def test_publish_marks_partial_when_one_comment_fails(fakes, state):
     assert len(fakes.github.pr_comments) == 2
     assert "## Verification" in fakes.github.pr_comments[0]
     assert "## Decisions made without user input" in fakes.github.pr_comments[1]
-    assert "evidence comment" in fakes.github.issue_comments[-1].body
+    assert "evidence comments" in fakes.github.issue_comments[-1].body
 
 
 def test_rendered_comments_have_no_em_dash(fakes, state):
@@ -1165,13 +1165,15 @@ def test_publish_retries_a_failing_comment(fakes, state):
     assert len(fakes.github.pr_comments) == 3
 
 
-def test_publish_notes_a_missing_evidence_comment(fakes, state):
+def test_publish_notes_missing_evidence_comments(fakes, state):
     fakes.github.fail_pr_comment = True
 
     publish_issue(fakes.services, state)
 
     assert fakes.github.pr_comment_attempts == 9
-    assert "evidence comment" in fakes.github.issue_comments[-1].body
+    body = fakes.github.issue_comments[-1].body
+    assert "## Evidence comments missing" in body
+    assert "one or more evidence comments" in body
 
 
 def test_publish_refuses_a_remote_branch_without_a_pr(fakes, state):
