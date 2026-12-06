@@ -263,6 +263,42 @@ def test_sync_records_a_non_default_upstream(tmp_path, sync_module):
     verify_manifest(dest)
 
 
+@pytest.mark.parametrize(
+    "upstream",
+    [
+        "https://user:token@example.com/fork",
+        "https://token@example.com/fork",
+        "ssh://user:token@example.com/fork",
+    ],
+)
+def test_sync_rejects_upstream_urls_with_credentials(tmp_path, sync_module, upstream):
+    source, sha = make_upstream(tmp_path)
+    dest = tmp_path / "dest"
+
+    with pytest.raises(sync_module.SkillSyncError, match="credentials"):
+        sync_module.sync_skills(source, dest, sha, upstream=upstream)
+
+    assert not dest.exists()
+
+
+def test_main_rejects_credentials_before_cloning(tmp_path, sync_module, capsys):
+    rc = sync_module.main(
+        [
+            "--ref",
+            "a" * 40,
+            "--upstream",
+            "https://user:token@example.com/fork",
+            "--dest",
+            str(tmp_path / "dest"),
+        ]
+    )
+
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "credentials" in err
+    assert "Traceback" not in err
+
+
 def test_sync_rejects_a_mismatched_ref(tmp_path, sync_module):
     source, _ = make_upstream(tmp_path)
 

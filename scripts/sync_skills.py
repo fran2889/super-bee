@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from super_bee.errors import SuperBeeError
 from super_bee.skills import verify_manifest
@@ -36,6 +37,16 @@ def _run(command: list[str]) -> bytes:
             f"{' '.join(command)} failed" + (f": {stderr}" if stderr else "")
         ) from exc
     return result.stdout
+
+
+def _reject_credentials(upstream: str) -> None:
+    """Reject upstream URLs that would commit or log a credential."""
+    try:
+        parsed = urlsplit(upstream)
+    except ValueError as exc:
+        raise SkillSyncError(f"invalid upstream URL: {exc}") from exc
+    if parsed.password or (parsed.scheme in {"http", "https"} and parsed.username):
+        raise SkillSyncError("upstream URL must not embed credentials")
 
 
 def _git(source: Path, *args: str) -> bytes:
@@ -200,6 +211,7 @@ def sync_skills(
     """Vendor every skill from ``source`` at the exact committed ``ref``."""
     source = Path(source)
     dest = Path(dest)
+    _reject_credentials(upstream)
     if _HEX40.fullmatch(ref) is None:
         raise SkillSyncError("ref must be a full 40-character lowercase commit SHA")
 
@@ -263,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        _reject_credentials(args.upstream)
         if args.source is not None:
             sync_skills(args.source, args.dest, args.ref, upstream=args.upstream)
             return 0
