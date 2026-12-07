@@ -42,7 +42,7 @@ body:
       id: python
       attributes:
           label: Python version
-          placeholder: '3.12.0'
+          placeholder: '3.14.0'
       validations:
           required: true
     - type: input
@@ -71,7 +71,9 @@ body:
       id: config
       attributes:
           label: Configuration
-          description: The config files or flags involved, with secrets removed. Include the agent, model, and provider names.
+          description: >-
+              The config files or flags involved, with secrets removed. Include
+              the agent, model, and provider names.
           placeholder: '~/.config/super-bee/config.yml, agent: go, model: opencode-go/kimi-k3'
       validations:
           required: false
@@ -87,7 +89,9 @@ body:
       id: output
       attributes:
           label: Logs or Error Output
-          description: Paste the full stderr, traceback, or run log. Do not trim it. If there was no error, paste the unexpected output.
+          description: >-
+              Paste the full stderr, traceback, or run log. Do not trim it. If
+              there was no error, paste the unexpected output.
           render: shell
       validations:
           required: true

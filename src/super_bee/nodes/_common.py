@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Conversions and small helpers shared by the workflow nodes."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 import sys
 from pathlib import Path
 
@@ -5,14 +8,14 @@ from super_bee.commands import CommandError, CommandResult, SubprocessRunner
 
 
 def test_runner_captures_stdout():
-    r = SubprocessRunner().run(["python", "-c", "print('ok')"])
+    r = SubprocessRunner().run([sys.executable, "-c", "print('ok')"])
     assert r.returncode == 0
     assert "ok" in r.stdout
 
 
 def test_runner_raises_on_check_failure():
     try:
-        SubprocessRunner().run(["python", "-c", "raise SystemExit(3)"])
+        SubprocessRunner().run([sys.executable, "-c", "raise SystemExit(3)"])
     except CommandError as exc:
         assert exc.result.returncode == 3
     else:
@@ -20,13 +23,15 @@ def test_runner_raises_on_check_failure():
 
 
 def test_runner_does_not_raise_when_check_is_false():
-    r = SubprocessRunner().run(["python", "-c", "raise SystemExit(3)"], check=False)
+    r = SubprocessRunner().run(
+        [sys.executable, "-c", "raise SystemExit(3)"], check=False
+    )
     assert r.returncode == 3
 
 
 def test_runner_feeds_stdin():
     r = SubprocessRunner().run(
-        ["python", "-c", "import sys; print(sys.stdin.read().strip())"],
+        [sys.executable, "-c", "import sys; print(sys.stdin.read().strip())"],
         input="hello",
     )
     assert r.stdout.strip() == "hello"

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Vendor pinned copies of the superpowers skills into the repository."""
 
 from __future__ import annotations

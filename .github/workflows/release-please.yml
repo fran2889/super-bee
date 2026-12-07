@@ -11,7 +11,7 @@ permissions:
 # Never cancel a release run halfway: a cancelled run can leave a tag with no
 # artifacts, which is the state this workflow is built to avoid.
 concurrency:
-    group: release-${{ github.ref }}
+    group: release-please
     cancel-in-progress: false
 
 jobs:
@@ -25,26 +25,9 @@ jobs:
               with:
                   persist-credentials: false
 
-            # The app credentials are repository secrets, so a missing pair
-            # must not turn every main push red. The warning is the reminder;
-            # the release steps start working as soon as both are set.
-            - name: Check release app credentials
-              id: credentials
-              env:
-                  APP_ID: ${{ secrets.RELEASE_APP_ID }}
-                  APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-              run: |
-                  if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then
-                      echo "configured=true" >> "$GITHUB_OUTPUT"
-                  else
-                      echo "configured=false" >> "$GITHUB_OUTPUT"
-                      echo "::warning::RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY are not set; skipping release-please."
-                  fi
-
             # GITHUB_TOKEN cannot trigger workflows from the release PR.
             - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
               id: app-token
-              if: ${{ steps.credentials.outputs.configured == 'true' }}
               with:
                   client-id: ${{ secrets.RELEASE_APP_ID }}
                   private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -54,10 +37,7 @@ jobs:
 
             - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
               id: release
-              if: ${{ steps.credentials.outputs.configured == 'true' }}
               with:
-                  config-file: release-please-config.json
-                  manifest-file: .release-please-manifest.json
                   token: ${{ steps.app-token.outputs.token }}
 
             # release_created is true only in the creating run; the tag must
@@ -74,6 +54,8 @@ jobs:
 
             - uses: $/.github/actions/setup
               if: ${{ steps.release.outputs.release_created }}
+              with:
+                  extras: build
 
             - name: Build and check artifacts
               if: ${{ steps.release.outputs.release_created }}

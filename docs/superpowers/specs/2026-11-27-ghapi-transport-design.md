@@ -1,14 +1,13 @@
 # ghapi transport: design
 
-Date: 2026-11-27
-Status: implemented
+Date: 2026-11-27 Status: implemented
 
 ## Intent
 
-Replace `src/coder_bee/github.py`'s hand-built `gh` argv, JSON parsing, REST
-URL construction, and pagination with the `ghapi` client. Keep the public
-`GitHub` methods, dataclasses, marker constants, and comment helpers unchanged
-so every caller sees the same behavior.
+Replace `src/coder_bee/github.py`'s hand-built `gh` argv, JSON parsing, REST URL
+construction, and pagination with the `ghapi` client. Keep the public `GitHub`
+methods, dataclasses, marker constants, and comment helpers unchanged so every
+caller sees the same behavior.
 
 ## Why
 
@@ -24,8 +23,8 @@ module can describe GitHub operations instead of command lines.
 `gh api`. To keep coder-bee's security model, the default client asks the
 already-authenticated `gh` CLI for its token with `gh auth token`, passes that
 token to `GhApi` in memory, and never writes it to disk, config, logs, or a
-child-process environment. This keeps the existing `gh auth login` flow and
-the README's "coder-bee never stores a token itself" guarantee.
+child-process environment. This keeps the existing `gh auth login` flow and the
+README's "coder-bee never stores a token itself" guarantee.
 
 ## Goals
 
@@ -66,8 +65,8 @@ class GitHub:
 - `client=None` is the production path. `_default_client` splits `owner/name`,
   resolves the token with `gh auth token`, and returns
   `GhApi(owner=owner, repo=repo, token=token, sync=True)`.
-- Client construction is lazy, so constructing `GitHub` does not run `gh`.
-  That preserves the CLI's existing error boundary around read-only calls.
+- Client construction is lazy, so constructing `GitHub` does not run `gh`. That
+  preserves the CLI's existing error boundary around read-only calls.
 - Tests pass a `FakeGhApi` object whose `issues`, `pulls`, and `users` groups
   record calls and return REST-shaped payloads. They assert effects (labels
   applied, comment created or updated, PR created) rather than argv strings.
@@ -97,35 +96,34 @@ def _call(self, operation, *args, **kwargs):
 
 ## Method mapping
 
-| `GitHub` method | `ghapi` operation | Notes |
-|---|---|---|
-| `view_issue` | `issues.get`, `issues.list_comments` | Comments paginated with `sync_paged`, `per_page=100`. State upper-cased to match `gh issue view`'s `OPEN`/`CLOSED`. |
-| `list_ready` | `issues.list_for_repo(labels=..., state="open", sort="created", direction="desc", per_page=100)` | Mirrors `gh issue list`'s newest-100 window, filters out pull requests returned by the REST issues endpoint, maps `created_at`/`html_url`, then sorts oldest first. |
-| `list_in_progress` | `issues.list_for_repo(...)` | Same filter; returns sorted numbers. |
-| `ensure_labels` | `issues.list_labels_for_repo` (paged), `issues.create_label` | Creates only missing names with color `ededed`. |
-| `claim` | `issues.list_labels_on_issue`, `issues.set_labels`, `issues.add_assignees` | Computes current labels plus/minus the same sets; resolves `@me` to the authenticated login. |
-| `release` | `issues.list_labels_on_issue`, `issues.set_labels` | Adds `ready` only when `requeue=True`; always removes `in_progress`. |
-| `mark_needs_input` | same label edit | Adds `needs_input`, removes `in_progress` and `ready`. |
-| `mark_review` | same label edit | Adds `review`, removes `in_progress` and `ready`. |
-| `mark_failed` | same label edit | Adds `failed`, removes `in_progress`. |
-| `upsert_issue_comment` | `issues.list_comments` (paged), `issues.update_comment` or `issues.create_comment` | Updates the last comment carrying the marker; returns `html_url`. |
-| `pr_for_branch` | `pulls.list(head="<owner>:<branch>", state="open", per_page=1)` | Returns first `html_url`, else `None`. |
-| `create_pr` | `pulls.create`, then `issues.add_labels` if labels were requested | Returns `html_url`; labels are applied immediately after creation. |
-| `recent_merged_pulls` | `pulls.list(state="closed", sort="created", direction="desc", per_page=window)` | Filters `merged_at`, excluded labels, malformed items; caps at `limit`; truncates bodies to 4000 chars. |
-| `upsert_pr_comment` | issue-comment endpoints with the PR number | PR conversation comments are issue comments. |
+| `GitHub` method        | `ghapi` operation                                                                                | Notes                                                                                                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `view_issue`           | `issues.get`, `issues.list_comments`                                                             | Comments paginated with `sync_paged`, `per_page=100`. State upper-cased to match `gh issue view`'s `OPEN`/`CLOSED`.                                                 |
+| `list_ready`           | `issues.list_for_repo(labels=..., state="open", sort="created", direction="desc", per_page=100)` | Mirrors `gh issue list`'s newest-100 window, filters out pull requests returned by the REST issues endpoint, maps `created_at`/`html_url`, then sorts oldest first. |
+| `list_in_progress`     | `issues.list_for_repo(...)`                                                                      | Same filter; returns sorted numbers.                                                                                                                                |
+| `ensure_labels`        | `issues.list_labels_for_repo` (paged), `issues.create_label`                                     | Creates only missing names with color `ededed`.                                                                                                                     |
+| `claim`                | `issues.list_labels_on_issue`, `issues.set_labels`, `issues.add_assignees`                       | Computes current labels plus/minus the same sets; resolves `@me` to the authenticated login.                                                                        |
+| `release`              | `issues.list_labels_on_issue`, `issues.set_labels`                                               | Adds `ready` only when `requeue=True`; always removes `in_progress`.                                                                                                |
+| `mark_needs_input`     | same label edit                                                                                  | Adds `needs_input`, removes `in_progress` and `ready`.                                                                                                              |
+| `mark_review`          | same label edit                                                                                  | Adds `review`, removes `in_progress` and `ready`.                                                                                                                   |
+| `mark_failed`          | same label edit                                                                                  | Adds `failed`, removes `in_progress`.                                                                                                                               |
+| `upsert_issue_comment` | `issues.list_comments` (paged), `issues.update_comment` or `issues.create_comment`               | Updates the last comment carrying the marker; returns `html_url`.                                                                                                   |
+| `pr_for_branch`        | `pulls.list(head="<owner>:<branch>", state="open", per_page=1)`                                  | Returns first `html_url`, else `None`.                                                                                                                              |
+| `create_pr`            | `pulls.create`, then `issues.add_labels` if labels were requested                                | Returns `html_url`; labels are applied immediately after creation.                                                                                                  |
+| `recent_merged_pulls`  | `pulls.list(state="closed", sort="created", direction="desc", per_page=window)`                  | Filters `merged_at`, excluded labels, malformed items; caps at `limit`; truncates bodies to 4000 chars.                                                             |
+| `upsert_pr_comment`    | issue-comment endpoints with the PR number                                                       | PR conversation comments are issue comments.                                                                                                                        |
 
 The over-fetch window stays `min(limit * 4, 40)`, matching the current
-`gh pr list --limit` window. Because REST `state=closed` includes unmerged
-pull requests, filtering can yield fewer examples than the window; that
-matches the existing contract ("up to `limit`").
+`gh pr list --limit` window. Because REST `state=closed` includes unmerged pull
+requests, filtering can yield fewer examples than the window; that matches the
+existing contract ("up to `limit`").
 
 ## Decisions
 
 - **Use `ghapi` 2.x with `sync=True`.** The rest of coder-bee is synchronous.
 - **Resolve auth through `gh auth token`.** `ghapi` does not read `gh`'s config
-  store itself. Reading the token into memory at client creation is the
-  smallest change that preserves `gh auth login` and avoids persistent token
-  storage.
+  store itself. Reading the token into memory at client creation is the smallest
+  change that preserves `gh auth login` and avoids persistent token storage.
 - **Lazy default client.** Keeps `GitHub(...)` side-effect free and preserves
   the CLI's `CoderBeeError`/`OSError` handling around dry-run listing.
 - **`set_labels` for transitions.** The REST add/remove endpoints can fail when
@@ -143,7 +141,7 @@ matches the existing contract ("up to `limit`").
 - `create_pr` now creates the PR and then applies labels in a second call. A
   label failure leaves the PR open without its labels; the caller sees the
   `GitHubError` and the existing publish flow handles the failure.
-- The over-fetch sample now includes closed-unmerged PRs, so excluded labels
-  can reduce the number of style examples.
+- The over-fetch sample now includes closed-unmerged PRs, so excluded labels can
+  reduce the number of style examples.
 - `ghapi` version 2 pulls in `fastcore`, `fastspec`, and `fasttransport`; the
   dependency surface grows.

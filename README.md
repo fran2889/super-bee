@@ -23,7 +23,7 @@ Anything else is a reported failure, never a silently converted PR.
 
 ## Requirements
 
-- Python 3.12 and [`uv`](https://docs.astral.sh/uv/)
+- Python 3.14 and [`uv`](https://docs.astral.sh/uv/)
 - An authenticated [`gh`](https://cli.github.com/) CLI with the `repo` scope
   (`gh auth login`); super-bee reads that token into memory and never writes it
   to disk, config, logs, or a child-process environment
@@ -67,15 +67,15 @@ To update the pin:
 uv run python scripts/sync_skills.py --ref <40-character-commit-sha>
 ```
 
-Review the diff, update the pin in this README, run `make check` and `make
-smoke`, and commit the tree, `MANIFEST.json`, `SOURCE.md`, and the README
-together. Do not edit the vendored files by hand; super-bee's deviations live
-in `prompts.py`.
+Review the diff, update the pin in this README, run `make check` and
+`make smoke`, and commit the tree, `MANIFEST.json`, `SOURCE.md`, and the README
+together. Do not edit the vendored files by hand; super-bee's deviations live in
+`prompts.py`.
 
 ## Troubleshooting
 
-- **Missing provider key or model error** — set the provider key in `.env` or the
-  environment, and check the `agent` and `model` names in the config.
+- **Missing provider key or model error** — set the provider key in `.env` or
+  the environment, and check the `agent` and `model` names in the config.
 - **`gh` authentication** — run `gh auth login`, then `gh auth status`;
   super-bee needs the `repo` scope.
 - **`repository lock already held`** — another super-bee process is using the
@@ -92,10 +92,10 @@ in `prompts.py`.
 
 Configuration is optional and merged from two YAML files:
 
-| File | Default | Override |
-| --- | --- | --- |
+| File   | Default                                                                    | Override                                     |
+| ------ | -------------------------------------------------------------------------- | -------------------------------------------- |
 | Global | `$XDG_CONFIG_HOME/super-bee/config.yml` (`~/.config/super-bee/config.yml`) | `--global-config`, `SUPER_BEE_GLOBAL_CONFIG` |
-| Repo | `<repo>/.super-bee.yml` on the base branch | `--config`, `SUPER_BEE_CONFIG` |
+| Repo   | `<repo>/.super-bee.yml` on the base branch                                 | `--config`, `SUPER_BEE_CONFIG`               |
 
 Precedence is **CLI flag → environment → repo config → global config → built-in
 default/detection**. Unknown keys are rejected.
@@ -187,14 +187,14 @@ must supply a `model`.
 `verify_command` is repo-scope only. When it is omitted, super-bee detects it
 from the base checkout and requires exactly one candidate:
 
-| Signal | Candidate |
-| --- | --- |
-| `uv.lock` + a `pyproject.toml` mentioning pytest | `uv run pytest -q` |
-| `pytest.ini`, `tox.ini`, or `conftest.py` | `pytest -q` |
-| `package.json` with a `test` script | `npm test` |
-| `Cargo.toml` | `cargo test --quiet` |
-| `go.mod` | `go test ./...` |
-| `Makefile` with a `test:` target | `make test` |
+| Signal                                           | Candidate            |
+| ------------------------------------------------ | -------------------- |
+| `uv.lock` + a `pyproject.toml` mentioning pytest | `uv run pytest -q`   |
+| `pytest.ini`, `tox.ini`, or `conftest.py`        | `pytest -q`          |
+| `package.json` with a `test` script              | `npm test`           |
+| `Cargo.toml`                                     | `cargo test --quiet` |
+| `go.mod`                                         | `go test ./...`      |
+| `Makefile` with a `test:` target                 | `make test`          |
 
 Zero or several candidates is an error; set `verify_command`. The command is
 split with `shlex` and run **without a shell**, so it must be one command, not a
@@ -213,23 +213,23 @@ shell syntax, are rejected.
 `allowed_commands` resolves in this order:
 
 1. An explicit `allowed_commands` in the repo or global config wins.
-2. Otherwise, the detected stack families' curated prefixes replace the
-   built-in defaults; several families union their prefixes.
+2. Otherwise, the detected stack families' curated prefixes replace the built-in
+   defaults; several families union their prefixes.
 3. A repository with no detected family falls back to the built-in defaults.
 4. In every case, the canonical verify command is added as a whole command
-   prefix, so the gate the graph must run is never denied and nothing wider
-   (for example `mvn deploy` from a `mvn test` gate) is permitted.
+   prefix, so the gate the graph must run is never denied and nothing wider (for
+   example `mvn deploy` from a `mvn test` gate) is permitted.
 
 Family detection reads repo markers and the verify command's first token:
 
-| Family | Markers | Prefixes |
-| --- | --- | --- |
-| Python | `uv.lock`, `pyproject.toml`, `pytest.ini`, `tox.ini`, `conftest.py` | `uv run`, `pytest`, `python -m pytest`, `ruff`, `mypy` |
-| Node | `package.json` | `npm test`, `npm run`, `pnpm test`, `pnpm run`, `yarn test`, `yarn run` |
-| Rust | `Cargo.toml` | `cargo test`, `cargo clippy`, `cargo fmt`, `cargo build`, `cargo check` |
-| Go | `go.mod` | `go test`, `go vet`, `go build` |
-| Make | `Makefile` with a `test:` target | `make` |
-| JVM | `gradlew`, `build.gradle`, `build.gradle.kts`, `mvnw`, `pom.xml` | `./gradlew test`, `./gradlew check`, `./gradlew build`, `./mvnw test`, `./mvnw verify`, `./mvnw package` |
+| Family | Markers                                                             | Prefixes                                                                                                 |
+| ------ | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Python | `uv.lock`, `pyproject.toml`, `pytest.ini`, `tox.ini`, `conftest.py` | `uv run`, `pytest`, `python -m pytest`, `ruff`, `mypy`                                                   |
+| Node   | `package.json`                                                      | `npm test`, `npm run`, `pnpm test`, `pnpm run`, `yarn test`, `yarn run`                                  |
+| Rust   | `Cargo.toml`                                                        | `cargo test`, `cargo clippy`, `cargo fmt`, `cargo build`, `cargo check`                                  |
+| Go     | `go.mod`                                                            | `go test`, `go vet`, `go build`                                                                          |
+| Make   | `Makefile` with a `test:` target                                    | `make`                                                                                                   |
+| JVM    | `gradlew`, `build.gradle`, `build.gradle.kts`, `mvnw`, `pom.xml`    | `./gradlew test`, `./gradlew check`, `./gradlew build`, `./mvnw test`, `./mvnw verify`, `./mvnw package` |
 
 The Node family permits exactly these prefixes: bare `yarn` and `pnpm` are not
 allowed, so `yarn publish` and `pnpm publish` cannot match. The built-in
@@ -245,12 +245,12 @@ with an actionable message.
 The LangChain integrations for Anthropic, Google Gemini, and OpenAI ship with
 super-bee, so a plain `uv sync` installs them. Use these model prefixes:
 
-| Provider | Prefix | Environment |
-| --- | --- | --- |
-| Anthropic | `anthropic:` | `ANTHROPIC_API_KEY` |
-| Google Gemini | `google_genai:` | `GOOGLE_API_KEY` |
-| OpenAI | `openai:` | `OPENAI_API_KEY` |
-| OpenCode Go | `opencode-go/` or `opencode-go:` | `OPENCODE_API_KEY` |
+| Provider      | Prefix                           | Environment         |
+| ------------- | -------------------------------- | ------------------- |
+| Anthropic     | `anthropic:`                     | `ANTHROPIC_API_KEY` |
+| Google Gemini | `google_genai:`                  | `GOOGLE_API_KEY`    |
+| OpenAI        | `openai:`                        | `OPENAI_API_KEY`    |
+| OpenCode Go   | `opencode-go/` or `opencode-go:` | `OPENCODE_API_KEY`  |
 
 `google_genai:` is required for Gemini; `google:` and `gemini:` are not Gemini
 API prefixes.
@@ -300,26 +300,26 @@ Repository targets accept `owner/name`, `https://github.com/owner/name`, or
 `git@github.com:owner/name.git`; they are normalized to `owner/name`. Other
 hosts and malformed targets exit 2. There is no `run` subcommand.
 
-`--workers` only affects repository mode; a single issue always runs its
-phases sequentially.
+`--workers` only affects repository mode; a single issue always runs its phases
+sequentially.
 
-`--dry-run` prints the issue or repository, resolved agent profile, model,
-base branch, verify command and its source, worker count, and both config
-paths. For a repository target it also lists the ready issues it would process.
-It may perform a read-only cached clone/fetch to read the repo config and
-detect the verify command, but it never locks, reconciles claims, writes labels,
-or creates worktrees.
+`--dry-run` prints the issue or repository, resolved agent profile, model, base
+branch, verify command and its source, worker count, and both config paths. For
+a repository target it also lists the ready issues it would process. It may
+perform a read-only cached clone/fetch to read the repo config and detect the
+verify command, but it never locks, reconciles claims, writes labels, or creates
+worktrees.
 
 ## Labels and the needs-input loop
 
-| Label | Color | Description |
-| --- | --- | --- |
-| `agent:ready` | `#0E8A16` | Queued for super-bee repository mode. |
-| `agent:in-progress` | `#FBCA04` | Claimed by a super-bee run and assigned to the authenticated account. |
-| `agent:needs-input` | `#D93F0B` | Paused by super-bee until a human answers the open question. |
-| `agent:review` | `#1D76DB` | super-bee opened a pull request and is waiting for human review. |
-| `agent:failed` | `#B60205` | A super-bee run failed and needs attention. |
-| `agent:generated` | `#5319E7` | Applied to pull requests created by super-bee; excluded from style examples. |
+| Label               | Color     | Description                                                                  |
+| ------------------- | --------- | ---------------------------------------------------------------------------- |
+| `agent:ready`       | `#0E8A16` | Queued for super-bee repository mode.                                        |
+| `agent:in-progress` | `#FBCA04` | Claimed by a super-bee run and assigned to the authenticated account.        |
+| `agent:needs-input` | `#D93F0B` | Paused by super-bee until a human answers the open question.                 |
+| `agent:review`      | `#1D76DB` | super-bee opened a pull request and is waiting for human review.             |
+| `agent:failed`      | `#B60205` | A super-bee run failed and needs attention.                                  |
+| `agent:generated`   | `#5319E7` | Applied to pull requests created by super-bee; excluded from style examples. |
 
 Claiming removes `agent:ready`, `agent:needs-input`, and `agent:failed`, and
 adds `agent:in-progress`. A successful run ends on `agent:review`; the failure
@@ -336,9 +336,9 @@ clear best candidate, super-bee posts a comment ending in
 2. Re-add `agent:ready` (or target the issue URL explicitly).
 3. Run the same target again.
 
-The next run reads the comment as authoritative human input, does not re-ask
-the answered question, and edits its previous marker comment instead of posting
-a duplicate.
+The next run reads the comment as authoritative human input, does not re-ask the
+answered question, and edits its previous marker comment instead of posting a
+duplicate.
 
 ## State and concurrency
 
@@ -351,30 +351,29 @@ Every run logs phase transitions to stdout by default:
 
 The phases are `resolve`, `claim`, `prepare`, `name`, `brainstorm`, `design`,
 `design_check`, `plan`, `implement`, `verify`, `review`, `publish`,
-`request_input`, and `failed`.
-No `--verbose` flag is needed; redirect or `tee` the command to keep a log.
+`request_input`, and `failed`. No `--verbose` flag is needed; redirect or `tee`
+the command to keep a log.
 
 All state is local. Under `$XDG_DATA_HOME/super-bee` (default
 `~/.local/share/super-bee`):
 
-| Path | Contents |
-| --- | --- |
-| `workspaces/<owner>__<repo>/repo` | Cached clone (or the configured `repo_path`) and per-issue worktrees. |
+| Path                                  | Contents                                                                                                |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `workspaces/<owner>__<repo>/repo`     | Cached clone (or the configured `repo_path`) and per-issue worktrees.                                   |
 | `claims/<owner>__<repo>/<issue>.json` | The run record: claim source, branch, worktree, and PR URL. It persists after a successful publication. |
-| `locks/<owner>__<repo>.lock` | Repository `flock`; a second local invocation exits 2. |
-| `checkpoints.sqlite` | LangGraph checkpoints, one thread per issue. |
+| `locks/<owner>__<repo>.lock`          | Repository `flock`; a second local invocation exits 2.                                                  |
+| `checkpoints.sqlite`                  | LangGraph checkpoints, one thread per issue.                                                            |
 
 Repository mode lists `agent:ready` issues oldest first and runs at most
 `--workers` independent graph invocations. Each issue gets its own worktree,
-branch, checkpoint thread, and outcome; the base checkout is shared read-only.
-A failure never cancels in-flight work or stops the queue.
+branch, checkpoint thread, and outcome; the base checkout is shared read-only. A
+failure never cancels in-flight work or stops the queue.
 
 Every mutating invocation takes the repository lock before preparing the
 checkout or resolving configuration, then reconciles stale `agent:in-progress`
-claims and ensures labels. The lock is held for the whole mutating invocation;
-a second local process on the same repository exits 2 rather than racing.
-Claiming clears `agent:ready`, `agent:needs-input`, `agent:failed`, and
-`agent:review`.
+claims and ensures labels. The lock is held for the whole mutating invocation; a
+second local process on the same repository exits 2 rather than racing. Claiming
+clears `agent:ready`, `agent:needs-input`, `agent:failed`, and `agent:review`.
 
 Rerunning an issue whose open PR already exists is safe: super-bee does not
 brainstorm or implement again, does not push, and does not open a second PR. It
@@ -399,13 +398,13 @@ take as long as the active model call.
 
 ## Exit codes
 
-| Code | Meaning |
-| --- | --- |
-| `0` | Every processed issue succeeded (`pr` or `needs_input`), including an empty ready queue. |
-| `1` | At least one issue failed or was partial. |
-| `2` | Invalid input, invalid configuration, an unresolvable verify command, or the repository lock is held. |
-| `130` | Handled `SIGINT` (Ctrl-C); active workers were awaited and cleanup ran. |
-| `143` | Handled `SIGTERM`; active workers were awaited and cleanup ran. |
+| Code  | Meaning                                                                                               |
+| ----- | ----------------------------------------------------------------------------------------------------- |
+| `0`   | Every processed issue succeeded (`pr` or `needs_input`), including an empty ready queue.              |
+| `1`   | At least one issue failed or was partial.                                                             |
+| `2`   | Invalid input, invalid configuration, an unresolvable verify command, or the repository lock is held. |
+| `130` | Handled `SIGINT` (Ctrl-C); active workers were awaited and cleanup ran.                               |
+| `143` | Handled `SIGTERM`; active workers were awaited and cleanup ran.                                       |
 
 Single-issue output is `outcome=pr url=...`, `outcome=needs_input url=...`, or
 `outcome=failed reason=...`. Repository mode prints one line per issue plus a
@@ -444,20 +443,20 @@ Neither document is cited in the PR body; the agent reads them only as context.
 dispatches one `task-implementer` per plan task, then one `task-reviewer` for
 that task, and records the result in a structured `ImplementationReport`. The
 controller and implementers use `model`; the task and final reviewers use
-`review_model`. The controller can read the worktree, write only its
-`/ledger/` mount outside the worktree, and read a working-tree diff through a
-dedicated tool. The `task-implementer` gets a filesystem backend rooted at the
-worktree plus one allowlisted command tool; neither subagent has `git` or `gh`
-access. The graph validates the report before committing: every task needs a
-title and a status, every `done` task needs command evidence with an integer
-return code, and a `blocked` task fails the phase. A blocking review finding or
-a failing verification run re-enters `implement` in fix mode: one fresh
-implementer gets the findings or the failing command and output tail, plus the
-prior report, following `receiving-code-review` to verify each finding, push back
-with a technical reason when it is wrong, and write or update a failing test
-before each fix. Completed tasks are not redone. The vendored `/skills/` route
-is mounted read-only with a Deep Agents filesystem permission, so no agent
-phase can edit it. All git history and GitHub writes belong to the graph.
+`review_model`. The controller can read the worktree, write only its `/ledger/`
+mount outside the worktree, and read a working-tree diff through a dedicated
+tool. The `task-implementer` gets a filesystem backend rooted at the worktree
+plus one allowlisted command tool; neither subagent has `git` or `gh` access.
+The graph validates the report before committing: every task needs a title and a
+status, every `done` task needs command evidence with an integer return code,
+and a `blocked` task fails the phase. A blocking review finding or a failing
+verification run re-enters `implement` in fix mode: one fresh implementer gets
+the findings or the failing command and output tail, plus the prior report,
+following `receiving-code-review` to verify each finding, push back with a
+technical reason when it is wrong, and write or update a failing test before
+each fix. Completed tasks are not redone. The vendored `/skills/` route is
+mounted read-only with a Deep Agents filesystem permission, so no agent phase
+can edit it. All git history and GitHub writes belong to the graph.
 
 `verify` runs the resolved canonical command. If the command leaves the tracked
 tree dirty, the graph commits those changes and re-runs once on the settled
@@ -475,15 +474,16 @@ are graded by their effect on a reasonable user.
 - Vendored skill files are byte-identical to the pinned upstream commit; every
   deviation below is applied by `prompts.py`, not by editing the skill files.
 - `brainstorming` normally gates implementation on human approval of the design.
-  super-bee defers that approval to pull-request review, so the reviewer approves
-  the design, plan, and code together.
+  super-bee defers that approval to pull-request review, so the reviewer
+  approves the design, plan, and code together.
 - The builder check's "theirs" pile stops the run through the needs-input path
   instead of an inline conversation; that stop removes the worktree.
 - The reviewer's declined-to-judge lines are surfaced to the PR reviewer instead
   of being ruled on by the executor.
-- The per-task fix cap is `max_review_rounds`, not `subagent-driven-development`'s
-  fixed five. Each round dispatches a fresh implementer with the prior report,
-  because Deep Agents' `task` tool has no child-session resume.
+- The per-task fix cap is `max_review_rounds`, not
+  `subagent-driven-development`'s fixed five. Each round dispatches a fresh
+  implementer with the prior report, because Deep Agents' `task` tool has no
+  child-session resume.
 - `finishing-a-development-branch`'s final suite run is represented by
   `verified_head`, not a literal second run.
 
@@ -493,9 +493,9 @@ per-task verification evidence, unfinished work, review findings, deferred
 minors, reviewer declined-to-judge lines, and the decision table. When the
 implementation report records work left undone, the comment lists it under
 `## Unfinished work`; the graph does not fail the run for it, so it stays
-visible to the PR reviewer. The branch is only ever pushed
-with `git push -u origin <branch>`; super-bee never force-pushes or deletes a
-remote branch.
+visible to the PR reviewer. The branch is only ever pushed with
+`git push -u origin <branch>`; super-bee never force-pushes or deletes a remote
+branch.
 
 The branch name, pull request title, and body are written by the agents, which
 read the repository's `AGENTS.md`, `CONTRIBUTING.md`, and pull request template.
@@ -511,8 +511,8 @@ every superstep yet does not resume; rerun the target to recover.
 
 ## Safety
 
-The target repository is trusted code. An allowed command such as `make` can
-run whatever the repository's scripts contain. Commands run with a sanitized
+The target repository is trusted code. An allowed command such as `make` can run
+whatever the repository's scripts contain. Commands run with a sanitized
 environment (`GH_TOKEN`, `GITHUB_TOKEN`, and `SSH_AUTH_SOCK` removed,
 `GH_CONFIG_DIR` pointed at an empty directory, `GIT_SSH_COMMAND=/bin/false`,
 `GIT_TERMINAL_PROMPT=0`) and a timeout. For untrusted repositories, run the
@@ -521,13 +521,14 @@ whole app in a container or as a dedicated OS user.
 ## Development
 
 ```sh
-uv sync --locked
-uv run --no-sync make check        # fast checks
-uv run --no-sync make check-full   # full local CI gate
+make install                        # uv sync --all-extras --locked
+uv run --no-sync make check         # fast checks
+uv run --no-sync make check-full    # full local CI gate
 ```
 
 Tests never reach the network: `gh`, git remotes, and model calls are injected
-or monkeypatched. The `Makefile` lists every target, and `make help` prints them.
+or monkeypatched. The `Makefile` lists every target, and `make help` prints
+them.
 
 ## Releases
 

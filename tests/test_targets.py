@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 from super_bee.targets import IssueSpec, RepoSpec, parse_target
 
 
@@ -12,7 +15,9 @@ def test_parse_repo_forms():
     assert parse_target("acme/widgets") == parse_target(
         "https://github.com/acme/widgets"
     )
-    assert parse_target("git@github.com:acme/widgets.git").slug == "acme/widgets"
+    t = parse_target("git@github.com:acme/widgets.git")
+    assert isinstance(t, RepoSpec)
+    assert t.slug == "acme/widgets"
 
 
 def test_repo_spec_normalizes_clone_url_and_name():
@@ -25,6 +30,7 @@ def test_repo_spec_normalizes_clone_url_and_name():
 
 def test_issue_spec_normalizes_repo_url():
     t = parse_target("https://github.com/acme/widgets/issues/7")
+    assert isinstance(t, IssueSpec)
     assert t.url == "https://github.com/acme/widgets/issues/7"
     assert t.repo.clone_url == "https://github.com/acme/widgets.git"
 

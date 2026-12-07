@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Prompt builders for the super-bee agent phases.
 
 Every builder is a pure function returning a self-contained prompt string. The

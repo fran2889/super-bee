@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Stop before implementation when brainstorming needs a human decision."""
 
 from __future__ import annotations

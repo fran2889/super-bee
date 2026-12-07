@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Configuration models and global/repo/environment resolution.
 
 Two optional YAML files supply configuration: a global file with agent
@@ -16,7 +19,7 @@ import re
 import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 import yaml
 from pydantic import (
@@ -140,7 +143,7 @@ class LabelSet(BaseModel):
     failed: LabelName = "agent:failed"
     generated: LabelName = "agent:generated"
 
-    def merged_with(self, overrides: dict[str, str]) -> LabelSet:
+    def merged_with(self, overrides: Mapping[LabelKey, str]) -> LabelSet:
         """Return a new label set with the given per-key overrides applied."""
         return LabelSet.model_validate({**self.model_dump(), **overrides})
 
@@ -391,7 +394,10 @@ def _load_model[ModelT: BaseModel](path: Path, model: type[ModelT]) -> ModelT:
     if not path.is_file():
         raise ConfigError(f"cannot read config file {path}: file does not exist")
     try:
-        data = YamlConfigSettingsSource(model, yaml_file=path).yaml_data
+        # YamlConfigSettingsSource is typed for BaseSettings, but the loader only
+        # needs a pydantic model; GlobalConfig and RepoConfig are BaseModel.
+        source = cast(Any, YamlConfigSettingsSource)(model, yaml_file=path)
+        data = source.yaml_data
     except yaml.YAMLError as exc:
         raise ConfigError(f"invalid YAML in config file {path}: {exc}") from exc
     except OSError as exc:
@@ -422,7 +428,9 @@ def load_repo_text(text: str, source: Path | str) -> RepoConfig:
 def _env_settings(env: Mapping[str, str]) -> EnvSettings:
     source = _MappingEnvSource(EnvSettings, env)
     try:
-        return EnvSettings(_build_sources=((source,), {}))
+        # pydantic-settings accepts _build_sources at runtime but omits it from
+        # the public __init__ signature.
+        return EnvSettings(**cast(Any, {"_build_sources": ((source,), {})}))
     except ValidationError as exc:
         raise ConfigError(f"invalid environment configuration:\n{exc}") from exc
 

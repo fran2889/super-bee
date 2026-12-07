@@ -7,25 +7,45 @@ PYTHON_EXE = $(shell $(PYTHON) -c 'import os, sys; print(os.path.abspath(sys.exe
 ACTIONLINT ?= actionlint
 LYCHEE ?= lychee
 ZIZMOR ?= zizmor
+TAPLO ?= taplo
 SOURCES := src/super_bee tests scripts
 
-.PHONY: help install sync format format-check lint lint-fix test coverage build audit workflow-lint workflow-security doc-links check-repo smoke clean check check-full
+.PHONY: help install hooks format format-check format-py format-py-check format-md format-md-check format-toml format-toml-check lint lint-fix lint-yaml type-check check-spdx check-docs check-repo audit clean build smoke test test-coverage check check-full
 
 help: ## Show this help
 	@echo "Usage: make <target>"
 	@echo
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
 
-install: sync ## Install the package and development tools with uv
+install: ## Install the package and dev tools with uv
+	uv sync --all-extras --locked
 
-sync: ## Install everything from uv.lock, failing if the lockfile is stale
-	uv sync --locked
+hooks: ## Use the checked-in git hooks for this repository only
+	git config --local core.hooksPath .githooks
 
-format: ## Format the code with ruff
+format: format-py format-md format-toml ## Format Python, Markdown, and TOML
+
+format-check: format-py-check format-md-check format-toml-check ## Check Python, Markdown, and TOML formatting
+
+format-py: ## Format Python with ruff
 	$(PYTHON) -m ruff format $(SOURCES)
 
-format-check: ## Check formatting
+format-py-check: ## Check Python formatting with ruff
 	$(PYTHON) -m ruff format --check $(SOURCES)
+
+format-md: ## Format and reflow Markdown with mdformat
+	@test -z "$$(git ls-files -co --exclude-standard -- '*/.mdformat.toml')" || { echo "nested .mdformat.toml is not allowed" >&2; exit 1; }
+	git ls-files -z -- '*.md' ':!:CHANGELOG.md' ':!:src/super_bee/skills/**' | xargs -0 $(PYTHON) -m mdformat
+
+format-md-check: ## Check Markdown formatting with mdformat
+	@test -z "$$(git ls-files -co --exclude-standard -- '*/.mdformat.toml')" || { echo "nested .mdformat.toml is not allowed" >&2; exit 1; }
+	git ls-files -z -- '*.md' ':!:CHANGELOG.md' ':!:src/super_bee/skills/**' | xargs -0 $(PYTHON) -m mdformat --check
+
+format-toml: ## Format TOML with taplo
+	git ls-files -z -- '*.toml' | xargs -0 $(TAPLO) fmt --no-auto-config
+
+format-toml-check: ## Check TOML formatting with taplo
+	git ls-files -z -- '*.toml' | xargs -0 $(TAPLO) fmt --check --no-auto-config
 
 lint: ## Lint with ruff
 	$(PYTHON) -m ruff check $(SOURCES)
@@ -33,36 +53,44 @@ lint: ## Lint with ruff
 lint-fix: ## Lint and apply safe fixes
 	$(PYTHON) -m ruff check --fix $(SOURCES)
 
-test: ## Run the test suite
-	$(PYTHON_EXE) -m pytest
+lint-yaml: ## Lint YAML with yamllint
+	git ls-files -z -- '*.yml' '*.yaml' | xargs -0 $(PYTHON) -m yamllint --strict -c .yamllint.yml
 
-coverage: ## Run tests with a coverage report
-	$(PYTHON_EXE) -m pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
+type-check: ## Type check with pyright (strict)
+	$(PYTHON) -m pyright --pythonpath "$(PYTHON_EXE)"
+
+check-spdx: ## Check that every Python source file names its licence
+	$(PYTHON) scripts/check_spdx.py $(SOURCES)
+
+# check-docs overlaps format-check on Markdown and TOML. It is a convenience
+# target for docs-only runs, and make builds each shared target once.
+check-docs: format-md-check format-toml-check lint-yaml ## Check docs and config files only
+
+# Install shellcheck to match CI's actionlint pass. CI always runs zizmor
+# online; pass a token to match it.
+check-repo: ## Run the workflow and link checks
+	$(ACTIONLINT)
+	$(ZIZMOR) .
+	$(LYCHEE) --config .lychee.toml '*.md' docs .github
+
+# Two passes, because neither alone is enough. Given a project path, pip-audit
+# resolves `[project.dependencies]` only, so every tool installed from the extras
+# is invisible to it. `--local` audits what is actually installed, which in CI
+# is this job's own `.[audit]` extra. `--strict` is on the project pass alone: a
+# dependency that will not resolve there means the project metadata is broken and
+# that should fail, while `--local` legitimately skips anything already installed
+# from elsewhere.
+audit: ## Audit dependencies for known vulnerabilities
+	$(PYTHON) -m pip_audit . --skip-editable --strict --progress-spinner off
+	$(PYTHON) -m pip_audit --local --skip-editable --progress-spinner off
+
+clean: ## Remove build artifacts and caches
+	rm -rf build dist .pytest_cache .ruff_cache htmlcov .coverage coverage.xml
 
 build: ## Build the sdist and wheel
 	rm -rf build dist
 	$(PYTHON) -m build
 	$(PYTHON) -m twine check dist/*
-
-# Two passes, because neither alone is enough. Given a project path, pip-audit
-# resolves `[project.dependencies]` only, so every tool installed from the dev
-# group is invisible to it. `--local` audits what is actually installed, which
-# in CI is this job's own environment. `--strict` is on the project pass alone:
-# a dependency that will not resolve there means the project metadata is broken.
-audit: ## Audit dependencies for known vulnerabilities
-	$(PYTHON) -m pip_audit . --skip-editable --strict --progress-spinner off
-	$(PYTHON) -m pip_audit --local --skip-editable --progress-spinner off
-
-workflow-lint: ## Lint the workflow files with actionlint
-	$(ACTIONLINT)
-
-workflow-security: ## Audit the workflows with zizmor
-	$(ZIZMOR) .
-
-doc-links: ## Check documentation links with lychee
-	$(LYCHEE) --config .lychee.toml '*.md' docs .github
-
-check-repo: workflow-lint workflow-security doc-links ## Run the workflow and link checks
 
 # --no-project stops uv from syncing this checkout, so the smoke installs and
 # runs only the built wheel and its declared dependencies. The skills check
@@ -72,9 +100,12 @@ smoke: build ## Run the built wheel's console script in a fresh environment
 	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl super-bee --help
 	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl python scripts/check_wheel_skills.py
 
-clean: ## Remove build artifacts and caches
-	rm -rf build dist .pytest_cache .ruff_cache htmlcov .coverage coverage.xml
+test: ## Run the test suite
+	$(PYTHON_EXE) -m pytest
 
-check: format-check lint test ## Run the fast local checks
+test-coverage: ## Run tests with a coverage report
+	$(PYTHON_EXE) -m pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
 
-check-full: format-check lint check-repo coverage smoke audit ## Run the full local CI gate
+check: format-check lint lint-yaml type-check check-spdx test ## Run the fast local checks
+
+check-full: format-check lint lint-yaml type-check check-spdx check-repo audit smoke test-coverage ## Run the full local CI gate

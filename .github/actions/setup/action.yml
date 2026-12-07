@@ -5,7 +5,11 @@ inputs:
     python-version:
         description: Python version to install
         required: false
-        default: '3.12'
+        default: '3.14'
+    extras:
+        description: One optional-dependency group from pyproject.toml, empty for a runtime install
+        required: false
+        default: ''
 
 # A local action is read from the workspace; the checkout stays in the calling job.
 runs:
@@ -22,4 +26,11 @@ runs:
               activate-environment: true
         - name: Install super-bee from uv.lock
           shell: bash
-          run: uv sync --locked --group dev
+          env:
+              EXTRAS: ${{ inputs.extras }}
+          run: |
+              if [ -n "$EXTRAS" ]; then
+                  uv sync --locked --extra "$EXTRAS"
+              else
+                  uv sync --locked
+              fi

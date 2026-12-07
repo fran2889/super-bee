@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The super-bee command line and its per-invocation orchestration.
 
 The CLI is deliberately thin: it parses one target, resolves configuration and
@@ -15,7 +18,7 @@ import signal
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -376,7 +379,7 @@ def _resolve(args: argparse.Namespace, target: Target) -> _Resolution:
 
 
 @contextmanager
-def _detection_root(checkout: Git, base_sha: str) -> Iterator[Path]:
+def _detection_root(checkout: Git, base_sha: str) -> Generator[Path]:
     """Materialize the base commit's verify-detection inputs in a temp directory.
 
     Detection must read the branch that will actually be checked out, not a
@@ -433,7 +436,7 @@ def _run(resolution: _Resolution, stop: threading.Event) -> int:
 @contextmanager
 def _prepared_repository(
     resolution: _Resolution,
-) -> Iterator[tuple[GitHub, ClaimStore]]:
+) -> Generator[tuple[GitHub, ClaimStore]]:
     """Reconcile stale claims and ensure labels while the lock is already held."""
     github = GitHub(resolution.repo.slug)
     claims = ClaimStore(resolution.data_root / "claims")
@@ -698,7 +701,7 @@ def _display_path(path: Path | None) -> str:
 
 
 @contextmanager
-def _checkpointer(data_root: Path) -> Iterator[Any]:
+def _checkpointer(data_root: Path) -> Generator[Any]:
     path = data_root / "checkpoints.sqlite"
     path.parent.mkdir(parents=True, exist_ok=True)
     with SqliteSaver.from_conn_string(str(path)) as saver:
@@ -706,7 +709,7 @@ def _checkpointer(data_root: Path) -> Iterator[Any]:
 
 
 @contextmanager
-def _signal_handlers() -> Iterator[tuple[threading.Event, list[int]]]:
+def _signal_handlers() -> Generator[tuple[threading.Event, list[int]]]:
     """Turn SIGINT/SIGTERM into a stop event while a batch is running."""
     stop = threading.Event()
     received: list[int] = []

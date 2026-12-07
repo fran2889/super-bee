@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 import json
 
 import pytest
@@ -93,7 +96,7 @@ def test_question_defaults():
 
 def test_question_requires_best_candidate_flag():
     with pytest.raises(ValidationError):
-        Question(question="q", context="c")
+        Question(question="q", context="c")  # pyright: ignore[reportCallIssue]
 
 
 def test_brainstorm_round_trip():

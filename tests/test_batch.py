@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for bounded batch execution across issues."""
 
 from __future__ import annotations
@@ -64,6 +67,7 @@ def test_batch_turns_an_unexpected_exception_into_a_failed_result():
     assert len(results) == 1
     assert results[0].number == 7
     assert results[0].outcome == "failed"
+    assert results[0].error is not None
     assert "RuntimeError: boom" in results[0].error
 
 

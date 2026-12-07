@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """A thin wrapper over the authenticated GitHub API and issue-comment helpers.
 
 GitHub is reached through :mod:`ghapi` using the token the already-authenticated

@@ -1,5 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 import re
 import shutil
+from typing import Any, cast
 
 import pytest
 from deepagents.middleware.filesystem import FilesystemMiddleware
@@ -97,7 +101,7 @@ def _write_through(backend, permissions, path: str, content: str):
         tool_call_id="call-1",
         store=None,
     )
-    return write_tool.func(path, content, runtime)
+    return cast(Any, write_tool).func(path, content, runtime)
 
 
 def _write_through_permissions(seen, path: str, content: str):
@@ -286,7 +290,9 @@ def test_skills_are_read_only_for_every_agent_phase(monkeypatch, tmp_path):
         tool_call_id="call-1",
         store=None,
     )
-    result = write_tool.func("/skills/brainstorming/SKILL.md", "pwned", runtime)
+    result = cast(Any, write_tool).func(
+        "/skills/brainstorming/SKILL.md", "pwned", runtime
+    )
 
     assert result.status == "error"
     assert "permission denied" in result.content

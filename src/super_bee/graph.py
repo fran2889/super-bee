@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Assembly of the deterministic workflow graph.
 
 LangGraph owns the control flow: the graph decides between asking for input,
@@ -67,10 +70,14 @@ _REQUIRED_KEYS = ("issue_url", "repo", "claim_source", "config", "global_config"
 logger = logging.getLogger("super_bee")
 
 
-def _logged(
-    name: str, node: Callable[[GraphState], dict[str, Any]]
-) -> Callable[[GraphState], dict[str, Any]]:
-    """Log a node's start and result on the default ``super_bee`` logger."""
+def _logged(name: str, node: Callable[[GraphState], dict[str, Any]]) -> Any:
+    """Log a node's start and result on the default ``super_bee`` logger.
+
+    LangGraph types ``add_node`` as a union of callable protocols, and pyright
+    cannot match a plain function against them (it reads the ``state`` parameter
+    as keyword-only). The wrapper stays typed at this boundary and is handed to
+    ``add_node`` as ``Any``; the node functions themselves remain fully checked.
+    """
 
     def logged(state: GraphState) -> dict[str, Any]:
         issue = (state.get("issue") or {}).get("number") or state.get("issue_url", "?")
@@ -80,9 +87,9 @@ def _logged(
         except Exception as exc:
             logger.info("issue=%s phase=%s failed error=%s", issue, name, exc)
             raise
-        if isinstance(result, dict) and result.get("error"):
+        if result.get("error"):
             logger.info("issue=%s phase=%s done error=%s", issue, name, result["error"])
-        elif isinstance(result, dict) and result.get("outcome"):
+        elif result.get("outcome"):
             logger.info(
                 "issue=%s phase=%s done outcome=%s",
                 issue,
@@ -100,9 +107,11 @@ def _logged(
 def build_graph(
     services: Services,
     checkpointer: Any | None = None,
-) -> CompiledStateGraph:
+) -> CompiledStateGraph[GraphState, None, GraphState, GraphState]:
     """Compile the workflow graph for one issue's services."""
-    builder = StateGraph(GraphState)
+    builder: StateGraph[GraphState, None, GraphState, GraphState] = StateGraph(
+        GraphState
+    )
 
     builder.add_node("resolve", _logged("resolve", partial(resolve_issue, services)))
     builder.add_node(
@@ -204,7 +213,9 @@ def build_graph(
     return builder.compile(checkpointer=checkpointer)
 
 
-def make_graph(config: RunnableConfig) -> CompiledStateGraph:
+def make_graph(
+    config: RunnableConfig,
+) -> CompiledStateGraph[GraphState, None, GraphState, GraphState]:
     """Build the graph from the configurable values supplied by ``langgraph.json``."""
     configurable = dict(config.get("configurable") or {})
     for key in _REQUIRED_KEYS:
@@ -229,7 +240,11 @@ def _guard(
     return guarded
 
 
-def _forward(builder: StateGraph, node: str, next_node: str) -> None:
+def _forward(
+    builder: StateGraph[GraphState, None, GraphState, GraphState],
+    node: str,
+    next_node: str,
+) -> None:
     """Add an edge that detours to ``failed`` when ``state['error']`` is set."""
 
     def route(state: GraphState) -> str:

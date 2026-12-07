@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Default logging keeps phase lines and drops third-party HTTP noise."""
 
 from __future__ import annotations

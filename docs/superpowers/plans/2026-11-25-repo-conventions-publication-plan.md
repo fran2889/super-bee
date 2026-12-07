@@ -1,48 +1,73 @@
 # Repo-conventions publication Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use
+> superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task. Steps use
+> checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Let the agent own the branch name, PR title, and PR body, following each target repository's own guidance, while coder-bee keeps the git and GitHub primitives and carries no repository style rules.
+**Goal:** Let the agent own the branch name, PR title, and PR body, following
+each target repository's own guidance, while coder-bee keeps the git and GitHub
+primitives and carries no repository style rules.
 
-**Architecture:** `prepare` creates the issue worktree detached at `base_sha`; a new `name` node asks an agent for a branch and creates it; `publish` pushes the branch and runs a publication agent with two thin tools (`open_pull_request`, `recent_merged_pull_requests`). The claim sidecar becomes the run record, gaining `pr_url`, so a re-run can reuse an open PR without a deterministic branch name. Verification, review, and decisions move from the PR body into one upserted PR comment.
+**Architecture:** `prepare` creates the issue worktree detached at `base_sha`; a
+new `name` node asks an agent for a branch and creates it; `publish` pushes the
+branch and runs a publication agent with two thin tools (`open_pull_request`,
+`recent_merged_pull_requests`). The claim sidecar becomes the run record,
+gaining `pr_url`, so a re-run can reuse an open PR without a deterministic
+branch name. Verification, review, and decisions move from the PR body into one
+upserted PR comment.
 
-**Tech Stack:** Python 3.12, LangGraph, Deep Agents, Pydantic v2, pytest, `gh` CLI.
+**Tech Stack:** Python 3.12, LangGraph, Deep Agents, Pydantic v2, pytest, `gh`
+CLI.
 
-**Spec:** `docs/superpowers/specs/2026-11-25-repo-conventions-publication-design.md`
+**Spec:**
+`docs/superpowers/specs/2026-11-25-repo-conventions-publication-design.md`
 
 ## Global Constraints
 
-- No repository style rules in Python. No title regex, heading list, character cap, citation ban, or commit type table.
-- Agents never run `git` or `gh`. The publication agent gets only the tools defined in Task 7.
+- No repository style rules in Python. No title regex, heading list, character
+  cap, citation ban, or commit type table.
+- Agents never run `git` or `gh`. The publication agent gets only the tools
+  defined in Task 7.
 - The naming and publication agents read the worktree read-only.
 - The publication agent's worktree mount denies writes for all operations.
 - Keep the existing command sandbox in `tools.py` unchanged.
 - No backwards-compatibility shims for the `agent/issue-<n>-` branch scheme.
-- Run tests with `uv run pytest`; run one test with `uv run pytest tests/path.py::test_name -q`.
+- Run tests with `uv run pytest`; run one test with
+  `uv run pytest tests/path.py::test_name -q`.
 - Every commit follows Conventional Commits; use the message given in each task.
 - Preserve unrelated working-tree changes.
 
 ## Review Focus
 
-- A publication agent that returns without opening a PR: the node must fail the run and must not mark the issue for review. Task 8 pins it.
-- A chosen branch that exists on `origin` but not locally: naming must reject it, not create a duplicate. Task 6 pins it.
-- `gh` failing while fetching style examples: the tool returns an empty list and publication continues. Task 7 pins it.
-- A sidecar PR URL pointing at a PR that is now closed or merged: `prepare` must start a fresh run, not publish to a dead PR. Task 6 pins it.
-- The evidence comment failing after the PR exists: the outcome is `partial`, the PR stays open, and the claim record keeps its PR URL. Task 8 pins it.
+- A publication agent that returns without opening a PR: the node must fail the
+  run and must not mark the issue for review. Task 8 pins it.
+- A chosen branch that exists on `origin` but not locally: naming must reject
+  it, not create a duplicate. Task 6 pins it.
+- `gh` failing while fetching style examples: the tool returns an empty list and
+  publication continues. Task 7 pins it.
+- A sidecar PR URL pointing at a PR that is now closed or merged: `prepare` must
+  start a fresh run, not publish to a dead PR. Task 6 pins it.
+- The evidence comment failing after the PR exists: the outcome is `partial`,
+  the PR stays open, and the claim record keeps its PR URL. Task 8 pins it.
 
----
+______________________________________________________________________
 
 ### Task 1: Add the `agent:generated` label
 
 **Files:**
+
 - Modify: `src/coder_bee/config.py:46` and `src/coder_bee/config.py:91-104`
 - Modify: `README.md` (label table)
 - Modify: `.coder-bee.example.yml:36-43`
 - Test: `tests/test_config.py`, `tests/test_github.py:276-330`
 
 **Interfaces:**
+
 - Consumes: nothing.
-- Produces: `LabelSet.generated: str`, default `"agent:generated"`; `LabelKey` includes `"generated"`.
+
+- Produces: `LabelSet.generated: str`, default `"agent:generated"`; `LabelKey`
+  includes `"generated"`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -56,7 +81,9 @@ def test_generated_label_defaults_and_can_be_overridden():
     )
 ```
 
-In `tests/test_github.py`, update `test_ensure_labels_creates_only_missing_labels` so the queued output has `[""] * 5` and the expected created names are:
+In `tests/test_github.py`, update
+`test_ensure_labels_creates_only_missing_labels` so the queued output has
+`[""] * 5` and the expected created names are:
 
 ```python
 assert [call[3] for call in r.calls[1:]] == [
@@ -68,12 +95,16 @@ assert [call[3] for call in r.calls[1:]] == [
 ]
 ```
 
-Add `{"name": "agent:generated"}` to the existing-names list in `test_ensure_labels_creates_nothing_when_all_exist`, and change the dedup test's `FakeRunner` outputs to `[""] * 6`.
+Add `{"name": "agent:generated"}` to the existing-names list in
+`test_ensure_labels_creates_nothing_when_all_exist`, and change the dedup test's
+`FakeRunner` outputs to `[""] * 6`.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_config.py::test_generated_label_defaults_and_can_be_overridden tests/test_github.py::test_ensure_labels_creates_only_missing_labels -q`
-Expected: FAIL with `AttributeError: 'LabelSet' object has no attribute 'generated'`.
+Run:
+`uv run pytest tests/test_config.py::test_generated_label_defaults_and_can_be_overridden tests/test_github.py::test_ensure_labels_creates_only_missing_labels -q`
+Expected: FAIL with
+`AttributeError: 'LabelSet' object has no attribute 'generated'`.
 
 - [ ] **Step 3: Implement the label**
 
@@ -101,8 +132,8 @@ class LabelSet(BaseModel):
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `uv run pytest tests/test_config.py tests/test_github.py -q`
-Expected: PASS.
+Run: `uv run pytest tests/test_config.py tests/test_github.py -q` Expected:
+PASS.
 
 - [ ] **Step 5: Document the label and commit**
 
@@ -123,18 +154,24 @@ git add src/coder_bee/config.py tests/test_config.py tests/test_github.py README
 git commit -m "feat(labels): add a generated label for PR provenance"
 ```
 
----
+______________________________________________________________________
 
 ### Task 2: Record the PR URL in the claim sidecar
 
 **Files:**
-- Modify: `src/coder_bee/claims.py:23-31`, `src/coder_bee/claims.py:53-66`, `src/coder_bee/claims.py:110-140`
+
+- Modify: `src/coder_bee/claims.py:23-31`, `src/coder_bee/claims.py:53-66`,
+  `src/coder_bee/claims.py:110-140`
 - Modify: `src/coder_bee/nodes/claim.py:14-24`
 - Test: `tests/test_claims.py`, `tests/test_nodes_planning.py:55-85`
 
 **Interfaces:**
+
 - Consumes: nothing.
-- Produces: `ClaimRecord.pr_url: str` (default `""`); `ClaimStore.write` persists it; `claim_issue` preserves an existing record's `branch`, `worktree`, and `pr_url`.
+
+- Produces: `ClaimRecord.pr_url: str` (default `""`); `ClaimStore.write`
+  persists it; `claim_issue` preserves an existing record's `branch`,
+  `worktree`, and `pr_url`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -174,12 +211,15 @@ def test_claim_preserves_a_published_record(fakes, state):
     )
 ```
 
-Use the imports already present in that file (`REPO`, `ISSUE_NUMBER`, `ClaimRecord`); add `ClaimRecord` to the imports.
+Use the imports already present in that file (`REPO`, `ISSUE_NUMBER`,
+`ClaimRecord`); add `ClaimRecord` to the imports.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_claims.py::test_claim_record_round_trips_the_pr_url tests/test_nodes_planning.py::test_claim_preserves_a_published_record -q`
-Expected: FAIL with `TypeError: ClaimRecord.__init__() takes 5 positional arguments but 6 were given`.
+Run:
+`uv run pytest tests/test_claims.py::test_claim_record_round_trips_the_pr_url tests/test_nodes_planning.py::test_claim_preserves_a_published_record -q`
+Expected: FAIL with
+`TypeError: ClaimRecord.__init__() takes 5 positional arguments but 6 were given`.
 
 - [ ] **Step 3: Implement the field and the preservation**
 
@@ -197,7 +237,8 @@ class ClaimRecord:
     pr_url: str = ""
 ```
 
-Add `"pr_url": record.pr_url` to the payload in `write`. In `_record`, read it defensively:
+Add `"pr_url": record.pr_url` to the payload in `write`. In `_record`, read it
+defensively:
 
 ```python
     pr_url = data.get("pr_url", "")
@@ -250,18 +291,22 @@ git add src/coder_bee/claims.py src/coder_bee/nodes/claim.py tests/test_claims.p
 git commit -m "feat(claims): record the pull request URL on the run sidecar"
 ```
 
----
+______________________________________________________________________
 
 ### Task 3: Detached worktrees and agent-chosen branches
 
 **Files:**
+
 - Modify: `src/coder_bee/gitops.py:42-45`, `src/coder_bee/gitops.py:191-215`
 - Test: `tests/test_gitops.py`
 - Test double: `tests/conftest.py` (`FakeGit`)
 
 **Interfaces:**
+
 - Consumes: nothing.
+
 - Produces:
+
   - `Worktree.branch: str | None`
   - `Git.add_worktree(self, path: Path, branch: str | None, base_sha: str) -> Worktree`
   - `Git.create_branch(self, branch: str) -> None`
@@ -307,8 +352,10 @@ def test_branch_name_valid_rejects_bad_refs(tmp_path):
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_gitops.py -k "detached or create_branch or branch_name_valid" -q`
-Expected: FAIL with `TypeError` for the detached call and `AttributeError` for the new methods.
+Run:
+`uv run pytest tests/test_gitops.py -k "detached or create_branch or branch_name_valid" -q`
+Expected: FAIL with `TypeError` for the detached call and `AttributeError` for
+the new methods.
 
 - [ ] **Step 3: Implement the git primitives**
 
@@ -367,7 +414,9 @@ class Worktree:
 
 Import `replace` from `dataclasses`.
 
-Update `tests/conftest.py`'s `FakeGit.add_worktree` to accept `branch: str | None`, record `WorktreeRef(path, branch)`, add the branch only when it is not `None`, and add `create_branch` / `branch_name_valid`:
+Update `tests/conftest.py`'s `FakeGit.add_worktree` to accept
+`branch: str | None`, record `WorktreeRef(path, branch)`, add the branch only
+when it is not `None`, and add `create_branch` / `branch_name_valid`:
 
 ```python
     def create_branch(self, branch: str) -> None:
@@ -383,8 +432,7 @@ Update `tests/conftest.py`'s `FakeGit.add_worktree` to accept `branch: str | Non
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `uv run pytest tests/test_gitops.py -q`
-Expected: PASS.
+Run: `uv run pytest tests/test_gitops.py -q` Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -393,18 +441,22 @@ git add src/coder_bee/gitops.py tests/test_gitops.py tests/conftest.py
 git commit -m "feat(git): support detached worktrees and agent-chosen branches"
 ```
 
----
+______________________________________________________________________
 
 ### Task 4: PR labels and merged-PR style examples
 
 **Files:**
+
 - Modify: `src/coder_bee/github.py:306-322`
 - Test: `tests/test_github.py`
 - Test double: `tests/conftest.py` (`FakeGitHub`)
 
 **Interfaces:**
+
 - Consumes: `LabelSet.generated` from Task 1.
+
 - Produces:
+
   - `GitHub.create_pr(*, title, body, branch, base, labels: Sequence[str] = ()) -> str`
   - `PullRequestSummary(number: int, title: str, body: str)`
   - `GitHub.recent_merged_pulls(limit: int, *, exclude_labels: Sequence[str] = ()) -> list[PullRequestSummary]`
@@ -464,7 +516,9 @@ def test_recent_merged_pulls_degrades_to_empty_on_failure(monkeypatch):
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run pytest tests/test_github.py -k "labels or recent_merged" -q`
-Expected: FAIL with `TypeError: create_pr() got an unexpected keyword argument 'labels'` and `AttributeError: 'GitHub' object has no attribute 'recent_merged_pulls'`.
+Expected: FAIL with
+`TypeError: create_pr() got an unexpected keyword argument 'labels'` and
+`AttributeError: 'GitHub' object has no attribute 'recent_merged_pulls'`.
 
 - [ ] **Step 3: Implement the primitives**
 
@@ -544,9 +598,11 @@ class PullRequestSummary:
         return pulls
 ```
 
-Import `Sequence` from `collections.abc` and `dataclass` from `dataclasses` in `github.py`.
+Import `Sequence` from `collections.abc` and `dataclass` from `dataclasses` in
+`github.py`.
 
-Update `FakeGitHub.create_pr` to accept and record `labels`, and add a `recent_pulls` list plus `recent_merged_pulls`:
+Update `FakeGitHub.create_pr` to accept and record `labels`, and add a
+`recent_pulls` list plus `recent_merged_pulls`:
 
 ```python
     def create_pr(self, *, title, body, branch, base, labels=()):
@@ -563,8 +619,7 @@ Update `FakeGitHub.create_pr` to accept and record `labels`, and add a `recent_p
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `uv run pytest tests/test_github.py -q`
-Expected: PASS.
+Run: `uv run pytest tests/test_github.py -q` Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -573,11 +628,12 @@ git add src/coder_bee/github.py tests/test_github.py tests/conftest.py
 git commit -m "feat(github): label created PRs and read merged PRs as examples"
 ```
 
----
+______________________________________________________________________
 
 ### Task 5: The naming agent contract
 
 **Files:**
+
 - Modify: `src/coder_bee/schemas.py`
 - Modify: `src/coder_bee/prompts.py`
 - Modify: `src/coder_bee/agents.py:52-77`, `src/coder_bee/agents.py:120-170`
@@ -585,8 +641,11 @@ git commit -m "feat(github): label created PRs and read merged PRs as examples"
 - Test double: `tests/conftest.py` (`FakeAgents`)
 
 **Interfaces:**
+
 - Consumes: `AgentContext` (unchanged).
+
 - Produces:
+
   - `NameResult(branch: str, rationale: str)`
   - `AgentBackend.name(self, ctx: AgentContext, previous: str = "", reason: str = "") -> NameResult`
   - `prompts.name_prompt(issue: Issue, instructions: str = "", previous: str = "", reason: str = "") -> str`
@@ -617,7 +676,8 @@ def test_name_prompt_points_at_repository_guidance_and_carries_a_rejection():
     assert "fix/" not in prompt
 ```
 
-In `tests/test_agents.py`, add `NameResult` to the `coder_bee.schemas` import and mirror `test_brainstorm_uses_structured_output_and_skill_route`:
+In `tests/test_agents.py`, add `NameResult` to the `coder_bee.schemas` import
+and mirror `test_brainstorm_uses_structured_output_and_skill_route`:
 
 ```python
 def test_name_uses_structured_output_and_denies_writes(monkeypatch, tmp_path):
@@ -653,7 +713,8 @@ def test_name_uses_structured_output_and_denies_writes(monkeypatch, tmp_path):
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run pytest tests/test_prompts.py tests/test_agents.py -k "name" -q`
-Expected: FAIL with `ImportError` / `AttributeError` for `NameResult`, `name_prompt`, and `name`.
+Expected: FAIL with `ImportError` / `AttributeError` for `NameResult`,
+`name_prompt`, and `name`.
 
 - [ ] **Step 3: Implement the schema, prompt, and backend method**
 
@@ -772,8 +833,8 @@ Import `NameResult` in `tests/conftest.py`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `uv run pytest tests/test_prompts.py tests/test_agents.py -q`
-Expected: PASS.
+Run: `uv run pytest tests/test_prompts.py tests/test_agents.py -q` Expected:
+PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -782,11 +843,12 @@ git add src/coder_bee/schemas.py src/coder_bee/prompts.py src/coder_bee/agents.p
 git commit -m "feat(agents): add a naming agent that reads the repository guidance"
 ```
 
----
+______________________________________________________________________
 
 ### Task 6: Detached prepare and the `name` node
 
 **Files:**
+
 - Modify: `src/coder_bee/nodes/prepare.py`
 - Create: `src/coder_bee/nodes/name.py`
 - Modify: `src/coder_bee/graph.py:120-140`
@@ -794,15 +856,21 @@ git commit -m "feat(agents): add a naming agent that reads the repository guidan
 - Test double: `tests/conftest.py`
 
 **Interfaces:**
-- Consumes: `ClaimRecord` (Task 2), `Git.add_worktree(..., branch=None, ...)`, `create_branch`, `branch_name_valid` (Task 3), `AgentBackend.name` (Task 5).
+
+- Consumes: `ClaimRecord` (Task 2), `Git.add_worktree(..., branch=None, ...)`,
+  `create_branch`, `branch_name_valid` (Task 3), `AgentBackend.name` (Task 5).
+
 - Produces:
-  - `prepare_worktree` creates a detached worktree and returns `{"branch": "", "worktree_path": str, "worktree_base_sha": str, "existing_pr_url": None}`.
+
+  - `prepare_worktree` creates a detached worktree and returns
+    `{"branch": "", "worktree_path": str, "worktree_base_sha": str, "existing_pr_url": None}`.
   - `route_after_prepare(state) -> Literal["publish", "name", "failed"]`
   - `name_branch(services, state) -> {"branch": str}`
 
 - [ ] **Step 1: Write the failing tests**
 
-In `tests/test_nodes_planning.py`, add these imports and local constants at the top (the file does not import the conftest constants today):
+In `tests/test_nodes_planning.py`, add these imports and local constants at the
+top (the file does not import the conftest constants today):
 
 ```python
 from coder_bee.claims import ClaimRecord
@@ -912,7 +980,9 @@ def test_name_falls_back_after_two_rejections(fakes, state):
     assert out == {"branch": f"agent/issue-{ISSUE_NUMBER}-{ISSUE_SLUG}"}
 ```
 
-In `tests/test_graph.py`, update `BRANCH = "fix/oauth-redirect-callback"`, add `labels` to the expected `created_prs` entry (`["agent:generated"]`), and replace the success assertion `fakes.claims.read(REPO, 7) is None` with:
+In `tests/test_graph.py`, update `BRANCH = "fix/oauth-redirect-callback"`, add
+`labels` to the expected `created_prs` entry (`["agent:generated"]`), and
+replace the success assertion `fakes.claims.read(REPO, 7) is None` with:
 
 ```python
     record = fakes.claims.read(REPO, 7)
@@ -927,12 +997,15 @@ Extend `test_rerun_after_a_pr_reuses_it_without_implementing_or_failing` with:
     assert fakes.agents.name_calls == [("", "")]
 ```
 
-The second run must not re-implement or re-review, which the existing assertions already cover.
+The second run must not re-implement or re-review, which the existing assertions
+already cover.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_nodes_planning.py -k "prepare or name" tests/test_graph.py -q`
-Expected: FAIL because `prepare_worktree` still creates a branch, `route_after_prepare` returns `brainstorm`, and `name_branch` does not exist.
+Run:
+`uv run pytest tests/test_nodes_planning.py -k "prepare or name" tests/test_graph.py -q`
+Expected: FAIL because `prepare_worktree` still creates a branch,
+`route_after_prepare` returns `brainstorm`, and `name_branch` does not exist.
 
 - [ ] **Step 3: Implement the node and the routing**
 
@@ -1107,7 +1180,8 @@ def _record(services: Services, state: GraphState, branch: str) -> None:
     )
 ```
 
-In `graph.py`, import `name_branch`, register the node, change the prepare routes, and forward `name` to `brainstorm`:
+In `graph.py`, import `name_branch`, register the node, change the prepare
+routes, and forward `name` to `brainstorm`:
 
 ```python
 from coder_bee.nodes.name import name_branch
@@ -1136,23 +1210,30 @@ git add src/coder_bee/nodes/prepare.py src/coder_bee/nodes/name.py src/coder_bee
 git commit -m "feat(nodes): prepare a detached worktree and name the branch with an agent"
 ```
 
----
+______________________________________________________________________
 
 ### Task 7: Thin publication tools
 
 **Files:**
+
 - Modify: `src/coder_bee/tools.py`
 - Test: `tests/test_tools.py`
 
 **Interfaces:**
-- Consumes: `GitHub.create_pr(... labels=...)`, `GitHub.recent_merged_pulls(...)` (Task 4).
+
+- Consumes: `GitHub.create_pr(... labels=...)`,
+  `GitHub.recent_merged_pulls(...)` (Task 4).
+
 - Produces:
+
   - `make_open_pull_request_tool(github: GitHub, *, branch: str, base: str, labels: Sequence[str]) -> Callable[[str, str], str]`
   - `make_recent_pull_requests_tool(github: GitHub, *, exclude_labels: Sequence[str]) -> Callable[[int], str]`
 
 - [ ] **Step 1: Write the failing tests**
 
-In `tests/test_tools.py`, add the factories to the `coder_bee.tools` import, `GitHubError` from `coder_bee.errors`, and `PullRequestSummary` from `coder_bee.github`, then use a small stub:
+In `tests/test_tools.py`, add the factories to the `coder_bee.tools` import,
+`GitHubError` from `coder_bee.errors`, and `PullRequestSummary` from
+`coder_bee.github`, then use a small stub:
 
 ```python
 class StubGitHub:
@@ -1218,7 +1299,8 @@ def test_recent_pull_requests_formats_and_caps_the_examples(monkeypatch):
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_tools.py -k "open_pull_request or recent_pull" -q`
+Run:
+`uv run pytest tests/test_tools.py -k "open_pull_request or recent_pull" -q`
 Expected: FAIL with `ImportError` for the two factories.
 
 - [ ] **Step 3: Implement the tools**
@@ -1284,12 +1366,12 @@ def make_recent_pull_requests_tool(
     return recent_merged_pull_requests
 ```
 
-Add imports: `GitHub` from `coder_bee.github`; `StructuredTool` is already imported.
+Add imports: `GitHub` from `coder_bee.github`; `StructuredTool` is already
+imported.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `uv run pytest tests/test_tools.py -q`
-Expected: PASS.
+Run: `uv run pytest tests/test_tools.py -q` Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -1298,23 +1380,32 @@ git add src/coder_bee/tools.py tests/test_tools.py
 git commit -m "feat(tools): add open-pull-request and merged-PR example tools"
 ```
 
----
+______________________________________________________________________
 
 ### Task 8: The publication agent and publish rewrite
 
 **Files:**
+
 - Modify: `src/coder_bee/prompts.py`
 - Modify: `src/coder_bee/agents.py`
 - Modify: `src/coder_bee/nodes/publish.py`
-- Test: `tests/test_prompts.py`, `tests/test_agents.py`, `tests/test_nodes_execution.py`, `tests/test_graph.py`
+- Test: `tests/test_prompts.py`, `tests/test_agents.py`,
+  `tests/test_nodes_execution.py`, `tests/test_graph.py`
 - Test double: `tests/conftest.py`
 
 **Interfaces:**
-- Consumes: `make_open_pull_request_tool`, `make_recent_pull_requests_tool` (Task 7); `ClaimRecord.pr_url` (Task 2); `review_from_state`, `minor_findings`, `blocking_findings` (existing).
+
+- Consumes: `make_open_pull_request_tool`, `make_recent_pull_requests_tool`
+  (Task 7); `ClaimRecord.pr_url` (Task 2); `review_from_state`,
+  `minor_findings`, `blocking_findings` (existing).
+
 - Produces:
+
   - `AgentBackend.publish(self, ctx: AgentContext, tools: Sequence[Any]) -> str`
   - `prompts.publish_prompt(issue: Issue, instructions: str = "") -> str`
-  - `publish_issue` returns `{"outcome": "pr" | "partial" | "failed", "pr_url": str | None, "comment_url": str | None}` and keeps the claim record.
+  - `publish_issue` returns
+    `{"outcome": "pr" | "partial" | "failed", "pr_url": str | None, "comment_url": str | None}`
+    and keeps the claim record.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1451,7 +1542,15 @@ def test_publish_comment_failure_is_partial_and_keeps_the_pr(fakes, state):
     assert record is not None and record.pr_url
 ```
 
-Delete the tests that asserted evidence and review content in the PR body (`test_publish_body_carries_the_required_evidence`, `test_publish_lists_minor_findings_as_non_blocking`, `test_publish_omits_non_blocking_section_without_minor_findings`, `test_publish_body_fence_survives_backticks_in_evidence`, `test_publish_only_logs_decisions_made_without_the_user`); their content is now the comment, covered above. Keep `test_decisions_table_includes_escaped_alternatives` by pointing it at `fakes.github.pr_comments[-1]`.
+Delete the tests that asserted evidence and review content in the PR body
+(`test_publish_body_carries_the_required_evidence`,
+`test_publish_lists_minor_findings_as_non_blocking`,
+`test_publish_omits_non_blocking_section_without_minor_findings`,
+`test_publish_body_fence_survives_backticks_in_evidence`,
+`test_publish_only_logs_decisions_made_without_the_user`); their content is now
+the comment, covered above. Keep
+`test_decisions_table_includes_escaped_alternatives` by pointing it at
+`fakes.github.pr_comments[-1]`.
 
 Update `FakeAgents`:
 
@@ -1472,8 +1571,10 @@ Update `FakeAgents`:
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_prompts.py tests/test_agents.py tests/test_nodes_execution.py -k "publish" -q`
-Expected: FAIL because `publish_prompt`, `AgentBackend.publish`, and the new publish flow do not exist.
+Run:
+`uv run pytest tests/test_prompts.py tests/test_agents.py tests/test_nodes_execution.py -k "publish" -q`
+Expected: FAIL because `publish_prompt`, `AgentBackend.publish`, and the new
+publish flow do not exist.
 
 - [ ] **Step 3: Implement the prompt, backend method, and node**
 
@@ -1634,9 +1735,12 @@ def _evidence_comment(state: GraphState) -> str | None:
     return "\n\n".join(sections) + f"\n\n{DECISIONS_MARKER}\n"
 ```
 
-Move the existing table rendering into `_decisions_section(decisions)` (same content as today's `_decisions_comment` minus the marker).
+Move the existing table rendering into `_decisions_section(decisions)` (same
+content as today's `_decisions_comment` minus the marker).
 
-`_note_missing_evidence` is the renamed `_note_missing_decision_log` with text "The pull request is ready for review, but the evidence comment could not be posted after N attempts."
+`_note_missing_evidence` is the renamed `_note_missing_decision_log` with text
+"The pull request is ready for review, but the evidence comment could not be
+posted after N attempts."
 
 `_record_pr`:
 
@@ -1660,11 +1764,15 @@ def _record_pr(services: Services, state: GraphState, pr_url: str) -> None:
     )
 ```
 
-Keep `_remove_published_worktree` and `_agent_decisions` as they are. Remove `_pr_body`, `_section`, `_review_summary`, `_findings_list` and the old body-only helpers if they are no longer used; keep `_fenced`, `_finding_line`, `_table_cell`.
+Keep `_remove_published_worktree` and `_agent_decisions` as they are. Remove
+`_pr_body`, `_section`, `_review_summary`, `_findings_list` and the old
+body-only helpers if they are no longer used; keep `_fenced`, `_finding_line`,
+`_table_cell`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `uv run pytest tests/test_prompts.py tests/test_agents.py tests/test_nodes_execution.py tests/test_graph.py -q`
+Run:
+`uv run pytest tests/test_prompts.py tests/test_agents.py tests/test_nodes_execution.py tests/test_graph.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -1674,22 +1782,28 @@ git add src/coder_bee/prompts.py src/coder_bee/agents.py src/coder_bee/nodes/pub
 git commit -m "feat(publish): let the agent write the pull request"
 ```
 
----
+______________________________________________________________________
 
 ### Task 9: Recovery without the branch prefix
 
 **Files:**
+
 - Modify: `src/coder_bee/recovery.py:128-165`
 - Modify: `src/coder_bee/gitops.py` (remove `branches_with_prefix`)
 - Test: `tests/test_recovery.py`, `tests/test_gitops.py`, `tests/test_cli.py`
 
 **Interfaces:**
-- Consumes: `ClaimRecord.branch` (Task 2), worktree paths from `prepare` (Task 6).
-- Produces: `_branch` and `_worktree` identify a run by the sidecar branch, then the worktree whose basename starts `issue-<n>-`.
+
+- Consumes: `ClaimRecord.branch` (Task 2), worktree paths from `prepare` (Task
+  6).
+
+- Produces: `_branch` and `_worktree` identify a run by the sidecar branch, then
+  the worktree whose basename starts `issue-<n>-`.
 
 - [ ] **Step 1: Write the failing tests**
 
-In `tests/test_recovery.py`, add `from coder_bee.recovery import _branch` to the imports and add:
+In `tests/test_recovery.py`, add `from coder_bee.recovery import _branch` to the
+imports and add:
 
 ```python
 def test_branch_is_found_from_the_worktree_path_without_a_sidecar(git):
@@ -1708,7 +1822,8 @@ def test_branch_is_empty_for_a_detached_worktree(git):
     assert _branch(git, 7, None) == ""
 ```
 
-Also delete `branches_with_prefix` from the file's `FakeGit`, and update the two tests that depended on the prefix:
+Also delete `branches_with_prefix` from the file's `FakeGit`, and update the two
+tests that depended on the prefix:
 
 ```python
 # in test_cleanup_removes_a_real_linked_worktree_before_deleting_its_branch
@@ -1729,12 +1844,14 @@ def test_cleanup_without_a_claim_finds_the_branch_by_worktree_path(git, labels):
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_recovery.py -k "worktree_path" -q`
-Expected: FAIL because `_branch` only scans `agent/issue-<n>-`.
+Run: `uv run pytest tests/test_recovery.py -k "worktree_path" -q` Expected: FAIL
+because `_branch` only scans `agent/issue-<n>-`.
 
 - [ ] **Step 3: Implement path-based recovery**
 
-In `recovery.py`, replace `_branch` and update the `_worktree` docstring; `_worktree` itself already falls back to the claim path and needs no logic change:
+In `recovery.py`, replace `_branch` and update the `_worktree` docstring;
+`_worktree` itself already falls back to the claim path and needs no logic
+change:
 
 ```python
 def _branch(git: Git, issue: int, claim: ClaimRecord | None) -> str:
@@ -1755,22 +1872,29 @@ def _issue_worktree(git: Git, issue: int) -> WorktreeRef | None:
     return None
 ```
 
-Change the `_worktree` docstring to say the worktree is found by branch, then by the sidecar path, so a deleted local branch is still covered.
+Change the `_worktree` docstring to say the worktree is found by branch, then by
+the sidecar path, so a deleted local branch is still covered.
 
-`cleanup_issue` already calls `_branch` then `_worktree`; no other change is needed there.
+`cleanup_issue` already calls `_branch` then `_worktree`; no other change is
+needed there.
 
-Remove `Git.branches_with_prefix` from `gitops.py` and its test in `tests/test_gitops.py`:
+Remove `Git.branches_with_prefix` from `gitops.py` and its test in
+`tests/test_gitops.py`:
 
 ```python
 def test_branch_helpers(tmp_path):
     ...
 ```
 
-Keep the `branch_exists` / `remote_branch_exists` assertions; delete only the `branches_with_prefix` block. Update `FakeGit` by deleting `branches_with_prefix` and any test that calls it. Check `tests/test_cli.py` for direct calls and update them to use the path-based lookup.
+Keep the `branch_exists` / `remote_branch_exists` assertions; delete only the
+`branches_with_prefix` block. Update `FakeGit` by deleting
+`branches_with_prefix` and any test that calls it. Check `tests/test_cli.py` for
+direct calls and update them to use the path-based lookup.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `uv run pytest tests/test_recovery.py tests/test_gitops.py tests/test_cli.py -q`
+Run:
+`uv run pytest tests/test_recovery.py tests/test_gitops.py tests/test_cli.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -1780,26 +1904,37 @@ git add src/coder_bee/recovery.py src/coder_bee/gitops.py tests/test_recovery.py
 git commit -m "refactor(recovery): identify runs by sidecar and worktree path"
 ```
 
----
+______________________________________________________________________
 
 ### Task 10: Documentation and full verification
 
 **Files:**
+
 - Modify: `README.md` (publication flow, label table already updated in Task 1)
-- Modify: `docs/superpowers/specs/2026-11-25-repo-conventions-publication-design.md` only if implementation changes a decision (do not rewrite it otherwise)
+- Modify:
+  `docs/superpowers/specs/2026-11-25-repo-conventions-publication-design.md`
+  only if implementation changes a decision (do not rewrite it otherwise)
 
 **Interfaces:**
+
 - Consumes: everything above.
+
 - Produces: no code.
 
 - [ ] **Step 1: Update the README flow**
 
 Make these concrete replacements in `README.md`:
 
-1. In the graph diagram, change the non-PR branch from `-> brainstorm` to `-> name -> brainstorm`.
-2. Replace "The decision log is not regenerated on this path, so a prior `partial` decision log is not repaired." with "The evidence comment is not regenerated on this path."
-3. Replace "and linked from the PR body." with "Neither document is cited in the PR body; the agent reads them only as context."
-4. Replace "the PR body also lists non-blocking review findings and verification evidence" with "the same PR comment lists non-blocking review findings and verification evidence".
+1. In the graph diagram, change the non-PR branch from `-> brainstorm` to
+   `-> name -> brainstorm`.
+2. Replace "The decision log is not regenerated on this path, so a prior
+   `partial` decision log is not repaired." with "The evidence comment is not
+   regenerated on this path."
+3. Replace "and linked from the PR body." with "Neither document is cited in the
+   PR body; the agent reads them only as context."
+4. Replace "the PR body also lists non-blocking review findings and verification
+   evidence" with "the same PR comment lists non-blocking review findings and
+   verification evidence".
 5. Add after the description of a run:
 
 ```markdown
@@ -1812,18 +1947,20 @@ can read.
 
 - [ ] **Step 2: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS, no failures.
+Run: `uv run pytest -q` Expected: PASS, no failures.
 
 - [ ] **Step 3: Check for stale references**
 
-Run: `grep -rn "branches_with_prefix\|_pr_body\|Deviation from superpowers\|Design and plan" src tests README.md`
-Expected: no matches in `src/` or `tests/`; the design doc is allowed to mention the removed sections.
+Run:
+`grep -rn "branches_with_prefix\|_pr_body\|Deviation from superpowers\|Design and plan" src tests README.md`
+Expected: no matches in `src/` or `tests/`; the design doc is allowed to mention
+the removed sections.
 
 - [ ] **Step 4: Run the linter if the environment has one**
 
 Run: `uv run ruff check src tests && uv run ruff format --check src tests`
-Expected: PASS. If ruff is not installed, record that and continue; the project's configured gate is `pytest`.
+Expected: PASS. If ruff is not installed, record that and continue; the
+project's configured gate is `pytest`.
 
 - [ ] **Step 5: Commit**
 

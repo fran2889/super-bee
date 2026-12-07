@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Bounded, failure-isolating execution of one issue per worker.
 
 The graph is single-issue and sequential. This module only decides how many

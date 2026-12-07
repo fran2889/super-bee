@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The checkpointed state threaded through the workflow graph.
 
 LangGraph merges node return values into this mapping. Only ``issue_url``,

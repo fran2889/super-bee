@@ -1,7 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 import os
 import shutil
 import subprocess
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastcore.foundation import L
@@ -75,14 +79,14 @@ class FakeGhApi:
     """A stateful, REST-shaped fake of the ``ghapi`` groups super-bee uses."""
 
     def __init__(self):
-        self.calls = []
-        self.failure = None
-        self.issue = _issue_payload()
-        self.issue_list = []
-        self.comment_pages = [[]]
-        self.label_pages = [[]]
-        self.issue_labels = [{"name": "agent:ready"}]
-        self.pull_list = []
+        self.calls: list[Any] = []
+        self.failure: Any = None
+        self.issue: Any = _issue_payload()
+        self.issue_list: Any = []
+        self.comment_pages: Any = [[]]
+        self.label_pages: Any = [[]]
+        self.issue_labels: Any = [{"name": "agent:ready"}]
+        self.pull_list: Any = []
         self.authenticated_login = "super-bee"
         self.created_comments = []
         self.updated_comments = []

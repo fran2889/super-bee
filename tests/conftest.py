@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Shared test doubles for the workflow graph.
 
 The fakes implement the small surface the nodes use and record every side
@@ -12,6 +15,7 @@ import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -19,8 +23,8 @@ from super_bee.agents import AgentContext
 from super_bee.claims import ClaimStore
 from super_bee.commands import CommandError, CommandResult
 from super_bee.config import LabelSet, ResolvedConfig
-from super_bee.github import Comment, GitHubError, Issue, PullRequestSummary
-from super_bee.gitops import Worktree, WorktreeRef
+from super_bee.github import Comment, GitHub, GitHubError, Issue, PullRequestSummary
+from super_bee.gitops import Git, Worktree, WorktreeRef
 from super_bee.schemas import (
     BrainstormResult,
     BuilderCheckResult,
@@ -324,7 +328,7 @@ class FakeAgents:
     """An AgentBackend double with a deterministic, blocking brainstorm."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple] = []
+        self.calls: list[tuple[Any, ...]] = []
         self.brainstorm_result = BrainstormResult(
             summary="Sessions are dropped because the redirect state is lost.",
             approach="Persist the OAuth state in Postgres and validate it on return.",
@@ -355,14 +359,14 @@ class FakeAgents:
         )
         self.design_writes_file = True
         self.plan_writes_file = True
-        self.design_calls: list[tuple] = []
-        self.plan_calls: list[tuple] = []
+        self.design_calls: list[tuple[Any, ...]] = []
+        self.plan_calls: list[tuple[Any, ...]] = []
         self.design_paths: list[Path] = []
         self.plan_paths: list[Path] = []
         self.builder_check_result = BuilderCheckResult()
-        self.builder_check_calls: list[tuple] = []
+        self.builder_check_calls: list[tuple[Any, ...]] = []
         self.builder_check_error: Exception | None = None
-        self.implemented: list[tuple] = []
+        self.implemented: list[tuple[Any, ...]] = []
         self.implementation_report = ImplementationReport(
             tasks=[
                 TaskEvidence(
@@ -375,9 +379,9 @@ class FakeAgents:
             ],
             summary="Implemented the plan.",
         )
-        self.implement_calls: list[dict] = []
+        self.implement_calls: list[dict[str, Any]] = []
         self.implement_error: Exception | None = None
-        self.reviews: list[tuple] = []
+        self.reviews: list[tuple[Any, ...]] = []
         self.review_error: Exception | None = None
         self.review_result = ReviewResult(
             verdict="approve", summary="The change is sound.", findings=[]
@@ -498,7 +502,7 @@ class FakeRunner:
     """A CommandRunner double whose exit codes are queued by tests."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[tuple[str, ...], dict]] = []
+        self.calls: list[tuple[tuple[str, ...], dict[str, Any]]] = []
         self.returncodes: list[int] = []
 
     def queue_returncodes(self, codes) -> None:
@@ -573,8 +577,8 @@ def fakes(tmp_path, config) -> Fakes:
     claims = ClaimStore(tmp_path / "claims")
     services = Services(
         config=config,
-        github=github,
-        git=git,
+        github=cast(GitHub, github),
+        git=cast(Git, git),
         agents=agents,
         verify=VerifyCommand(
             command="pytest -q", argv=("pytest", "-q"), source="config"

@@ -1,20 +1,32 @@
 # Verified superpowers skill vendoring Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use
+> superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task. Steps use
+> checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Ship one packaged, manifest-verified copy of the obra/superpowers skill tree so an installed wheel works offline and a broken or drifted vendor fails before an agent starts.
+**Goal:** Ship one packaged, manifest-verified copy of the obra/superpowers
+skill tree so an installed wheel works offline and a broken or drifted vendor
+fails before an agent starts.
 
-**Architecture:** Move the vendored tree into `src/super_bee/skills/`, add a small `super_bee.skills` module that resolves and verifies it, make `scripts/sync_skills.py` fetch and verify an exact upstream commit, and have both service-construction paths verify the tree before checkout. The sync script is the only network path; runtime stays offline.
+**Architecture:** Move the vendored tree into `src/super_bee/skills/`, add a
+small `super_bee.skills` module that resolves and verifies it, make
+`scripts/sync_skills.py` fetch and verify an exact upstream commit, and have
+both service-construction paths verify the tree before checkout. The sync script
+is the only network path; runtime stays offline.
 
-**Tech Stack:** Python 3.12, Hatchling, `importlib.resources`, `hashlib`, `json`, git subprocesses, pytest.
+**Tech Stack:** Python 3.12, Hatchling, `importlib.resources`, `hashlib`,
+`json`, git subprocesses, pytest.
 
 **Spec:** `docs/superpowers/specs/2026-12-05-skills-vendoring-design.md`
 
 ## Global Constraints
 
-- Pin `22f0b463e7a5e579904dd6211a520321035526f7` (upstream `main` / `v7.0.2` at design time).
+- Pin `22f0b463e7a5e579904dd6211a520321035526f7` (upstream `main` / `v7.0.2` at
+  design time).
 - Vendor the full upstream `skills/` tree, not a selected subset.
-- Do not edit vendored skill content. All super-bee deviations stay in `prompts.py`.
+- Do not edit vendored skill content. All super-bee deviations stay in
+  `prompts.py`.
 - One source of truth: `src/super_bee/skills/`. No repository-root `skills/`.
 - Runtime is offline. Only `scripts/sync_skills.py` may fetch upstream.
 - Support a normal unpacked wheel, not a zipped install.
@@ -22,29 +34,40 @@
 - No submodule, subtree, runtime fetch, or package dependency on upstream.
 - `SOURCE.md` has no timestamp and records the canonical `--ref` command.
 - `MANIFEST.json` is deterministic JSON with sorted keys.
-- Both the CLI and `graph._services_from_configurable()` use `super_bee.skills.skills_dir()` and verify the manifest at startup.
+- Both the CLI and `graph._services_from_configurable()` use
+  `super_bee.skills.skills_dir()` and verify the manifest at startup.
 
 ## Review Focus
 
-- A corrupted or incomplete installed wheel must fail with `SkillIntegrityError` before an agent starts, not when it first opens a missing skill.
-- A dirty `--source` checkout or a ref mismatch must make sync refuse and leave the previous tree intact.
-- A `superpowers:<name>` or `../<name>/` reference to a skill that was not vendored must fail the offline contract test.
-- A wheel that contains `SOURCE.md` but omits nested skill files must fail `make smoke`.
-- Two syncs at the same ref must produce byte-identical `SOURCE.md` and `MANIFEST.json`.
+- A corrupted or incomplete installed wheel must fail with `SkillIntegrityError`
+  before an agent starts, not when it first opens a missing skill.
+- A dirty `--source` checkout or a ref mismatch must make sync refuse and leave
+  the previous tree intact.
+- A `superpowers:<name>` or `../<name>/` reference to a skill that was not
+  vendored must fail the offline contract test.
+- A wheel that contains `SOURCE.md` but omits nested skill files must fail
+  `make smoke`.
+- Two syncs at the same ref must produce byte-identical `SOURCE.md` and
+  `MANIFEST.json`.
 
----
+______________________________________________________________________
 
 ### Task 1: Add the manifest-verified skills module
 
 **Files:**
+
 - Create: `src/super_bee/skills.py`
 - Modify: `tests/test_skills.py`
 
 **Interfaces:**
+
 - Consumes: `super_bee.errors.SuperBeeError`
+
 - Produces:
+
   - `class SkillIntegrityError(SuperBeeError)`
-  - `@dataclass(frozen=True) class SkillManifest` with `upstream: str`, `ref: str`, `skills: tuple[str, ...]`, `files: dict[str, str]`
+  - `@dataclass(frozen=True) class SkillManifest` with `upstream: str`,
+    `ref: str`, `skills: tuple[str, ...]`, `files: dict[str, str]`
   - `def skills_dir() -> Path`
   - `def load_manifest(root: Path | None = None) -> SkillManifest`
   - `def verify_manifest(root: Path | None = None) -> None`
@@ -161,8 +184,8 @@ def test_load_manifest_rejects_malformed_json(tmp_path):
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `pytest tests/test_skills.py -q`
-Expected: FAIL with `ModuleNotFoundError: No module named 'super_bee.skills'`.
+Run: `pytest tests/test_skills.py -q` Expected: FAIL with
+`ModuleNotFoundError: No module named 'super_bee.skills'`.
 
 - [ ] **Step 3: Implement `src/super_bee/skills.py`**
 
@@ -233,13 +256,13 @@ def verify_manifest(root: Path | None = None) -> None:
    `manifest.files`;
 6. compare `sha256(path.read_bytes()).hexdigest()` for every file and raise with
    `hash` and the relative path on the first mismatch;
-7. require the top-level directories under `root` to equal `manifest.skills`
-   and raise `SkillIntegrityError` naming the difference otherwise.
+7. require the top-level directories under `root` to equal `manifest.skills` and
+   raise `SkillIntegrityError` naming the difference otherwise.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `pytest tests/test_skills.py -q`
-Expected: PASS for the new module tests; the existing vendoring tests still pass.
+Run: `pytest tests/test_skills.py -q` Expected: PASS for the new module tests;
+the existing vendoring tests still pass.
 
 - [ ] **Step 5: Commit**
 
@@ -248,11 +271,12 @@ git add src/super_bee/skills.py tests/test_skills.py
 git commit -m "feat: add verified skills manifest module"
 ```
 
----
+______________________________________________________________________
 
 ### Task 2: Move the tree into the package and switch both resolvers
 
 **Files:**
+
 - Move: `skills/` → `src/super_bee/skills/`
 - Modify: `src/super_bee/cli.py`, `src/super_bee/graph.py`
 - Modify: `scripts/sync_skills.py`
@@ -261,8 +285,12 @@ git commit -m "feat: add verified skills manifest module"
 - Modify: `README.md` (license and source links only)
 
 **Interfaces:**
+
 - Consumes: `super_bee.skills.skills_dir()`
-- Produces: the packaged path `src/super_bee/skills/`; no root `skills/`; both `build_services` and `_services_from_configurable` pass `skills_dir()` to `DeepAgentBackend`.
+
+- Produces: the packaged path `src/super_bee/skills/`; no root `skills/`; both
+  `build_services` and `_services_from_configurable` pass `skills_dir()` to
+  `DeepAgentBackend`.
 
 - [ ] **Step 1: Write the failing resolver test**
 
@@ -285,7 +313,8 @@ Change the existing `root = Path("skills")` uses in this file to
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `pytest tests/test_skills.py::test_skills_dir_points_at_the_packaged_tree -v`
+Run:
+`pytest tests/test_skills.py::test_skills_dir_points_at_the_packaged_tree -v`
 Expected: FAIL because `src/super_bee/skills` does not exist.
 
 - [ ] **Step 3: Move the tree and update the sync default**
@@ -310,7 +339,9 @@ In `src/super_bee/cli.py`:
 In `src/super_bee/graph.py`:
 
 - add `from super_bee.skills import skills_dir`;
+
 - delete `_skills_dir()`;
+
 - in `_services_from_configurable`, capture `skills = skills_dir()` once and
   pass `skills_dir=skills` to `DeepAgentBackend`.
 
@@ -350,8 +381,8 @@ changes.
 - [ ] **Step 6: Remove the wheel force-include**
 
 Delete the `[tool.hatch.build.targets.wheel.force-include]` block from
-`pyproject.toml`. Hatch includes files inside `src/super_bee`. If
-`make smoke` later shows the wheel omitted the data tree, add
+`pyproject.toml`. Hatch includes files inside `src/super_bee`. If `make smoke`
+later shows the wheel omitted the data tree, add
 `include = ["src/super_bee/skills/**"]` under
 `[tool.hatch.build.targets.wheel]`; do not restore `force-include`.
 
@@ -359,8 +390,8 @@ Delete the `[tool.hatch.build.targets.wheel.force-include]` block from
 
 Change the README license/source links from `skills/LICENSE` and
 `skills/SOURCE.md` to `src/super_bee/skills/LICENSE` and
-`src/super_bee/skills/SOURCE.md`. Do not rewrite the update procedure yet;
-Task 4 owns that.
+`src/super_bee/skills/SOURCE.md`. Do not rewrite the update procedure yet; Task
+4 owns that.
 
 - [ ] **Step 8: Run the affected tests**
 
@@ -374,11 +405,12 @@ git add -A
 git commit -m "refactor: package the vendored skills with one resolver"
 ```
 
----
+______________________________________________________________________
 
 ### Task 3: Make sync real and verify the tree at startup
 
 **Files:**
+
 - Modify: `scripts/sync_skills.py`
 - Modify: `tests/test_skills.py`
 - Modify: `src/super_bee/cli.py`, `src/super_bee/graph.py`
@@ -386,12 +418,17 @@ git commit -m "refactor: package the vendored skills with one resolver"
 - Regenerate: `src/super_bee/skills/` (full tree, `MANIFEST.json`, `SOURCE.md`)
 
 **Interfaces:**
-- Consumes: `super_bee.skills.verify_manifest(root)`, `super_bee.skills.SkillIntegrityError`
+
+- Consumes: `super_bee.skills.verify_manifest(root)`,
+  `super_bee.skills.SkillIntegrityError`
+
 - Produces:
+
   - `scripts.sync_skills.sync_skills(source: Path, dest: Path, ref: str) -> None`
   - `SOURCE.md` with `- Ref: <sha>` and the canonical command
   - `MANIFEST.json` with `upstream`, `ref`, `skills`, `files`
-  - startup verification in `cli.build_services` and `graph._services_from_configurable`
+  - startup verification in `cli.build_services` and
+    `graph._services_from_configurable`
 
 - [ ] **Step 1: Write the failing sync tests**
 
@@ -549,7 +586,8 @@ def test_failed_sync_leaves_the_destination_untouched(tmp_path, sync_module):
 - [ ] **Step 2: Run the sync tests to verify they fail**
 
 Run: `pytest tests/test_skills.py -q -k 'sync or manifest or skills_dir'`
-Expected: FAIL because the script still copies from a directory and writes no manifest.
+Expected: FAIL because the script still copies from a directory and writes no
+manifest.
 
 - [ ] **Step 3: Rewrite `scripts/sync_skills.py`**
 
@@ -572,9 +610,9 @@ Keep the module importable as `sync_skills`. Add
    `ref`; otherwise raise `SkillSyncError` containing `HEAD`.
 3. Run `git -C <source> status --porcelain --untracked-files=all`; require empty
    output; otherwise raise `SkillSyncError` containing `clean`.
-4. Extract the committed tree with
-   `git -C <source> archive --format=tar HEAD` into a temporary directory.
-   Use `tarfile.open(fileobj=io.BytesIO(stdout)).extractall(path, filter="data")`.
+4. Extract the committed tree with `git -C <source> archive --format=tar HEAD`
+   into a temporary directory. Use
+   `tarfile.open(fileobj=io.BytesIO(stdout)).extractall(path, filter="data")`.
    This is what makes uncommitted content impossible.
 5. Copy `LICENSE` and every directory under `<extracted>/skills` that contains
    `SKILL.md`. Raise `SkillSyncError` containing `SKILL.md` for a directory
@@ -586,7 +624,7 @@ Keep the module importable as `sync_skills`. Add
    `SOURCE.md`. Hash every other file with SHA-256. Sort paths and JSON keys.
 8. Write `SOURCE.md` exactly as:
 
-```markdown
+````markdown
 # Vendored skills
 
 These skills are copied, not linked, from the upstream repository.
@@ -603,8 +641,9 @@ Regenerate with:
 
 ```bash
 uv run python scripts/sync_skills.py --ref <ref>
-```
-```
+````
+
+````
 
 9. Call `verify_manifest(stage)` before replacing the destination.
 10. Replace the destination only after verification succeeds: move the old
@@ -720,7 +759,7 @@ def test_relative_markdown_links_resolve():
 def test_finishing_skill_still_has_option_2():
     text = (SKILLS / "finishing-a-development-branch" / "SKILL.md").read_text()
     assert "Option 2" in text
-```
+````
 
 - [ ] **Step 5: Regenerate the vendored tree**
 
@@ -839,24 +878,28 @@ git add -A
 git commit -m "feat: verify vendored skills from a pinned upstream commit"
 ```
 
----
+______________________________________________________________________
 
 ### Task 4: Prove the wheel and document the upgrade procedure
 
 **Files:**
+
 - Create: `scripts/check_wheel_skills.py`
 - Modify: `Makefile`
 - Modify: `README.md`
 
 **Interfaces:**
-- Consumes: `super_bee.skills.skills_dir()`, `super_bee.skills.verify_manifest(root)`
-- Produces: `make smoke` failure on a wheel missing or corrupting the skill tree.
+
+- Consumes: `super_bee.skills.skills_dir()`,
+  `super_bee.skills.verify_manifest(root)`
+
+- Produces: `make smoke` failure on a wheel missing or corrupting the skill
+  tree.
 
 - [ ] **Step 1: Verify the current smoke check and record the gap**
 
-Run: `make smoke`
-Expected: PASS. Note that the existing check only proves `SOURCE.md` exists; it
-does not hash the nested files.
+Run: `make smoke` Expected: PASS. Note that the existing check only proves
+`SOURCE.md` exists; it does not hash the nested files.
 
 - [ ] **Step 2: Add the wheel skill checker**
 
@@ -898,13 +941,13 @@ Keep the existing `--version` and `--help` lines.
 
 In `README.md`:
 
-- update the install paragraph to say the tree is at
-  `src/super_bee/skills/`, pinned to
-  `22f0b463e7a5e579904dd6211a520321035526f7`, and verified by a manifest;
+- update the install paragraph to say the tree is at `src/super_bee/skills/`,
+  pinned to `22f0b463e7a5e579904dd6211a520321035526f7`, and verified by a
+  manifest;
 - update the troubleshooting `skills` entry to name the packaged path;
 - add a subsection after the install instructions:
 
-```markdown
+````markdown
 ### Vendored superpowers skills
 
 `src/super_bee/skills/` is a verbatim copy of the `skills/` tree from
@@ -917,12 +960,13 @@ To update the pin:
 
 ```bash
 uv run python scripts/sync_skills.py --ref <40-character-commit-sha>
-```
+````
 
 Review the diff, run `make check` and `make smoke`, and commit the tree,
 `MANIFEST.json`, and `SOURCE.md` together. Do not edit the vendored files by
 hand; super-bee's deviations live in `prompts.py`.
-```
+
+````
 
 - under “Deviations from superpowers”, add one line: “Vendored skill files are
   byte-identical to the pinned upstream commit; every deviation below is
@@ -941,9 +985,9 @@ Expected: PASS and the checker hashes the packaged tree.
 ```bash
 git add Makefile README.md scripts/check_wheel_skills.py
 git commit -m "docs: document and smoke-test the vendored skill pin"
-```
+````
 
----
+______________________________________________________________________
 
 ## Final verification
 

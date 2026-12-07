@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The Deep Agent backend used by every agent phase.
 
 Each phase builds a fresh Deep Agent over the issue worktree. The vendored
@@ -20,7 +23,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from deepagents import FilesystemPermission, SubAgent, create_deep_agent
-from deepagents.backends import CompositeBackend, FilesystemBackend
+from deepagents.backends import BackendProtocol, CompositeBackend, FilesystemBackend
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
@@ -429,7 +432,9 @@ class DeepAgentBackend:
         worktree: Path,
         routes: Mapping[str, FilesystemBackend] | None = None,
     ) -> CompositeBackend:
-        mounted = {SKILLS_PATH: FilesystemBackend(root_dir=self.skills_dir)}
+        mounted: dict[str, BackendProtocol] = {
+            SKILLS_PATH: FilesystemBackend(root_dir=self.skills_dir)
+        }
         if routes:
             mounted.update(routes)
         return CompositeBackend(

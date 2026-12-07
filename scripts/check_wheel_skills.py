@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Fail when a built wheel omits or corrupts the vendored skill tree."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for the super-bee command line and its orchestration."""
 
 from __future__ import annotations
@@ -9,6 +12,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -995,7 +999,7 @@ def test_a_second_run_starts_from_a_fresh_checkpoint_thread(tmp_path):
         clone_url=f"https://github.com/{REPO}.git",
     )
     issue = IssueSpec(repo=repo_spec, number=7, url=ISSUE_URL)
-    seen: list[dict] = []
+    seen: list[dict[str, Any]] = []
 
     def record(state):
         seen.append(dict(state))

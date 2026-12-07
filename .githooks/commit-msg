@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+# Check the subject against the project's Conventional Commits rules.
+
+set -euo pipefail
+source "$(dirname "$0")/common.sh"
+
+run_global_hook commit-msg "$@"
+
+# `git merge --squash` writes this subject itself. gitlint only recognises the
+# `squash!` autosquash marker, and rewriting a generated subject would break the
+# history it describes, so pass the template through.
+case "$(head -n 1 "$1")" in
+    "Squashed commit of the following:"*) exit 0 ;;
+esac
+
+python=$(python_bin)
+gitlint_bin="$(dirname "$python")/gitlint"
+if [ ! -x "$gitlint_bin" ]; then
+    gitlint_bin="$(dirname "$python")/gitlint.exe"
+fi
+if [ ! -x "$gitlint_bin" ] && command -v gitlint >/dev/null 2>&1; then
+    gitlint_bin=$(command -v gitlint)
+fi
+if [ ! -x "$gitlint_bin" ]; then
+    echo "commit-msg: gitlint is not installed; run 'make install'" >&2
+    exit 1
+fi
+exec "$gitlint_bin" --msg-filename "$1"

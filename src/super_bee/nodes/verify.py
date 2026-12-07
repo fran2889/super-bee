@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Run the repository's verification command as the final deterministic gate."""
 
 from __future__ import annotations
@@ -130,7 +133,9 @@ def _partial_output(exc: subprocess.TimeoutExpired) -> str:
     for stream in (exc.stdout, exc.stderr):
         if stream is None:
             continue
-        if isinstance(stream, bytes):
+        # subprocess is called with text=True, so the type is str at runtime,
+        # but TimeoutExpired is typed for the bytes case.
+        if isinstance(stream, bytes):  # pyright: ignore[reportUnnecessaryIsInstance]
             stream = stream.decode(errors="replace")
         parts.append(stream)
     return "".join(parts)

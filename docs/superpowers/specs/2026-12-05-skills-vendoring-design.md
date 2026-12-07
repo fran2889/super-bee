@@ -21,8 +21,8 @@ working skills, and keeping the integration stable across upstream updates.
   absent from the repository root.
 - A sync command that fetches upstream, checks out an exact commit, verifies
   `HEAD`, and fails rather than producing a different tree.
-- An offline integrity check that proves the committed tree matches its
-  recorded upstream commit without network access.
+- An offline integrity check that proves the committed tree matches its recorded
+  upstream commit without network access.
 - One `skills_dir()` resolver used by both the CLI and the `langgraph.json`
   entrypoint.
 - Every skill reference inside the mounted tree resolves inside that tree.
@@ -109,8 +109,8 @@ files and the full tree removes a class of broken references.
 ### 3. Submodule or subtree
 
 Real git provenance and an easy upstream diff, but the wheel and sdist still
-need generated copies, CI needs submodule checkout, and consumers still need
-the packaged files. More moving parts without removing the copy. Rejected.
+need generated copies, CI needs submodule checkout, and consumers still need the
+packaged files. More moving parts without removing the copy. Rejected.
 
 ### 4. Runtime fetch or a package dependency
 
@@ -121,18 +121,16 @@ and upstream is not a pip package. Rejected.
 
 ### Initial pin and scope
 
-The initial pin is
-`22f0b463e7a5e579904dd6211a520321035526f7`, the ref already recorded in
-`SOURCE.md`. It is upstream `main` and the `v7.0.2` tag at the time of this
-design, and it already contains all 15 skill directories, including the four
-currently missing ones, and the `Option 2` anchor the publish prompt relies
+The initial pin is `22f0b463e7a5e579904dd6211a520321035526f7`, the ref already
+recorded in `SOURCE.md`. It is upstream `main` and the `v7.0.2` tag at the time
+of this design, and it already contains all 15 skill directories, including the
+four currently missing ones, and the `Option 2` anchor the publish prompt relies
 on.
 
 Re-syncing this ref makes the vendored tree complete and verifiable without
-changing skill content or runtime behavior. There is no newer upstream commit
-to consider now. Moving to a later commit is a separate change with its own
-diff and prompt-anchor review; the new sync command makes that a one-line
-update.
+changing skill content or runtime behavior. There is no newer upstream commit to
+consider now. Moving to a later commit is a separate change with its own diff
+and prompt-anchor review; the new sync command makes that a one-line update.
 
 ### Layout and resolver
 
@@ -163,12 +161,12 @@ src/super_bee/skills/
 injected `skills_dir` so tests can still use a temporary tree.
 
 `verify_manifest()` is a startup check, not a path-getter side effect. Both
-service-construction paths call it once, before creating `DeepAgentBackend`:
-the CLI's service builder and `graph._services_from_configurable()`. A corrupt
-or incomplete installed wheel therefore fails with `SkillIntegrityError` before
-an agent starts, rather than when it first opens a missing skill. Tests that
-inject a temporary skills directory into `DeepAgentBackend` bypass the check,
-as intended.
+service-construction paths call it once, before creating `DeepAgentBackend`: the
+CLI's service builder and `graph._services_from_configurable()`. A corrupt or
+incomplete installed wheel therefore fails with `SkillIntegrityError` before an
+agent starts, rather than when it first opens a missing skill. Tests that inject
+a temporary skills directory into `DeepAgentBackend` bypass the check, as
+intended.
 
 `[tool.hatch.build.targets.wheel.force-include]` is removed. Hatch includes
 files inside the package directory; the wheel smoke test proves it.
@@ -183,20 +181,20 @@ uv run python scripts/sync_skills.py --ref <40-character-commit-sha>
 
 Behavior:
 
-1. Reject any ref that is not a full 40-character hexadecimal commit SHA.
-   Tags and branch names are not accepted, because they can move.
+1. Reject any ref that is not a full 40-character hexadecimal commit SHA. Tags
+   and branch names are not accepted, because they can move.
 2. Acquire a checkout:
    - default: clone `https://github.com/obra/superpowers` into a temporary
      directory and check out the ref;
-   - `--source <git-repository>`: use an existing checkout for tests and
-     offline maintainers.
+   - `--source <git-repository>`: use an existing checkout for tests and offline
+     maintainers.
 3. Run `git rev-parse HEAD` in the checkout and fail unless it equals the ref
    exactly.
 4. `--source` is read from the committed tree at `HEAD`, not from the working
    tree. The command uses `git archive` (or `git ls-tree` plus `git show`) so
-   uncommitted or untracked files can never be vendored under a pinned ref.
-   A dirty source checkout is rejected with a clear error; the tests cover
-   both a modified tracked file and an untracked file.
+   uncommitted or untracked files can never be vendored under a pinned ref. A
+   dirty source checkout is rejected with a clear error; the tests cover both a
+   modified tracked file and an untracked file.
 5. Copy the upstream root `LICENSE` and every directory under `skills/` that
    contains a `SKILL.md`. A directory without `SKILL.md` is an error, not a
    silent skip. Symlinks anywhere in the source tree are an error.
@@ -236,9 +234,9 @@ verified ref.
 }
 ```
 
-`MANIFEST.json` and `SOURCE.md` are excluded from their own file list.
-`LICENSE` is included. The manifest and `SOURCE.md` must agree on the ref; the
-integrity check enforces that.
+`MANIFEST.json` and `SOURCE.md` are excluded from their own file list. `LICENSE`
+is included. The manifest and `SOURCE.md` must agree on the ref; the integrity
+check enforces that.
 
 `SOURCE.md` does not include a sync timestamp. A repeated sync at the same ref
 should produce a byte-identical tree; the sync commit's date is the timestamp.
@@ -258,21 +256,22 @@ should produce a byte-identical tree; the sync commit's date is the timestamp.
 - Every `superpowers:<name>` token and `../<name>/` reference in the vendored
   tree resolves to a vendored directory.
 - Every relative Markdown link in a `SKILL.md` or in a supporting file named by
-  a prompt resolves within the tree. `writing-skills/references/anthropic-best-practices.md`
-  is the single explicit exception: it is an upstream best-practices document
-  whose links such as `FORMS.md` and `reference/finance.md` are illustrative
-  and do not exist upstream. The exception is named in the test with a comment,
-  so a new broken link anywhere else still fails.
+  a prompt resolves within the tree.
+  `writing-skills/references/anthropic-best-practices.md` is the single explicit
+  exception: it is an upstream best-practices document whose links such as
+  `FORMS.md` and `reference/finance.md` are illustrative and do not exist
+  upstream. The exception is named in the test with a comment, so a new broken
+  link anywhere else still fails.
 - Prompt anchors that name a specific section still exist. The initial anchor
   list is `finishing-a-development-branch` containing `Option 2`, because the
   publish prompt names that option. An upstream bump that changes it fails the
   test and forces a prompt review.
-- A local git fixture exercises sync: matching ref copies, mismatched ref
-  fails, missing `SKILL.md` fails, a stale file is removed, a symlink is
-  rejected, a dirty source working tree is rejected, and a failed sync leaves
-  the destination unchanged.
-- Service construction verifies the manifest: removing a file or changing a
-  byte from the installed tree raises `SkillIntegrityError` before the agent is
+- A local git fixture exercises sync: matching ref copies, mismatched ref fails,
+  missing `SKILL.md` fails, a stale file is removed, a symlink is rejected, a
+  dirty source working tree is rejected, and a failed sync leaves the
+  destination unchanged.
+- Service construction verifies the manifest: removing a file or changing a byte
+  from the installed tree raises `SkillIntegrityError` before the agent is
   created.
 
 These tests do not use the network. Fetching upstream is a maintainer action,
@@ -280,8 +279,8 @@ not a test action.
 
 ### Wheel proof
 
-`make smoke` already builds the wheel and checks that `SOURCE.md` is present.
-It is extended to import `super_bee.skills` from the installed wheel, call
+`make smoke` already builds the wheel and checks that `SOURCE.md` is present. It
+is extended to import `super_bee.skills` from the installed wheel, call
 `skills_dir()`, assert `LICENSE`, `SOURCE.md`, and `MANIFEST.json` exist, and
 call `verify_manifest()` so every packaged file is hashed. This catches a wheel
 that installs but omits nested skill files.
@@ -342,8 +341,8 @@ move.
 - The exact JSON field names beyond `upstream`, `ref`, `skills`, and `files`.
 - The precise Markdown-link parser, as long as the reference checks above are
   covered.
-- Whether to update the untracked `docs/remaining-tasks.md` in the same PR;
-  if it stays untracked, do not commit it by accident.
+- Whether to update the untracked `docs/remaining-tasks.md` in the same PR; if
+  it stays untracked, do not commit it by accident.
 
 ## Acceptance criteria
 
@@ -379,9 +378,9 @@ move.
   review.
 - Hatch's package-data inclusion could change. The wheel smoke test is the
   guard.
-- `importlib.resources` returns a filesystem path for a normal unpacked wheel.
-  A zipped install is explicitly unsupported.
+- `importlib.resources` returns a filesystem path for a normal unpacked wheel. A
+  zipped install is explicitly unsupported.
 - The sync script's clone needs network. That is a maintainer-only action; CI
   and runtime stay offline.
-- Moving the tree changes test paths and the sync default in one PR. Both are
-  in scope and must land together.
+- Moving the tree changes test paths and the sync default in one PR. Both are in
+  scope and must land together.

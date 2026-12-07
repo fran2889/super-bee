@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The collaborators a workflow run needs, grouped for the graph nodes.
 
 One :class:`Services` instance belongs to exactly one issue: its ``git`` is

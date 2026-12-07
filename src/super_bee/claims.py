@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Local claim sidecars that record why an issue is in progress.
 
 A sidecar is written when an issue is claimed and removed on every terminal

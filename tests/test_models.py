@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 import pytest
 
 from super_bee import models
@@ -89,7 +92,7 @@ def test_go_api_key_forwarded(monkeypatch):
     models.build_chat_model(
         "opencode-go:kimi-k3", session_id="s", environ={"OPENCODE_API_KEY": "k"}
     )
-    assert captured["api_key"] == "k"
+    assert captured["api_key"].get_secret_value() == "k"
 
 
 def test_go_key_reads_os_environ(monkeypatch):
@@ -102,7 +105,7 @@ def test_go_key_reads_os_environ(monkeypatch):
     monkeypatch.setattr(models, "ChatOpenAI", FakeChat)
     monkeypatch.setenv("OPENCODE_API_KEY", "from-env")
     models.build_chat_model("opencode-go/kimi-k3", session_id="s")
-    assert captured["api_key"] == "from-env"
+    assert captured["api_key"].get_secret_value() == "from-env"
 
 
 def test_missing_go_key_is_value_error(monkeypatch):

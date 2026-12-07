@@ -1,47 +1,73 @@
 # Superpowers Integration Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use
+> superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task. Steps use
+> checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make coder-bee use the superpowers skills directly for design, planning, implementation, and verification while keeping the graph's deterministic lifecycle and gate.
+**Goal:** Make coder-bee use the superpowers skills directly for design,
+planning, implementation, and verification while keeping the graph's
+deterministic lifecycle and gate.
 
-**Architecture:** The graph keeps claiming, the canonical verify gate, terminal routing, and all git/GitHub writes. The agent-owned phases get richer: design and plan write their own skill-shaped artifacts, a fresh builder check runs after design, and `implement` becomes an SDD controller with per-task implementer and reviewer subagents returning a structured `ImplementationReport`. `verify` records the exact verified head, and `publish` refuses a tree that changed after it.
+**Architecture:** The graph keeps claiming, the canonical verify gate, terminal
+routing, and all git/GitHub writes. The agent-owned phases get richer: design
+and plan write their own skill-shaped artifacts, a fresh builder check runs
+after design, and `implement` becomes an SDD controller with per-task
+implementer and reviewer subagents returning a structured
+`ImplementationReport`. `verify` records the exact verified head, and `publish`
+refuses a tree that changed after it.
 
-**Tech Stack:** Python 3.12, `uv`, `deepagents` 0.7.x (`create_deep_agent`, `SubAgent`, `FilesystemPermission`), `langgraph`, `pydantic`, `pytest`.
+**Tech Stack:** Python 3.12, `uv`, `deepagents` 0.7.x (`create_deep_agent`,
+`SubAgent`, `FilesystemPermission`), `langgraph`, `pydantic`, `pytest`.
 
 **Spec:** `docs/superpowers/specs/2026-11-28-superpowers-integration-design.md`
 
 ## Global Constraints
 
 - Python 3.12 via `uv run`; run tests with `uv run pytest -q`.
-- `max_review_rounds` is an integer 1..5 with default 2; it is the only fix-round knob.
+- `max_review_rounds` is an integer 1..5 with default 2; it is the only
+  fix-round knob.
 - `workers` is 1..8; unchanged by this plan.
-- Commands run without a shell through token-prefix matching; denied tokens are `git`, `gh`, `ssh`, `scp`, `curl`, `wget`; shell metacharacters are rejected.
-- The graph owns every commit, push, label, and comment. The agent never runs `git` or `gh`.
+- Commands run without a shell through token-prefix matching; denied tokens are
+  `git`, `gh`, `ssh`, `scp`, `curl`, `wget`; shell metacharacters are rejected.
+- The graph owns every commit, push, label, and comment. The agent never runs
+  `git` or `gh`.
 - Design path: `docs/superpowers/specs/YYYY-MM-DD-<slug>-design.md`.
 - Plan path: `docs/superpowers/plans/YYYY-MM-DD-<slug>-plan.md`.
 - Vendored skills stay untouched; no new skill is vendored.
 - The canonical verify command is never chosen by the model.
-- An explicit `allowed_commands` list always wins. When it is not explicit, detected families replace the built-in defaults; when no family is detected, the defaults apply. The canonical verify command is always permitted as a whole command prefix.
+- An explicit `allowed_commands` list always wins. When it is not explicit,
+  detected families replace the built-in defaults; when no family is detected,
+  the defaults apply. The canonical verify command is always permitted as a
+  whole command prefix.
 
 ## Review Focus
 
-- A failing suite or a blocked task must never reach `publish`; test the compiled graph, not only the node.
-- `verified_head` must name the tree that actually passed; a verify command that rewrites tracked files must force a re-run or fail.
-- The design and plan agents must not write outside their target path; test the permission order, not just the presence of a deny rule.
-- A builder check with a blocking question must stop via `request_input`; a clean one must reach `plan`.
-- The allowlist must never lose the canonical verify command and must not add a publish-capable prefix; test explicit, detected, and no-family cases.
+- A failing suite or a blocked task must never reach `publish`; test the
+  compiled graph, not only the node.
+- `verified_head` must name the tree that actually passed; a verify command that
+  rewrites tracked files must force a re-run or fail.
+- The design and plan agents must not write outside their target path; test the
+  permission order, not just the presence of a deny rule.
+- A builder check with a blocking question must stop via `request_input`; a
+  clean one must reach `plan`.
+- The allowlist must never lose the canonical verify command and must not add a
+  publish-capable prefix; test explicit, detected, and no-family cases.
 
----
+______________________________________________________________________
 
 ### Task 1: Schemas and state
 
 **Files:**
+
 - Modify: `src/coder_bee/schemas.py`
 - Modify: `src/coder_bee/state.py`
 - Test: `tests/test_schemas.py`, `tests/test_nodes_planning.py`
 
 **Interfaces:**
+
 - Produces:
+
   - `BuilderAnswer(question: str, answer: str, location: str | None = None)`
   - `BuilderCheckResult(answered: list[BuilderAnswer] = [], minor_decisions: list[Decision] = [], blocking_questions: list[Question] = [])`
   - `CommandEvidence(command: str, returncode: int, output_tail: str = "")`
@@ -49,7 +75,9 @@
   - `TaskReviewResult(spec_compliance: Literal["pass", "fail"], quality: Literal["approve", "changes_requested"], summary: str, findings: list[Finding] = [], declined_to_judge: list[str] = [])`
   - `ImplementationReport(mode: Literal["plan", "fix"] = "plan", tasks: list[TaskEvidence] = [], rulings: list[Decision] = [], deferred_minors: list[Finding] = [], summary: str = "", unfinished: str = "")`
   - `ReviewResult.declined_to_judge: list[str]` (default empty)
-  - `GraphState.builder_check: dict`, `GraphState.implementation_report: dict`, `GraphState.verified_head: str`
+  - `GraphState.builder_check: dict`, `GraphState.implementation_report: dict`,
+    `GraphState.verified_head: str`
+
 - Consumes: existing `Decision`, `Question`, `Finding`.
 
 - [ ] **Step 1: Write the failing schema tests**
@@ -88,12 +116,14 @@ def test_builder_check_result_defaults_to_empty_lists():
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_schemas.py -q`
-Expected: FAIL with `ImportError` / `AttributeError` for the new names.
+Run: `uv run pytest tests/test_schemas.py -q` Expected: FAIL with `ImportError`
+/ `AttributeError` for the new names.
 
 - [ ] **Step 3: Add the models and state fields**
 
-Add the models to `src/coder_bee/schemas.py` after `ReviewResult`, and add `declined_to_judge` to `ReviewResult`. Add to `GraphState` in `src/coder_bee/state.py`:
+Add the models to `src/coder_bee/schemas.py` after `ReviewResult`, and add
+`declined_to_judge` to `ReviewResult`. Add to `GraphState` in
+`src/coder_bee/state.py`:
 
 ```python
     builder_check: dict[str, Any]
@@ -101,12 +131,13 @@ Add the models to `src/coder_bee/schemas.py` after `ReviewResult`, and add `decl
     verified_head: str
 ```
 
-Set `"builder_check": {}`, `"implementation_report": {}`, and `"verified_head": ""` in `initial_state`.
+Set `"builder_check": {}`, `"implementation_report": {}`, and
+`"verified_head": ""` in `initial_state`.
 
 - [ ] **Step 4: Run the tests and the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS (the old suite still passes; the new fields are additive).
+Run: `uv run pytest -q` Expected: PASS (the old suite still passes; the new
+fields are additive).
 
 - [ ] **Step 5: Commit**
 
@@ -115,20 +146,25 @@ git add src/coder_bee/schemas.py src/coder_bee/state.py tests/test_schemas.py
 git commit -m "feat(schemas): add builder-check and implementation-report models"
 ```
 
----
+______________________________________________________________________
 
 ### Task 2: Stack family detection
 
 **Files:**
+
 - Modify: `src/coder_bee/verify.py`
 - Test: `tests/test_verify.py`
 
 **Interfaces:**
+
 - Produces:
+
   - `Family = Literal["python", "node", "rust", "go", "make", "jvm"]`
   - `FAMILY_COMMANDS: dict[Family, tuple[str, ...]]`
   - `detect_families(repo_root: Path, verify_argv: Sequence[str] = ()) -> frozenset[Family]`
-- Consumes: `_read_text`, `_has_package_test_script`, `_TEST_TARGET_RE` in `verify.py`.
+
+- Consumes: `_read_text`, `_has_package_test_script`, `_TEST_TARGET_RE` in
+  `verify.py`.
 
 - [ ] **Step 1: Write the failing detection tests**
 
@@ -169,7 +205,8 @@ def test_family_commands_are_token_prefixes():
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_verify.py -q -k "family or markers or unknown_repo"`
+Run:
+`uv run pytest tests/test_verify.py -q -k "family or markers or unknown_repo"`
 Expected: FAIL with `ImportError` for `detect_families`.
 
 - [ ] **Step 3: Implement detection**
@@ -181,12 +218,12 @@ _PYTHON_MARKERS = ("uv.lock", "pyproject.toml", "pytest.ini", "tox.ini", "confte
 _JVM_MARKERS = ("gradlew", "build.gradle", "build.gradle.kts", "mvnw", "pom.xml")
 ```
 
-Detect each marker family, add the verify argv's first token mapping, and return a `frozenset`. The `make` family requires a `Makefile` with a `test:` target.
+Detect each marker family, add the verify argv's first token mapping, and return
+a `frozenset`. The `make` family requires a `Makefile` with a `test:` target.
 
 - [ ] **Step 4: Run the tests and the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -195,18 +232,23 @@ git add src/coder_bee/verify.py tests/test_verify.py
 git commit -m "feat(verify): detect repository families for command allowlists"
 ```
 
----
+______________________________________________________________________
 
 ### Task 3: Allowlist resolution and explicitness
 
 **Files:**
-- Modify: `src/coder_bee/config.py`, `src/coder_bee/cli.py`, `src/coder_bee/graph.py`
+
+- Modify: `src/coder_bee/config.py`, `src/coder_bee/cli.py`,
+  `src/coder_bee/graph.py`
 - Test: `tests/test_config.py`, `tests/test_cli.py`, `tests/test_graph.py`
 
 **Interfaces:**
+
 - Produces:
+
   - `ResolvedConfig.allowed_commands_explicit: bool = False`
   - `resolve_allowed_commands(config: ResolvedConfig, families: frozenset[Family], verify_argv: Sequence[str]) -> tuple[str, ...]`
+
 - Consumes: `FAMILY_COMMANDS` from Task 2; `CommandPolicy` from `tools.py`.
 
 - [ ] **Step 1: Write the failing config tests**
@@ -256,8 +298,8 @@ def test_verify_command_is_appended_whole_when_not_covered():
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_config.py -q -k "allowed"`
-Expected: FAIL with `ImportError` for `resolve_allowed_commands` and `allowed_commands_explicit`.
+Run: `uv run pytest tests/test_config.py -q -k "allowed"` Expected: FAIL with
+`ImportError` for `resolve_allowed_commands` and `allowed_commands_explicit`.
 
 - [ ] **Step 3: Implement the resolver and explicitness**
 
@@ -278,7 +320,8 @@ def resolve_allowed_commands(config, families, verify_argv):
     return _augment_with_verify(commands, verify_argv)
 ```
 
-Move the `_augment_allowed_commands` logic into `config.py` as `_augment_with_verify`. In `resolve_config`, set:
+Move the `_augment_allowed_commands` logic into `config.py` as
+`_augment_with_verify`. In `resolve_config`, set:
 
 ```python
 allowed_commands_explicit = (
@@ -287,7 +330,8 @@ allowed_commands_explicit = (
 )
 ```
 
-Replace the bare `"pnpm"` and `"yarn"` entries in `DEFAULT_ALLOWED_COMMANDS` with `"pnpm test"`, `"pnpm run"`, `"yarn test"`, `"yarn run"`.
+Replace the bare `"pnpm"` and `"yarn"` entries in `DEFAULT_ALLOWED_COMMANDS`
+with `"pnpm test"`, `"pnpm run"`, `"yarn test"`, `"yarn run"`.
 
 In `cli.py`, after `resolve_verify_command` inside `_detection_root`:
 
@@ -296,7 +340,8 @@ families = detect_families(detection_root, verify.argv)
 allowed_commands = resolve_allowed_commands(config, families, verify.argv)
 ```
 
-and drop the old `_augment_allowed_commands` call. In `graph._services_from_configurable`, after resolving the verify command:
+and drop the old `_augment_allowed_commands` call. In
+`graph._services_from_configurable`, after resolving the verify command:
 
 ```python
 families = detect_families(git.repo_dir, verify.argv)
@@ -306,12 +351,13 @@ resolved = resolved.model_copy(update={"allowed_commands": allowed_commands})
 
 - [ ] **Step 4: Update the tests that assumed the old augmentation**
 
-Update `tests/test_cli.py` and `tests/test_graph.py` expectations for the resolved `allowed_commands` and remove any direct `_augment_allowed_commands` test. Add a CLI test that a Rust repo gets `cargo clippy` and not `uv sync`.
+Update `tests/test_cli.py` and `tests/test_graph.py` expectations for the
+resolved `allowed_commands` and remove any direct `_augment_allowed_commands`
+test. Add a CLI test that a Rust repo gets `cargo clippy` and not `uv sync`.
 
 - [ ] **Step 5: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
@@ -320,19 +366,25 @@ git add src/coder_bee/config.py src/coder_bee/cli.py src/coder_bee/graph.py test
 git commit -m "feat(config): resolve command allowlists from detected families"
 ```
 
----
+______________________________________________________________________
 
 ### Task 4: Verified head and verify re-run
 
 **Files:**
-- Modify: `src/coder_bee/gitops.py`, `src/coder_bee/nodes/verify.py`, `src/coder_bee/nodes/publish.py`, `tests/conftest.py`
+
+- Modify: `src/coder_bee/gitops.py`, `src/coder_bee/nodes/verify.py`,
+  `src/coder_bee/nodes/publish.py`, `tests/conftest.py`
 - Test: `tests/test_nodes_execution.py`, `tests/test_graph.py`
 
 **Interfaces:**
+
 - Produces:
+
   - `Git.status_porcelain() -> str`
   - `verify_issue` returns `verified_head`
-  - `publish_issue` returns a failed outcome before push when `git.head() != verified_head` and no PR exists
+  - `publish_issue` returns a failed outcome before push when
+    `git.head() != verified_head` and no PR exists
+
 - Consumes: `GraphState.verified_head` from Task 1.
 
 - [ ] **Step 1: Write the failing tests**
@@ -381,7 +433,8 @@ def test_publish_reuses_an_existing_pr_without_the_guard(fakes, state):
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_nodes_execution.py -q -k "verified or dirties or changed_after"`
+Run:
+`uv run pytest tests/test_nodes_execution.py -q -k "verified or dirties or changed_after"`
 
 Expected: FAIL because `verified_head` is not set and publish has no guard.
 
@@ -416,7 +469,11 @@ if services.git.status_porcelain():
         }
 ```
 
-Set `"verified_head": services.git.head() if evidence["returncode"] == 0 else ""` in the normal return. Compute `verify_failures` from the final `evidence` after any re-run, not from the first run. In `publish_issue`, after the existing-PR check and before `push`:
+Set
+`"verified_head": services.git.head() if evidence["returncode"] == 0 else ""` in
+the normal return. Compute `verify_failures` from the final `evidence` after any
+re-run, not from the first run. In `publish_issue`, after the existing-PR check
+and before `push`:
 
 ```python
 if not state.get("verified_head") or state["verified_head"] != services.git.head():
@@ -436,12 +493,14 @@ def queue_statuses(self, values): self.statuses.extend(values)
 def status_porcelain(self): return self.statuses.pop(0) if self.statuses else ""
 ```
 
-Set `"verified_head": BASE_SHA` in the `state` fixture. Replace `test_verify_preserves_changes_from_a_moved_head` with the dirty-tree test. Update any publish tests that create a PR to set `verified_head` (the fixture covers it).
+Set `"verified_head": BASE_SHA` in the `state` fixture. Replace
+`test_verify_preserves_changes_from_a_moved_head` with the dirty-tree test.
+Update any publish tests that create a PR to set `verified_head` (the fixture
+covers it).
 
 - [ ] **Step 5: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
@@ -450,22 +509,30 @@ git add src/coder_bee/gitops.py src/coder_bee/nodes/verify.py src/coder_bee/node
 git commit -m "feat(verify): record the verified head and refuse a changed tree"
 ```
 
----
+______________________________________________________________________
 
 ### Task 5: Skill-owned design and plan artifacts
 
 **Files:**
-- Modify: `src/coder_bee/agents.py`, `src/coder_bee/prompts.py`, `src/coder_bee/gitops.py`, `src/coder_bee/nodes/design.py`, `src/coder_bee/nodes/plan.py`, `tests/conftest.py`
-- Test: `tests/test_agents.py`, `tests/test_prompts.py`, `tests/test_nodes_planning.py`, `tests/test_gitops.py`
+
+- Modify: `src/coder_bee/agents.py`, `src/coder_bee/prompts.py`,
+  `src/coder_bee/gitops.py`, `src/coder_bee/nodes/design.py`,
+  `src/coder_bee/nodes/plan.py`, `tests/conftest.py`
+- Test: `tests/test_agents.py`, `tests/test_prompts.py`,
+  `tests/test_nodes_planning.py`, `tests/test_gitops.py`
 
 **Interfaces:**
+
 - Produces:
+
   - `AgentBackend.design(ctx, brainstorm, path: Path, previous_error: str = "") -> None`
   - `AgentBackend.plan(ctx, brainstorm, design: str, path: Path, previous_error: str = "") -> None`
   - `Git.commit_file(path: Path, message: str, *, author_name: str | None = None, author_email: str | None = None) -> str | None`
   - `prompts.design_prompt(issue, brainstorm, path, instructions="", previous_error="")`
   - `prompts.plan_prompt(issue, brainstorm, design, path, instructions="", previous_error="")`
-- Consumes: `document_path`, `DESIGN_DIRECTORY`, `PLAN_DIRECTORY` from `nodes/_common.py`.
+
+- Consumes: `document_path`, `DESIGN_DIRECTORY`, `PLAN_DIRECTORY` from
+  `nodes/_common.py`.
 
 - [ ] **Step 1: Write the failing node and prompt tests**
 
@@ -500,12 +567,14 @@ def test_design_prompt_gives_the_path_and_the_no_human_override():
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_nodes_planning.py tests/test_prompts.py -q -k "design or plan_agent"`
+Run:
+`uv run pytest tests/test_nodes_planning.py tests/test_prompts.py -q -k "design or plan_agent"`
 Expected: FAIL with the old signatures.
 
 - [ ] **Step 3: Implement the agent interface and node changes**
 
-In `agents.py`, change `design` and `plan` to call the agent with the path and return `None`:
+In `agents.py`, change `design` and `plan` to call the agent with the path and
+return `None`:
 
 ```python
 def design(self, ctx, brainstorm, path, previous_error=""):
@@ -525,7 +594,9 @@ if writable_path is not None:
     ))
 ```
 
-Keep the `/**` deny only for `read_only_worktree`; for design/plan, add a `/**` deny after the allow so nothing else can be written. In `nodes/design.py`, loop twice, call the agent, and check the file:
+Keep the `/**` deny only for `read_only_worktree`; for design/plan, add a `/**`
+deny after the allow so nothing else can be written. In `nodes/design.py`, loop
+twice, call the agent, and check the file:
 
 ```python
 for attempt in range(2):
@@ -538,7 +609,8 @@ else:
 services.git.commit_file(path, f"docs: add design for issue #{number}", ...)
 ```
 
-Do the same for `plan`, reading the design first. Add `Git.commit_file` that stages only the relative path and commits with the existing identity logic.
+Do the same for `plan`, reading the design first. Add `Git.commit_file` that
+stages only the relative path and commits with the existing identity logic.
 
 In `prompts.py`, remove "Do not write files" and add:
 
@@ -557,12 +629,14 @@ to review the plan or choose an execution method; the pull request is the review
 
 - [ ] **Step 4: Update the fake agents and the existing tests**
 
-`FakeAgents.design` writes `self.design_document` to `path` when `design_writes_file` is true and records `design_paths`; `plan` does the same. Update `test_agents.py` composition tests to assert the new permissions (`allow` for the exact path before the `/**` deny) and that the prompt includes the path.
+`FakeAgents.design` writes `self.design_document` to `path` when
+`design_writes_file` is true and records `design_paths`; `plan` does the same.
+Update `test_agents.py` composition tests to assert the new permissions (`allow`
+for the exact path before the `/**` deny) and that the prompt includes the path.
 
 - [ ] **Step 5: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
@@ -571,21 +645,27 @@ git add src/coder_bee tests
 git commit -m "feat(agents): let design and plan write their skill-owned artifacts"
 ```
 
----
+______________________________________________________________________
 
 ### Task 6: Builder check node
 
 **Files:**
-- Modify: `src/coder_bee/agents.py`, `src/coder_bee/prompts.py`, `src/coder_bee/graph.py`, `tests/conftest.py`
+
+- Modify: `src/coder_bee/agents.py`, `src/coder_bee/prompts.py`,
+  `src/coder_bee/graph.py`, `tests/conftest.py`
 - Create: `src/coder_bee/nodes/design_check.py`
-- Test: `tests/test_agents.py`, `tests/test_prompts.py`, `tests/test_nodes_planning.py`, `tests/test_graph.py`
+- Test: `tests/test_agents.py`, `tests/test_prompts.py`,
+  `tests/test_nodes_planning.py`, `tests/test_graph.py`
 
 **Interfaces:**
+
 - Produces:
+
   - `AgentBackend.builder_check(ctx, design: str, design_path: Path) -> BuilderCheckResult`
   - `prompts.builder_check_prompt(issue, design_path, instructions="")`
   - `design_check.check_design(services, state) -> dict`
   - `design_check.route_after_design_check(state) -> Literal["request_input", "plan", "failed"]`
+
 - Consumes: `BuilderCheckResult` from Task 1; `design_path` from Task 5.
 
 - [ ] **Step 1: Write the failing node tests**
@@ -631,13 +711,14 @@ Expected: FAIL with `ModuleNotFoundError` for `coder_bee.nodes.design_check`.
 - [ ] **Step 3: Implement the node and the agent method**
 
 `prompts.builder_check_prompt` tells the agent to read
-`/skills/brainstorming/builder-check-prompt.md`, use `/w/design.md`, and return a
-`BuilderCheckResult` with every question classified into exactly one of
+`/skills/brainstorming/builder-check-prompt.md`, use `/w/design.md`, and return
+a `BuilderCheckResult` with every question classified into exactly one of
 `answered`, `minor_decisions`, or `blocking_questions`; empty piles are empty
 lists, not prose.
 
-`DeepAgentBackend.builder_check` builds a read-only agent (`read_only_worktree=True`),
-`response_format=BuilderCheckResult`, and returns `structured_response`.
+`DeepAgentBackend.builder_check` builds a read-only agent
+(`read_only_worktree=True`), `response_format=BuilderCheckResult`, and returns
+`structured_response`.
 
 `nodes/design_check.py`:
 
@@ -674,12 +755,13 @@ builder.add_conditional_edges(
 
 - [ ] **Step 4: Update the fake agents and the failure-path edge**
 
-`FakeAgents.builder_check` returns `self.builder_check_result` and records calls. Add the builder-check node to the `_forward`/`_guard` wiring so an exception routes to `failed`.
+`FakeAgents.builder_check` returns `self.builder_check_result` and records
+calls. Add the builder-check node to the `_forward`/`_guard` wiring so an
+exception routes to `failed`.
 
 - [ ] **Step 5: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
@@ -688,18 +770,23 @@ git add src/coder_bee tests
 git commit -m "feat(graph): add the brainstorming builder check node"
 ```
 
----
+______________________________________________________________________
 
 ### Task 7: Working-tree diff tool
 
 **Files:**
-- Modify: `src/coder_bee/gitops.py`, `src/coder_bee/tools.py`, `tests/conftest.py`
+
+- Modify: `src/coder_bee/gitops.py`, `src/coder_bee/tools.py`,
+  `tests/conftest.py`
 - Test: `tests/test_gitops.py`, `tests/test_tools.py`
 
 **Interfaces:**
+
 - Produces:
+
   - `Git.worktree_diff(base_sha: str) -> str`
   - `make_worktree_diff_tool(read_diff: Callable[[], str]) -> StructuredTool`
+
 - Consumes: `Git` and the existing `_OUTPUT_TAIL_CHARS` pattern.
 
 - [ ] **Step 1: Write the failing tests**
@@ -723,7 +810,8 @@ def test_worktree_diff_tool_returns_a_bounded_diff():
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_gitops.py tests/test_tools.py -q -k "worktree_diff"`
+Run:
+`uv run pytest tests/test_gitops.py tests/test_tools.py -q -k "worktree_diff"`
 Expected: FAIL with `AttributeError`.
 
 - [ ] **Step 3: Implement**
@@ -735,15 +823,14 @@ def worktree_diff(self, base_sha: str) -> str:
     return self._run("diff", base_sha, "--", ".").stdout
 ```
 
-`make_worktree_diff_tool` returns a `StructuredTool` with no arguments that calls
-`read_diff()`, truncating to a bounded size (20,000 characters) and appending a
-truncation marker. Add `FakeGit.worktree_diff` and `FakeGit.worktree_diff_bases`
-for the node tests.
+`make_worktree_diff_tool` returns a `StructuredTool` with no arguments that
+calls `read_diff()`, truncating to a bounded size (20,000 characters) and
+appending a truncation marker. Add `FakeGit.worktree_diff` and
+`FakeGit.worktree_diff_bases` for the node tests.
 
 - [ ] **Step 4: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -752,20 +839,26 @@ git add src/coder_bee tests
 git commit -m "feat(tools): add a read-only working-tree diff tool"
 ```
 
----
+______________________________________________________________________
 
 ### Task 8: SDD controller and subagents
 
 **Files:**
+
 - Modify: `src/coder_bee/agents.py`, `src/coder_bee/prompts.py`
 - Test: `tests/test_agents.py`, `tests/test_prompts.py`
 
 **Interfaces:**
+
 - Produces:
-  - `AgentBackend.implement_sdd(ctx, design, plan, *, implement_base_sha: str, diff: Callable[[], str], findings: Sequence[Finding] = (), prior_report: ImplementationReport | None = None) -> ImplementationReport` (temporary name; Task 9 renames it to `implement` and removes the old method)
+
+  - `AgentBackend.implement_sdd(ctx, design, plan, *, implement_base_sha: str, diff: Callable[[], str], findings: Sequence[Finding] = (), prior_report: ImplementationReport | None = None) -> ImplementationReport`
+    (temporary name; Task 9 renames it to `implement` and removes the old
+    method)
   - `prompts.implement_prompt(issue, design, plan, instructions="", mode="plan", findings=(), prior_report=None)`
   - `prompts.task_implementer_prompt(issue, instructions="")`
   - `prompts.task_reviewer_prompt(issue, instructions="")`
+
 - Consumes: Task 1 schemas, Task 7 `make_worktree_diff_tool`.
 
 - [ ] **Step 1: Write the failing composition tests**
@@ -832,10 +925,10 @@ the worktree. The reviewer gets `tools=[]`, `skills=[SKILLS_PATH]`,
 `permissions=[*SKILLS_READ_ONLY, deny-write-/**]`, and
 `response_format=TaskReviewResult`. The controller gets
 `response_format=ImplementationReport`, `tools=[make_worktree_diff_tool(diff)]`,
-a `/ledger/` route, and read-only worktree permissions that allow
-`/ledger/**` writes first and deny `/**` after it, so it cannot edit code.
-Create the ledger directory with `tempfile.mkdtemp`, remove it in a `finally`,
-and pass `/ledger/progress.md` in the prompt.
+a `/ledger/` route, and read-only worktree permissions that allow `/ledger/**`
+writes first and deny `/**` after it, so it cannot edit code. Create the ledger
+directory with `tempfile.mkdtemp`, remove it in a `finally`, and pass
+`/ledger/progress.md` in the prompt.
 
 The controller prompt follows `subagent-driven-development`,
 `test-driven-development`, and `verification-before-completion`; it carries
@@ -847,8 +940,8 @@ no-subagents contract.
 
 - [ ] **Step 4: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS (the old node still uses the old method or is updated in Task 9; keep the suite green).
+Run: `uv run pytest -q` Expected: PASS (the old node still uses the old method
+or is updated in Task 9; keep the suite green).
 
 - [ ] **Step 5: Commit**
 
@@ -857,19 +950,25 @@ git add src/coder_bee tests
 git commit -m "feat(agents): run implementation through SDD subagents"
 ```
 
----
+______________________________________________________________________
 
 ### Task 9: Implement node and report validation
 
 **Files:**
+
 - Modify: `src/coder_bee/nodes/implement.py`, `tests/conftest.py`
 - Test: `tests/test_nodes_execution.py`, `tests/test_graph.py`
 
 **Interfaces:**
+
 - Produces:
+
   - `validate_report(report: ImplementationReport) -> list[str]`
-  - `implement_issue` returns `implementation_report` and merges rulings into `decisions`
-- Consumes: Task 8 `implement`, Task 4 `verified_head`, Task 1 `ImplementationReport`.
+  - `implement_issue` returns `implementation_report` and merges rulings into
+    `decisions`
+
+- Consumes: Task 8 `implement`, Task 4 `verified_head`, Task 1
+  `ImplementationReport`.
 
 - [ ] **Step 1: Write the failing node tests**
 
@@ -922,7 +1021,8 @@ def test_implement_fix_mode_passes_findings_and_the_prior_report(fakes, state):
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_nodes_execution.py -q -k "report or blocked or rulings"`
+Run:
+`uv run pytest tests/test_nodes_execution.py -q -k "report or blocked or rulings"`
 Expected: FAIL because the node still expects a string.
 
 - [ ] **Step 3: Implement**
@@ -940,13 +1040,12 @@ and its tests. `validate_report` returns messages for:
 - a `done` task with no command evidence;
 - a `blocked` task with no reason.
 
-If any problem exists, return `{"error": "implement: invalid report: ..."}` and do
-not commit. Blocked tasks are reported by title and reason.
+If any problem exists, return `{"error": "implement: invalid report: ..."}` and
+do not commit. Blocked tasks are reported by title and reason.
 
 - [ ] **Step 4: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -955,18 +1054,24 @@ git add src/coder_bee tests
 git commit -m "feat(implement): validate the implementation report before committing"
 ```
 
----
+______________________________________________________________________
 
 ### Task 10: Review report input and declined-to-judge
 
 **Files:**
-- Modify: `src/coder_bee/agents.py`, `src/coder_bee/prompts.py`, `src/coder_bee/nodes/review.py`, `tests/conftest.py`
-- Test: `tests/test_agents.py`, `tests/test_prompts.py`, `tests/test_nodes_execution.py`
+
+- Modify: `src/coder_bee/agents.py`, `src/coder_bee/prompts.py`,
+  `src/coder_bee/nodes/review.py`, `tests/conftest.py`
+- Test: `tests/test_agents.py`, `tests/test_prompts.py`,
+  `tests/test_nodes_execution.py`
 
 **Interfaces:**
+
 - Produces:
+
   - `AgentBackend.review(ctx, design, plan, diff, verification_output, report: ImplementationReport | None = None) -> ReviewResult`
   - `prompts.review_prompt(issue, design, plan, diff, verification_output, instructions="", report=None)`
+
 - Consumes: Task 9 `implementation_report`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -1000,7 +1105,8 @@ def test_review_keeps_declined_to_judge_lines(fakes, state):
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_prompts.py tests/test_nodes_execution.py -q -k "declined"`
+Run:
+`uv run pytest tests/test_prompts.py tests/test_nodes_execution.py -q -k "declined"`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement**
@@ -1013,8 +1119,7 @@ report from state.
 
 - [ ] **Step 4: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -1023,17 +1128,22 @@ git add src/coder_bee tests
 git commit -m "feat(review): add report evidence and declined-to-judge lines"
 ```
 
----
+______________________________________________________________________
 
 ### Task 11: Publication evidence
 
 **Files:**
+
 - Modify: `src/coder_bee/nodes/publish.py`
 - Test: `tests/test_nodes_execution.py`, `tests/test_graph.py`
 
 **Interfaces:**
-- Produces: evidence comment sections for task verification, deferred minors, and reviewer declined-to-judge lines.
-- Consumes: `implementation_report` from Task 9, `ReviewResult.declined_to_judge` from Task 10.
+
+- Produces: evidence comment sections for task verification, deferred minors,
+  and reviewer declined-to-judge lines.
+
+- Consumes: `implementation_report` from Task 9,
+  `ReviewResult.declined_to_judge` from Task 10.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1069,19 +1179,19 @@ def test_evidence_comment_lists_deferred_minors_and_declined_lines(fakes, state)
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `uv run pytest tests/test_nodes_execution.py -q -k "task_verification or declined_lines"`
+Run:
+`uv run pytest tests/test_nodes_execution.py -q -k "task_verification or declined_lines"`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement**
 
-Extend `_evidence_comment` to add the three sections when their data exists. Keep
-the existing Verification, Review, and Decisions sections. The decisions table
-already includes the merged rulings from Task 9.
+Extend `_evidence_comment` to add the three sections when their data exists.
+Keep the existing Verification, Review, and Decisions sections. The decisions
+table already includes the merged rulings from Task 9.
 
 - [ ] **Step 4: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -1090,14 +1200,16 @@ git add src/coder_bee/nodes/publish.py tests
 git commit -m "feat(publish): surface task evidence and reviewer deferrals"
 ```
 
----
+______________________________________________________________________
 
 ### Task 12: Graph integration tests
 
 **Files:**
+
 - Test: `tests/test_graph.py`, `tests/conftest.py`
 
 **Interfaces:**
+
 - Consumes: all prior tasks.
 
 - [ ] **Step 1: Write the failing end-to-end tests**
@@ -1150,8 +1262,7 @@ blocked report.
 
 - [ ] **Step 4: Run the full suite**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
@@ -1160,11 +1271,12 @@ git add tests
 git commit -m "test(graph): cover builder checks, blocked reports, and verified heads"
 ```
 
----
+______________________________________________________________________
 
 ### Task 13: README and docs
 
 **Files:**
+
 - Modify: `README.md`
 - Test: `uv run pytest -q` (no test change required)
 
@@ -1191,8 +1303,7 @@ declined-to-judge lines.
 
 - [ ] **Step 4: Run the suite and commit**
 
-Run: `uv run pytest -q`
-Expected: PASS.
+Run: `uv run pytest -q` Expected: PASS.
 
 ```bash
 git add README.md

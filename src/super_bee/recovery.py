@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Repository locks and stale-claim reconciliation.
 
 Only one super-bee process may work on a repository at a time. The lock makes
@@ -12,7 +15,7 @@ from __future__ import annotations
 
 import fcntl
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -33,7 +36,7 @@ class LockHeld(SuperBeeError):
 
 
 @contextmanager
-def repo_lock(lock_root: Path, repo: str) -> Iterator[Path]:
+def repo_lock(lock_root: Path, repo: str) -> Generator[Path]:
     """Hold an exclusive, non-blocking lock for ``repo`` until the block exits.
 
     The lock file at ``<lock_root>/<owner>__<repo>.lock`` is deliberately left

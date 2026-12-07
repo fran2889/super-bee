@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Structured results returned by the naming, brainstorming, and review agents.
 
 The naming and review phases run as model calls with structured output, and

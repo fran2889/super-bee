@@ -7,42 +7,41 @@ name = "super-bee"
 version = "0.1.0"
 description = "Turn GitHub issues into reviewed pull requests with a local LangGraph workflow"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 authors = [{ name = "Fran" }]
 keywords = [
-    "github",
-    "issues",
-    "pull-requests",
-    "automation",
-    "langgraph",
-    "llm",
-    "agents",
-    "cli",
+  "github",
+  "issues",
+  "pull-requests",
+  "automation",
+  "langgraph",
+  "llm",
+  "agents",
+  "cli",
 ]
 classifiers = [
-    "Environment :: Console",
-    "Intended Audience :: Developers",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Topic :: Software Development :: Quality Assurance",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
-    "deepagents",
-    "langgraph",
-    "langgraph-checkpoint-sqlite",
-    "langchain",
-    "langchain-openai",
-    "langchain-anthropic",
-    "langchain-google-genai",
-    "pydantic>=2",
-    "pyyaml",
-    "python-dotenv>=1.2.4",
-    "ghapi>=2.1.5",
-    "pydantic-settings[yaml]>=2.16.4",
+  "deepagents",
+  "langgraph",
+  "langgraph-checkpoint-sqlite",
+  "langchain",
+  "langchain-openai",
+  "langchain-anthropic",
+  "langchain-google-genai",
+  "pydantic>=2",
+  "pyyaml",
+  "python-dotenv>=1.2.4",
+  "ghapi>=2.1.5",
+  "pydantic-settings[yaml]>=2.16.4",
 ]
 
 [project.scripts]
@@ -54,28 +53,56 @@ Repository = "https://github.com/fran2889/super-bee"
 Issues = "https://github.com/fran2889/super-bee/issues"
 Releases = "https://github.com/fran2889/super-bee/releases"
 
-[dependency-groups]
-dev = [
-    "pytest>=9",
-    "pytest-cov>=6",
-    "ruff>=0.16",
-    "build>=1.6",
-    "twine>=6",
-    "pip-audit>=2.10",
+[project.optional-dependencies]
+# Split by tool so a CI job installs only what it runs. There is no `dev`
+# umbrella: a self-referential extra (`dev = ["super-bee[lint,test]"]`) does
+# not resolve for a package that is not on an index yet. `make install`
+# asks for all of these at once.
+lint = [
+  "mdformat~=1.0",
+  "mdformat-frontmatter~=2.2",
+  "mdformat-gfm~=1.0",
+  "ruff~=0.17.1",
+  # Taplo has no Linux arm64 wheel; its sdist builds Rust.
+  "taplo~=0.9.3; sys_platform != 'linux' or platform_machine == 'x86_64' or platform_machine == 'i686'",
+  "yamllint~=1.38",
 ]
+# pytest is here because pyright type-checks the tests, not just the package:
+# without it installed, every `import pytest` in the suite is unresolved and the
+# whole job fails on errors that are not real.
+type = ["pyright[nodejs]~=1.1.414", "pytest>=9"]
+# Tests drive the committed .gitlint configuration, so the gitlint CLI is
+# installed here with the suite; the commit-msg hook runs the same binary from
+# the checkout's virtual environment. Depend on gitlint-core, not the `gitlint`
+# shim: the shim pins click==8.1.3 through gitlint-core's trusted-deps extra,
+# which would downgrade the click this project tests with.
+test = ["gitlint-core~=0.19", "pytest>=9", "pytest-cov>=6"]
+build = ["build>=1.6", "twine>=6"]
+audit = ["pip-audit>=2.10"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/super_bee"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["-p", "no:langsmith_plugin", "-ra", "--strict-config", "--strict-markers"]
+addopts = [
+  "-p",
+  "no:langsmith_plugin",
+  "-ra",
+  "--strict-config",
+  "--strict-markers",
+]
 xfail_strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+  "error",
+  # langsmith 0.16 still calls asyncio.iscoroutinefunction, which Python 3.14
+  # deprecates. Keep every other warning an error until the dependency updates.
+  "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning",
+]
 
 [tool.ruff]
 line-length = 88
-target-version = "py312"
+target-version = "py314"
 extend-exclude = ["src/super_bee/skills"]
 
 [tool.ruff.format]
@@ -87,6 +114,41 @@ select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["super_bee"]
+
+[tool.pyright]
+include = ["src/super_bee", "tests", "scripts"]
+typeCheckingMode = "strict"
+pythonVersion = "3.14"
+reportMissingTypeStubs = false
+reportUnnecessaryTypeIgnoreComment = true
+enableTypeIgnoreComments = false
+# The runtime stack (langchain, langgraph, deepagents, ghapi) is not py.typed,
+# so every value that crosses one of those libraries is partial Unknown. Strict
+# mode cannot be satisfied there without vendoring stubs, so keep the checks
+# that describe our own code and drop the four that only describe theirs.
+reportUnknownArgumentType = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
+reportUnknownLambdaType = false
+# GraphState is deliberately `total=False`: the node that produces a key is
+# responsible for it, and the graph edges decide when that key exists. Requiring
+# `.get()` at every read would only add asserts, not safety.
+reportTypedDictNotRequiredAccess = false
+
+# Tests are typed against the library surface, not held to the package's strict
+# mode: fixtures arrive as parameters and the fakes are deliberately structural.
+[[tool.pyright.executionEnvironments]]
+root = "tests"
+# Tests receive their fixtures by name and are annotated where the type matters.
+reportMissingParameterType = false
+# Tests exercise private helpers and seams directly.
+reportPrivateUsage = false
+# Tests deliberately pass structural fakes (FakeGitHub, StubGitHub, dict state
+# snapshots) where the production signature names a concrete client or
+# TypedDict. The fakes are the point of the suite; the call shape is still
+# checked at runtime.
+reportArgumentType = false
 
 [tool.coverage.run]
 source = ["super_bee"]
