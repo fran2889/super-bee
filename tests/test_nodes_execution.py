@@ -38,6 +38,7 @@ from super_bee.schemas import (
     ReviewResult,
     TaskEvidence,
 )
+from super_bee.verify import SetupCommand, VerifyCommand
 
 
 def register_worktree(fakes, state):
@@ -531,6 +532,80 @@ def test_verify_failure_records_output_and_increments_the_counter(fakes, state):
     assert out["test_evidence"]["returncode"] == 1
     assert "failed" in out["test_evidence"]["output"]
     assert out["verify_failures"] == 1
+
+
+def _use_make_setup(fakes) -> None:
+    fakes.services = replace(
+        fakes.services,
+        verify=VerifyCommand(
+            command="make test",
+            argv=("make", "test"),
+            source="detected",
+            setup=SetupCommand("make install", ("make", "install")),
+        ),
+    )
+
+
+def test_verify_runs_the_make_setup_before_the_gate(fakes, state):
+    _use_make_setup(fakes)
+    fakes.runner.queue_returncodes([0, 0])
+
+    out = verify_issue(fakes.services, state)
+
+    assert [argv for argv, _ in fakes.runner.calls] == [
+        ("make", "install"),
+        ("make", "test"),
+    ]
+    setup_argv, setup_options = fakes.runner.calls[0]
+    assert setup_argv == ("make", "install")
+    assert setup_options["cwd"] == Path(state["worktree_path"])
+    assert setup_options["timeout"] == VERIFY_TIMEOUT_SECONDS
+    assert setup_options["check"] is False
+    assert out["test_evidence"]["command"] == "make test"
+    assert out["test_evidence"]["returncode"] == 0
+    assert route_after_verify(out) == "review"
+
+
+def test_verify_setup_failure_short_circuits_the_gate(fakes, state):
+    _use_make_setup(fakes)
+    fakes.runner.queue_returncodes([1])
+
+    out = verify_issue(fakes.services, state)
+
+    assert [argv for argv, _ in fakes.runner.calls] == [("make", "install")]
+    assert out["test_evidence"]["command"] == "make install"
+    assert out["test_evidence"]["returncode"] == 1
+    assert out["verify_failures"] == 1
+    assert route_after_verify(out) == "implement"
+
+
+def test_verify_gate_failure_after_setup_names_the_gate(fakes, state):
+    _use_make_setup(fakes)
+    fakes.runner.queue_returncodes([0, 1])
+
+    out = verify_issue(fakes.services, state)
+
+    assert [argv for argv, _ in fakes.runner.calls] == [
+        ("make", "install"),
+        ("make", "test"),
+    ]
+    assert out["test_evidence"]["command"] == "make test"
+    assert out["verify_failures"] == 1
+
+
+def test_verify_settling_rerun_does_not_repeat_setup(fakes, state):
+    _use_make_setup(fakes)
+    fakes.git.queue_statuses([" M tests/snap.py", ""])
+    fakes.runner.queue_returncodes([0, 0, 0])
+
+    out = verify_issue(fakes.services, state)
+
+    assert [argv for argv, _ in fakes.runner.calls] == [
+        ("make", "install"),
+        ("make", "test"),
+        ("make", "test"),
+    ]
+    assert out["test_evidence"]["returncode"] == 0
 
 
 def test_verify_records_a_timeout_as_a_failure(fakes, state, monkeypatch):

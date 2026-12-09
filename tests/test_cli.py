@@ -475,6 +475,27 @@ def test_dry_run_permits_a_custom_verify_command_by_its_prefix(
     assert "verify_command=tox -e py312 (config)" in out
 
 
+def test_dry_run_prints_the_make_install_setup(capsys, monkeypatch, tmp_path):
+    repo = make_repo(tmp_path)
+    write_global_config(tmp_path, monkeypatch)
+    (repo / "Makefile").write_text(
+        "install:\n\tuv sync\ntest:\n\tuv run pytest\n", encoding="utf-8"
+    )
+    git(repo, "add", "Makefile")
+    git(repo, "commit", "-m", "add makefile")
+    git(repo, "push")
+    monkeypatch.setattr(
+        cli, "prepare_checkout", lambda *args, **kwargs: Git(repo, SubprocessRunner())
+    )
+
+    rc = cli.run([ISSUE_URL, "--dry-run"])
+
+    out, err = capsys.readouterr()
+    assert rc == 0, err
+    assert "verify_command=make test (detected)" in out
+    assert "setup_command=make install" in out
+
+
 def test_dry_run_rejects_a_verify_command_the_policy_denies(
     capsys, monkeypatch, tmp_path
 ):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -20,16 +21,24 @@ _OUTPUT_TAIL_CHARS = 8_000
 def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
     """Run ``services.verify.argv`` directly; the agent never decides the gate.
 
-    Verification has its own failure budget, separate from review findings.
-    ``max_review_rounds=N`` allows N implementation attempts to fix a failing
-    verify command; the N+1st failure is exhausted. The graph commits no work
-    from this node unless the command changes the tracked tree or moves HEAD; in
-    that case the changes are preserved in a graph-owned commit and the command
-    is re-run once, so the recorded ``verified_head`` describes the tree the
-    suite actually passed on.
+    When the gate is the repository's ``make test`` target and its Makefile
+    also has an ``install`` target, that setup command runs first. A setup
+    failure becomes the captured evidence and flows through the same fix loop as
+    a failing gate. Verification has its own failure budget, separate from
+    review findings. ``max_review_rounds=N`` allows N implementation attempts to
+    fix a failing verify command; the N+1st failure is exhausted. The graph
+    commits no work from this node unless the command changes the tracked tree
+    or moves HEAD; in that case the changes are preserved in a graph-owned
+    commit and the command is re-run once, so the recorded ``verified_head``
+    describes the tree the suite actually passed on.
     """
     number = state["issue"]["number"]
     expected_head = services.git.head()
+
+    setup_evidence = _run_setup(services, state)
+    if setup_evidence is not None:
+        return _verification_update(services, state, setup_evidence)
+
     evidence = _run_verification(services, state)
 
     current_head = services.git.head()
@@ -51,6 +60,12 @@ def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
                 "error": "verify: the command keeps changing the tree; cannot verify it",
             }
 
+    return _verification_update(services, state, evidence)
+
+
+def _verification_update(
+    services: Services, state: GraphState, evidence: TestEvidence
+) -> dict[str, Any]:
     verify_failures = _failure_count(state, evidence)
     update: dict[str, Any] = {
         "test_evidence": evidence,
@@ -91,11 +106,28 @@ def _exhausted_error(evidence: TestEvidence, failures: int, limit: int) -> str:
     )
 
 
+def _run_setup(services: Services, state: GraphState) -> TestEvidence | None:
+    """Run the setup command, returning failing evidence or ``None``."""
+    setup = services.verify.setup
+    if setup is None:
+        return None
+    evidence = _run_command(services, state, setup.command, setup.argv)
+    return evidence if evidence["returncode"] != 0 else None
+
+
 def _run_verification(services: Services, state: GraphState) -> TestEvidence:
-    command = services.verify.command
+    return _run_command(services, state, services.verify.command, services.verify.argv)
+
+
+def _run_command(
+    services: Services,
+    state: GraphState,
+    command: str,
+    argv: Sequence[str],
+) -> TestEvidence:
     try:
         result = services.runner.run(
-            services.verify.argv,
+            argv,
             cwd=Path(state["worktree_path"]),
             env=sanitized_env(os.environ),
             timeout=VERIFY_TIMEOUT_SECONDS,

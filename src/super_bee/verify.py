@@ -2,10 +2,15 @@
 
 The command is either configured explicitly (repo-scope ``verify_command``)
 or auto-detected from the base checkout. Detection never guesses between
-several candidates: zero or multiple candidates is an error the user fixes by
-setting ``verify_command``. Repository stack families are detected separately
-from markers and the verify command, so a configured verify command still
-narrows the command allowlist to the stacks the repository uses.
+unrelated suites: zero or multiple language candidates is an error the user
+fixes by setting ``verify_command``. A Makefile ``test`` target is the
+repository's declared gate and always wins over language detection. When the
+same Makefile also has an ``install`` target, that command is resolved as the
+setup step and run before every verification attempt, so the gate sees the
+environment the repository's own install target builds. Repository stack
+families are detected separately from markers and the verify command, so a
+configured verify command still narrows the command allowlist to the stacks the
+repository uses.
 """
 
 from __future__ import annotations
@@ -23,7 +28,12 @@ _PYTEST_MARKERS = ("pytest.ini", "tox.ini", "conftest.py")
 _PYTHON_MARKERS = ("uv.lock", "pyproject.toml", "pytest.ini", "tox.ini", "conftest.py")
 _JVM_MARKERS = ("gradlew", "build.gradle", "build.gradle.kts", "mvnw", "pom.xml")
 _TEST_TARGET_RE = re.compile(r"(?m)^test\s*:")
+_INSTALL_TARGET_RE = re.compile(r"(?m)^install\s*:")
 _PYTEST_RE = re.compile(r"\bpytest\b")
+
+_MAKE_TEST_COMMAND = "make test"
+_MAKE_INSTALL_COMMAND = "make install"
+_MAKE_INSTALL_ARGV = ("make", "install")
 
 Family = Literal["python", "node", "rust", "go", "make", "jvm"]
 
@@ -64,12 +74,26 @@ _VERIFY_FAMILIES: dict[str, Family] = {
 
 
 @dataclass(frozen=True, slots=True)
+class SetupCommand:
+    """A resolved environment-setup command and the argv it runs as."""
+
+    command: str
+    argv: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class VerifyCommand:
     """A resolved verification command and the argv it runs as."""
 
     command: str
     argv: tuple[str, ...]
     source: Literal["config", "detected"]
+    setup: SetupCommand | None = None
+
+    @property
+    def setup_argv(self) -> tuple[str, ...]:
+        """The setup argv, or an empty tuple when there is no setup step."""
+        return self.setup.argv if self.setup is not None else ()
 
 
 class VerifyError(ValueError):
@@ -88,17 +112,25 @@ def resolve_verify_command(configured: str | None, repo_root: Path) -> VerifyCom
     """Resolve the verification command for ``repo_root``.
 
     An explicit ``configured`` command always wins over detection. Otherwise
-    the repository is inspected; exactly one detection candidate is required.
-    Raises :class:`VerifyError` for invalid commands, no candidate, or several
+    the repository is inspected; exactly one language candidate is required,
+    unless a Makefile ``test`` target declares the gate. A Makefile ``install``
+    target becomes the setup command whenever ``make test`` is the gate. Raises
+    :class:`VerifyError` for invalid commands, no candidate, or several
     candidates.
     """
+    root = Path(repo_root)
+
     if configured is not None:
         command = configured.strip()
+        argv = _parse(command, "configured")
         return VerifyCommand(
-            command=command, argv=_parse(command, "configured"), source="config"
+            command=command,
+            argv=argv,
+            source="config",
+            setup=_detect_setup(root, argv),
         )
 
-    candidates = _detect(Path(repo_root))
+    candidates = _detect(root)
     if not candidates:
         raise VerifyError(
             f"no verify command detected in {repo_root}: "
@@ -113,11 +145,23 @@ def resolve_verify_command(configured: str | None, repo_root: Path) -> VerifyCom
         )
 
     command = candidates[0]
+    argv = _parse(command, "detected")
     return VerifyCommand(
         command=command,
-        argv=_parse(command, "detected"),
+        argv=argv,
         source="detected",
+        setup=_detect_setup(root, argv),
     )
+
+
+def _detect_setup(repo_root: Path, verify_argv: Sequence[str]) -> SetupCommand | None:
+    """Resolve ``make install`` as setup when ``make test`` is the gate."""
+    if tuple(verify_argv[:2]) != ("make", "test"):
+        return None
+    makefile = _read_text(repo_root / "Makefile")
+    if makefile is None or not _INSTALL_TARGET_RE.search(makefile):
+        return None
+    return SetupCommand(command=_MAKE_INSTALL_COMMAND, argv=_MAKE_INSTALL_ARGV)
 
 
 def detect_families(
@@ -182,7 +226,16 @@ def _parse(command: str, origin: str) -> tuple[str, ...]:
 
 
 def _detect(repo_root: Path) -> list[str]:
-    """Return the verification command candidates found in ``repo_root``."""
+    """Return the verification command candidates found in ``repo_root``.
+
+    A Makefile ``test`` target is the repository's declared gate, so it wins
+    over language detection even when another runner's markers are present.
+    Without one, the language candidates are returned and must be unambiguous.
+    """
+    makefile = _read_text(repo_root / "Makefile")
+    if makefile is not None and _TEST_TARGET_RE.search(makefile):
+        return [_MAKE_TEST_COMMAND]
+
     candidates: list[str] = []
 
     pytest_command = _detect_pytest(repo_root)
@@ -197,10 +250,6 @@ def _detect(repo_root: Path) -> list[str]:
 
     if (repo_root / "go.mod").is_file():
         candidates.append("go test ./...")
-
-    makefile = _read_text(repo_root / "Makefile")
-    if makefile is not None and _TEST_TARGET_RE.search(makefile):
-        candidates.append("make test")
 
     return candidates
 

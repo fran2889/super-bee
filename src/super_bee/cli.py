@@ -360,8 +360,13 @@ def _resolve(args: argparse.Namespace, target: Target) -> _Resolution:
             detection_root,
         )
         families = detect_families(detection_root, verify.argv)
-        allowed_commands = resolve_allowed_commands(config, families, verify.argv)
-    CommandPolicy.from_commands(allowed_commands).validate(verify.argv)
+        allowed_commands = resolve_allowed_commands(
+            config, families, verify.argv, verify.setup_argv
+        )
+    policy = CommandPolicy.from_commands(allowed_commands)
+    policy.validate(verify.argv)
+    if verify.setup is not None:
+        policy.validate(verify.setup.argv)
     config = config.model_copy(update={"allowed_commands": allowed_commands})
 
     return _Resolution(
@@ -628,7 +633,7 @@ def _print_resolution(resolution: _Resolution) -> None:
     print(f"agent={resolution.config.agent_name or '(none)'}")
     print(f"model={resolution.config.model}")
     print(f"base_branch={resolution.config.base_branch}")
-    print(f"verify_command={resolution.verify.command} ({resolution.verify.source})")
+    _print_verify_command(resolution)
     if isinstance(resolution.target, IssueSpec):
         print(f"workers={resolution.config.workers} (ignored for a single issue)")
     else:
@@ -641,6 +646,8 @@ def _print_resolution(resolution: _Resolution) -> None:
 def _print_verify_command(resolution: _Resolution) -> None:
     """Report the gate every real run uses before any work starts."""
     print(f"verify_command={resolution.verify.command} ({resolution.verify.source})")
+    if resolution.verify.setup is not None:
+        print(f"setup_command={resolution.verify.setup.command}")
 
 
 def _print_dry_run_ready(resolution: _Resolution) -> None:

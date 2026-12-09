@@ -600,6 +600,24 @@ def test_verify_command_is_appended_whole_when_not_covered():
     )
 
 
+def test_setup_command_is_appended_whole_when_not_covered():
+    config = _resolved(("pytest",), explicit=True)
+    assert resolve_allowed_commands(
+        config, frozenset(), ("make", "test"), ("make", "install")
+    ) == (
+        "pytest",
+        "make test",
+        "make install",
+    )
+
+
+def test_setup_command_is_covered_by_a_make_prefix():
+    config = _resolved(("make",), explicit=True)
+    assert resolve_allowed_commands(
+        config, frozenset(), ("make", "test"), ("make", "install")
+    ) == ("make",)
+
+
 def test_mvn_verify_command_does_not_add_a_bare_mvn_prefix():
     from super_bee.tools import CommandPolicy, CommandRejected
 
