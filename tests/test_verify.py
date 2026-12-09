@@ -5,6 +5,7 @@ import pytest
 
 from super_bee.verify import (
     FAMILY_COMMANDS,
+    SetupCommand,
     VerifyCommand,
     VerifyError,
     detect_families,
@@ -174,7 +175,47 @@ def test_go_project(tmp_path):
 
 def test_makefile_test_target(tmp_path):
     _write(tmp_path / "Makefile", "build:\n\ttrue\n\ntest:\n\tpytest\n")
+    cmd = resolve_verify_command(None, tmp_path)
+    assert cmd.command == "make test"
+    assert cmd.setup is None
+
+
+def test_makefile_test_target_wins_over_uv_pytest(tmp_path):
+    _uv_pytest_repo(tmp_path)
+    _write(tmp_path / "Makefile", "test:\n\t$(PYTHON) -m pytest\n")
     assert resolve_verify_command(None, tmp_path).command == "make test"
+
+
+def test_makefile_test_target_wins_over_another_runner(tmp_path):
+    _write(tmp_path / "Cargo.toml", "[package]\n")
+    _write(tmp_path / "Makefile", "test:\n\tcargo test --quiet\n")
+    assert resolve_verify_command(None, tmp_path).command == "make test"
+
+
+def test_makefile_target_that_ignores_the_runner_still_wins(tmp_path):
+    _write(tmp_path / "Cargo.toml", "[package]\n")
+    _write(tmp_path / "Makefile", "test:\n\t./scripts/test.sh\n")
+    assert resolve_verify_command(None, tmp_path).command == "make test"
+
+
+def test_makefile_install_target_is_the_setup_command(tmp_path):
+    _write(tmp_path / "Makefile", "install:\n\tuv sync\ntest:\n\tpytest\n")
+    cmd = resolve_verify_command(None, tmp_path)
+    assert cmd.setup == SetupCommand("make install", ("make", "install"))
+
+
+def test_configured_make_test_gets_the_install_setup(tmp_path):
+    _write(tmp_path / "Makefile", "install:\n\tuv sync\ntest:\n\tpytest\n")
+    cmd = resolve_verify_command("make test", tmp_path)
+    assert cmd.setup == SetupCommand("make install", ("make", "install"))
+
+
+def test_install_target_without_make_test_is_not_setup(tmp_path):
+    _write(tmp_path / "pytest.ini")
+    _write(tmp_path / "Makefile", "install:\n\tuv sync\n")
+    cmd = resolve_verify_command(None, tmp_path)
+    assert cmd.command == "pytest -q"
+    assert cmd.setup is None
 
 
 @pytest.mark.parametrize(

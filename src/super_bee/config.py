@@ -563,14 +563,15 @@ def resolve_allowed_commands(
     config: ResolvedConfig,
     families: frozenset[Family],
     verify_argv: Sequence[str],
+    setup_argv: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """Return the command allowlist for a run.
 
     An explicit ``allowed_commands`` list always wins. Otherwise detected
     families replace the built-in defaults with their curated prefixes; with no
-    detected family the defaults apply. The canonical verify command is always
-    permitted as a whole command prefix, so the gate the graph must run is never
-    denied and nothing wider is added.
+    detected family the defaults apply. The canonical verify and setup commands
+    are always permitted as whole command prefixes, so the gate the graph must
+    run is never denied and nothing wider is added.
     """
     if config.allowed_commands_explicit:
         commands = config.allowed_commands
@@ -582,18 +583,25 @@ def resolve_allowed_commands(
         )
     else:
         commands = config.allowed_commands or DEFAULT_ALLOWED_COMMANDS
-    return _augment_with_verify(commands, verify_argv)
+    return _augment_with_verify(commands, verify_argv, setup_argv)
 
 
 def _augment_with_verify(
-    commands: Sequence[str], verify_argv: Sequence[str]
+    commands: Sequence[str],
+    verify_argv: Sequence[str],
+    setup_argv: Sequence[str] = (),
 ) -> tuple[str, ...]:
-    """Add the canonical verify command when no prefix already covers it."""
+    """Add the canonical verify and setup commands when no prefix covers them."""
     # Imported lazily: tools imports github, which imports this module.
     from super_bee.tools import CommandPolicy
 
     prefixes = CommandPolicy.from_commands(commands).allowed_prefixes
-    tokens = tuple(verify_argv)
-    if any(tokens[: len(prefix)] == prefix for prefix in prefixes):
-        return tuple(commands)
-    return (*commands, shlex.join(tokens))
+    result = list(commands)
+    for argv in (verify_argv, setup_argv):
+        tokens = tuple(argv)
+        if not tokens:
+            continue
+        if any(tokens[: len(prefix)] == prefix for prefix in prefixes):
+            continue
+        result.append(shlex.join(tokens))
+    return tuple(result)

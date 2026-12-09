@@ -282,7 +282,9 @@ def _services_from_configurable(configurable: Mapping[str, Any]) -> Services:
     )
     verify = resolve_verify_command(resolved.verify_command, git.repo_dir)
     families = detect_families(git.repo_dir, verify.argv)
-    allowed_commands = resolve_allowed_commands(resolved, families, verify.argv)
+    allowed_commands = resolve_allowed_commands(
+        resolved, families, verify.argv, verify.setup_argv
+    )
     resolved = resolved.model_copy(update={"allowed_commands": allowed_commands})
     return Services(
         config=resolved,
