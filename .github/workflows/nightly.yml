@@ -25,7 +25,7 @@ jobs:
             - uses: $/.github/actions/setup
               with:
                   extras: test
-            - run: python -m pytest -n auto
+            - run: make test PYTHON=python
 
     external-doc-links:
         runs-on: ubuntu-latest
