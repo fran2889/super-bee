@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """The single, allowlisted command surface exposed to the implementation agent.
 
 Commands are parsed into argv and never run through a shell. A command must
@@ -18,7 +21,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from langchain_core.tools import StructuredTool, tool
+from langchain_core.tools import BaseTool, StructuredTool, tool
 
 from super_bee.commands import CommandRunner
 from super_bee.errors import SuperBeeError
@@ -125,7 +128,9 @@ def _partial_output(exc: subprocess.TimeoutExpired) -> str:
     for stream in (exc.stdout, exc.stderr):
         if stream is None:
             continue
-        if isinstance(stream, bytes):
+        # subprocess is called with text=True, so the type is str at runtime,
+        # but TimeoutExpired is typed for the bytes case.
+        if isinstance(stream, bytes):  # pyright: ignore[reportUnnecessaryIsInstance]
             stream = stream.decode(errors="replace")
         parts.append(stream)
     return "".join(parts)
@@ -192,7 +197,7 @@ def make_run_command_tool(
     return _CallableStructuredTool(**run_command.model_dump())
 
 
-def make_worktree_diff_tool(read_diff: Callable[[], str]) -> StructuredTool:
+def make_worktree_diff_tool(read_diff: Callable[[], str]) -> BaseTool:
     """Return a no-argument, read-only tool exposing the work in progress.
 
     ``read_diff`` is called with no arguments on every invocation, so the
@@ -221,7 +226,7 @@ def make_open_pull_request_tool(
     base: str,
     labels: Sequence[str],
     on_created: Callable[[str], None] | None = None,
-) -> StructuredTool:
+) -> BaseTool:
     """Return a tool that opens the pull request for ``branch``.
 
     The tool validates nothing about the title or body: those follow the
@@ -259,7 +264,7 @@ def make_recent_pull_requests_tool(
     github: GitHub,
     *,
     exclude_labels: Sequence[str],
-) -> StructuredTool:
+) -> BaseTool:
     """Return a read-only tool with recent merged PRs as style examples."""
 
     @tool

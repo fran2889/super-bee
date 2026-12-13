@@ -1,10 +1,20 @@
 # ghapi Transport Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use
+> superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task. Steps use
+> checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the hand-built `gh` argv/JSON transport in `src/coder_bee/github.py` with an injectable synchronous `ghapi` client while preserving the public `GitHub` API and every observable effect.
+**Goal:** Replace the hand-built `gh` argv/JSON transport in
+`src/coder_bee/github.py` with an injectable synchronous `ghapi` client while
+preserving the public `GitHub` API and every observable effect.
 
-**Architecture:** `GitHub` keeps its repo slug and lazily builds a `ghapi.GhApi(owner=..., repo=..., token=..., sync=True)` on first use. The token comes from `gh auth token` in memory, so the existing `gh auth login` flow and the no-persistent-token rule survive. Every operation call goes through one `_call` helper that maps library exceptions to `GitHubError`. Tests inject a fake client.
+**Architecture:** `GitHub` keeps its repo slug and lazily builds a
+`ghapi.GhApi(owner=..., repo=..., token=..., sync=True)` on first use. The token
+comes from `gh auth token` in memory, so the existing `gh auth login` flow and
+the no-persistent-token rule survive. Every operation call goes through one
+`_call` helper that maps library exceptions to `GitHubError`. Tests inject a
+fake client.
 
 **Tech Stack:** Python 3.12, `ghapi` 2.x (`sync=True`), pytest.
 
@@ -12,38 +22,52 @@
 
 ## Global Constraints
 
-- Public methods, dataclasses, marker constants, `human_answers`, and `latest_question_comment` keep their signatures and outputs.
+- Public methods, dataclasses, marker constants, `human_answers`, and
+  `latest_question_comment` keep their signatures and outputs.
 - `view_issue` reads every comment page, not GitHub's default 30.
-- `list_ready` returns open issues with the ready label, oldest first, and never pull requests.
+- `list_ready` returns open issues with the ready label, oldest first, and never
+  pull requests.
 - `ensure_labels` creates only missing labels with color `ededed`.
-- `claim`/`release`/`mark_*` apply the same label sets; `claim` assigns the authenticated user.
-- Issue/PR comment upserts update the last comment carrying the marker, otherwise create one.
-- `recent_merged_pulls` over-fetches, filters non-merged and excluded labels, caps at `limit`, truncates bodies to 4000 chars, and returns `[]` on failure.
+- `claim`/`release`/`mark_*` apply the same label sets; `claim` assigns the
+  authenticated user.
+- Issue/PR comment upserts update the last comment carrying the marker,
+  otherwise create one.
+- `recent_merged_pulls` over-fetches, filters non-merged and excluded labels,
+  caps at `limit`, truncates bodies to 4000 chars, and returns `[]` on failure.
 - No raw `ghapi` exception escapes `GitHub`; all remain `GitHubError`.
 - No token is written to disk, config, logs, or child environments.
 - Tests never hit GitHub and assert effects, not argv strings.
 
 ## Review Focus
 
-- A fake client records label sets, comments, and PR creation; no test asserts `gh` argv.
+- A fake client records label sets, comments, and PR creation; no test asserts
+  `gh` argv.
 - `view_issue` flattens three or more comment pages.
-- `list_ready` drops entries with a `pull_request` key and sorts by `created_at`.
-- A missing marker creates a comment; a present marker patches the last matching comment id.
+- `list_ready` drops entries with a `pull_request` key and sorts by
+  `created_at`.
+- A missing marker creates a comment; a present marker patches the last matching
+  comment id.
 - `claim` resolves `@me` to the authenticated login before `add_assignees`.
-- `recent_merged_pulls` drops `merged_at: None` and returns `[]` when the client raises.
+- `recent_merged_pulls` drops `merged_at: None` and returns `[]` when the client
+  raises.
 - A `gh auth token` failure becomes `GitHubError`.
 
----
+______________________________________________________________________
 
 ### Task 1: Write the fake-client tests first
 
 **Files:**
+
 - Modify: `tests/test_github.py`
 - Test: `tests/test_github.py`
 
 **Interfaces:**
-- Consumes: `GitHub(repo, client=...)`, `Issue`, `IssueSummary`, `Comment`, `PullRequestSummary`, markers.
-- Produces: a `FakeGhApi` with `issues`, `pulls`, and `users` groups that records calls and returns REST-shaped payloads.
+
+- Consumes: `GitHub(repo, client=...)`, `Issue`, `IssueSummary`, `Comment`,
+  `PullRequestSummary`, markers.
+
+- Produces: a `FakeGhApi` with `issues`, `pulls`, and `users` groups that
+  records calls and returns REST-shaped payloads.
 
 - [ ] **Step 1: Replace `FakeRunner` with `FakeGhApi`**
 
@@ -138,16 +162,20 @@ git add tests/test_github.py
 git commit -m "test(github): cover the ghapi client seam"
 ```
 
----
+______________________________________________________________________
 
 ### Task 2: Implement the client-backed `GitHub`
 
 **Files:**
+
 - Modify: `src/coder_bee/github.py`
 
 **Interfaces:**
+
 - Consumes: `ghapi.GhApi`, `ghapi.page.sync_paged`, `gh auth token`.
-- Produces: `GitHub(repo: str, client: Any | None = None)`; `_default_client(repo) -> GhApi`; `_call(operation, *args, **kwargs)`.
+
+- Produces: `GitHub(repo: str, client: Any | None = None)`;
+  `_default_client(repo) -> GhApi`; `_call(operation, *args, **kwargs)`.
 
 - [ ] **Step 1: Replace the imports and constructor**
 
@@ -240,17 +268,20 @@ git add src/coder_bee/github.py
 git commit -m "feat(github): use ghapi for REST operations"
 ```
 
----
+______________________________________________________________________
 
 ### Task 3: Update production call sites and CLI test seam
 
 **Files:**
+
 - Modify: `src/coder_bee/cli.py`
 - Modify: `src/coder_bee/graph.py`
 - Test: `tests/test_cli.py`
 
 **Interfaces:**
+
 - Consumes: `GitHub(repo, client=None)`.
+
 - Produces: call sites that do not pass a `CommandRunner` to `GitHub`.
 
 - [ ] **Step 1: Update `cli.py`**
@@ -268,12 +299,13 @@ Replace `GitHub(repo.slug, runner)` with `GitHub(repo.slug)`.
 
 `test_repository_dry_run_reports_a_missing_gh` currently monkeypatches a
 `MissingGhRunner`. Give the fake client a `list_ready` endpoint that raises
-`GitHubError("gh auth token failed")`, and monkeypatch
-`cli.GitHub` with `lambda slug: GitHub(slug, client=fake)`.
+`GitHubError("gh auth token failed")`, and monkeypatch `cli.GitHub` with
+`lambda slug: GitHub(slug, client=fake)`.
 
 - [ ] **Step 4: Run the CLI, graph, and GitHub tests**
 
-Run: `uv run pytest tests/test_github.py tests/test_cli.py tests/test_graph.py -q`
+Run:
+`uv run pytest tests/test_github.py tests/test_cli.py tests/test_graph.py -q`
 
 Expected: PASS.
 
@@ -284,11 +316,12 @@ git add src/coder_bee/cli.py src/coder_bee/graph.py tests/test_cli.py
 git commit -m "refactor: construct GitHub without the command runner"
 ```
 
----
+______________________________________________________________________
 
 ### Task 4: Full verification and design status
 
 **Files:**
+
 - Modify: `docs/superpowers/specs/2026-11-27-ghapi-transport-design.md`
 
 - [ ] **Step 1: Run the full suite**
@@ -299,7 +332,8 @@ Expected: PASS.
 
 - [ ] **Step 2: Check the diff for leftover transport code**
 
-Run: `rg -n "_run\\(|_json\\(|_load_json|--paginate|--slurp|CommandRunner" src/coder_bee/github.py`
+Run:
+`rg -n "_run\\(|_json\\(|_load_json|--paginate|--slurp|CommandRunner" src/coder_bee/github.py`
 
 Expected: no matches.
 
@@ -314,12 +348,12 @@ git add docs/superpowers/specs/2026-11-27-ghapi-transport-design.md
 git commit -m "docs: record the ghapi transport design"
 ```
 
----
+______________________________________________________________________
 
 ## Self-Review
 
-- Spec coverage: dependency and design (Task 2), client seam (Tasks 1-2),
-  error mapping (Task 2), call sites (Task 3), full suite (Task 4).
+- Spec coverage: dependency and design (Task 2), client seam (Tasks 1-2), error
+  mapping (Task 2), call sites (Task 3), full suite (Task 4).
 - Behavior coverage: every required method and dataclass is exercised by the
   rewritten tests; the marker helpers stay untouched.
 - Testability: all tests inject a fake client; only the opt-in smoke test uses

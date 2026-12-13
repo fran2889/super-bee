@@ -3,8 +3,8 @@
 ## Intent
 
 super-bee posts one large pull-request comment that mixes verification, review,
-and decisions. It is long, noisy, and hard to read: raw test logs dominate,
-the decision table crams four fields into narrow columns, and the review's
+and decisions. It is long, noisy, and hard to read: raw test logs dominate, the
+decision table crams four fields into narrow columns, and the review's
 non-blocking findings render as one unbroken paragraph.
 
 Split the output into one comment per concern, trim verification to what
@@ -36,14 +36,14 @@ rendering.
 
 ## Constraints
 
-- The pull request only exists at `publish`, which runs after `review`. "As
-  soon as available" therefore means "as separate comments at `publish`", not
+- The pull request only exists at `publish`, which runs after `review`. "As soon
+  as available" therefore means "as separate comments at `publish`", not
   mid-run. Opening a draft PR earlier was considered and rejected: it adds a
   lifecycle to close on failure for a job nobody watches live.
 - `Decision` is revalidated from checkpointed state, so a new field must have a
   default that keeps old payloads parsing.
-- The decision comment's format is deterministic: it depends only on the
-  number of decisions, not on their length.
+- The decision comment's format is deterministic: it depends only on the number
+  of decisions, not on their length.
 
 ## Approaches considered
 
@@ -54,9 +54,9 @@ rendering.
 2. **Open a draft PR after `verify`, post per phase.** Literal incremental
    posting. Rejected: a failed review leaves a draft PR that the failure path
    must close, and no one reads the PR mid-run.
-3. **Post verification and review to the issue, decisions to the PR.**
-   Rejected: splits the record and buries review findings where the PR
-   reviewer will not look.
+3. **Post verification and review to the issue, decisions to the PR.** Rejected:
+   splits the record and buries review findings where the PR reviewer will not
+   look.
 
 ### How to lay out decisions
 
@@ -75,11 +75,11 @@ Threshold is a plain count, so it is deterministic and testable.
 
 `publish` builds and posts three comments instead of one:
 
-| Comment | Marker | Content |
-|---|---|---|
-| Verification | `<!-- super-bee:verification -->` | command and pass/fail |
-| Review | `<!-- super-bee:review -->` | verdict, summary, non-blocking findings, deferred minors, unfinished work, declined-to-judge |
-| Decisions | `<!-- super-bee:decisions -->` (existing) | decisions made without user input |
+| Comment      | Marker                                    | Content                                                                                      |
+| ------------ | ----------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Verification | `<!-- super-bee:verification -->`         | command and pass/fail                                                                        |
+| Review       | `<!-- super-bee:review -->`               | verdict, summary, non-blocking findings, deferred minors, unfinished work, declined-to-judge |
+| Decisions    | `<!-- super-bee:decisions -->` (existing) | decisions made without user input                                                            |
 
 Each marker is added to `AGENT_MARKERS` so `human_answers` never treats these
 comments as human input. Each comment is posted with its own retry budget. A
@@ -99,8 +99,8 @@ posts fewer comments. The reuse path still posts nothing when state is empty.
 ```
 
 The run reaches `publish` only when the canonical command returned 0, so the
-comment is always the passing case. The exit code stays in state for routing
-but is not shown; it carries no information once the gate has passed.
+comment is always the passing case. The exit code stays in state for routing but
+is not shown; it carries no information once the gate has passed.
 
 ### 3. Review comment
 
@@ -139,8 +139,8 @@ The reviewer left these for a human decision.
 - Concurrency is outside the spec.
 ```
 
-A finding renders as a list item with the title and location on one line and
-the detail on the next, and items are separated by a blank line. The detail is
+A finding renders as a list item with the title and location on one line and the
+detail on the next, and items are separated by a blank line. The detail is
 collapsed to one line so it cannot break the list.
 
 ### 4. Decisions comment
@@ -157,9 +157,9 @@ context: str = Field(
 The default keeps old checkpoints valid. `settled_decision()` copies the
 question's `context` into it, and the brainstorm prompt asks for one or two
 sentences of situation. `chosen` and `rationale` stay separate under the hood;
-the merge into one "Decision" paragraph is presentation only. A settled
-decision stores the same sentence as both `context` and `rationale`, so the
-comment renders it once and omits the duplicate context paragraph.
+the merge into one "Decision" paragraph is presentation only. A settled decision
+stores the same sentence as both `context` and `rationale`, so the comment
+renders it once and omits the duplicate context paragraph.
 
 With four or fewer decisions, a section per decision separated by rules:
 
@@ -214,7 +214,7 @@ comment.
 The hardcoded templates in `nodes/publish.py` and `nodes/needs_input.py` lose
 every em dash:
 
-- Task status becomes `**title**: `status`` instead of `**title** — `status``.
+- Task status becomes `**title**: `status``  instead of `**title** — `status ``.
 - Task commands read `command passed` / `command failed`, no exit code.
 - The empty-alternatives placeholder becomes `(none)`.
 - The finding location moves into parentheses after the title.
@@ -227,7 +227,7 @@ comments change.
 
 - Choose exact helper names; keep `publish.py` responsibilities small and
   testable.
-- Update the README paragraph that describes the single evidence comment and
-  its decision table.
+- Update the README paragraph that describes the single evidence comment and its
+  decision table.
 - Update the tests that assert the old table, the old markers, and the old
   finding format, and add coverage for the threshold and the context field.

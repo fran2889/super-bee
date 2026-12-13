@@ -14,7 +14,8 @@ concurrency:
 
 jobs:
     # Linux runs in ci.yml; Windows is skipped until the repository lock is
-    # portable, because super-bee.recovery imports fcntl.
+    # portable, because super_bee.recovery imports fcntl. Native support is
+    # tracked in #16.
     test:
         runs-on: macos-latest
         timeout-minutes: 20
@@ -23,7 +24,9 @@ jobs:
               with:
                   persist-credentials: false
             - uses: $/.github/actions/setup
-            - run: python -m pytest
+              with:
+                  extras: test
+            - run: make test PYTHON=python
 
     external-doc-links:
         runs-on: ubuntu-latest
@@ -35,6 +38,8 @@ jobs:
             - name: Check external documentation links
               uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
               with:
+                  # Override the offline default from .lychee.toml so remote
+                  # URLs are checked once a day instead of on every pull request.
                   args: >-
                       --config .lychee.toml
                       --offline=false

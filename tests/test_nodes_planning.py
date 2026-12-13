@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Tests for the planning half of the workflow graph."""
 
 from __future__ import annotations
@@ -87,6 +90,13 @@ def test_resolve_rejects_a_closed_issue(fakes, state):
     fakes.github.issue = replace(fakes.github.issue, state="CLOSED")
 
     with pytest.raises(InputError, match="not open"):
+        resolve_issue(fakes.services, state)
+
+
+def test_resolve_rejects_a_repository_target(fakes, state):
+    state["issue_url"] = "https://github.com/acme/widgets"
+
+    with pytest.raises(InputError, match="must point at an issue"):
         resolve_issue(fakes.services, state)
 
 

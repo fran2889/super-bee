@@ -1,5 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from langchain_core.tools import StructuredTool
@@ -19,8 +23,8 @@ from super_bee.tools import (
 
 class R:
     def __init__(self):
-        self.kw = None
-        self.argv = None
+        self.kw: Any = None
+        self.argv: Any = None
 
     def run(self, argv, **kw):
         self.argv = tuple(argv)
@@ -148,10 +152,11 @@ def test_tool_truncates_output_to_last_8000_characters(tmp_path):
 
 def test_tool_is_callable_langchain_tool(tmp_path):
     tool = make_run_command_tool(tmp_path, CommandPolicy.from_commands(["pytest"]), R())
+    direct = tool("pytest -q")
     assert isinstance(tool, StructuredTool)
     assert tool.name == "run_command"
     assert "test" in tool.description.lower()
-    assert tool.invoke("pytest -q") == tool("pytest -q")
+    assert tool.invoke("pytest -q") == direct
 
 
 def test_tool_returns_rejection_string_without_running(tmp_path):
