@@ -5,7 +5,14 @@ body:
     - type: markdown
       attributes:
           value: |
-              Check the [troubleshooting section](https://github.com/fran2889/super-bee#troubleshooting) first.
+              Before submitting, check the
+              [troubleshooting section](https://github.com/fran2889/super-bee#troubleshooting)
+              first.
+
+              Confirm you are on the
+              [latest release](https://github.com/fran2889/super-bee/releases/latest)
+              and that this is not a
+              [known issue](https://github.com/fran2889/super-bee/issues).
     - type: textarea
       id: description
       attributes:
@@ -17,7 +24,9 @@ body:
       id: steps
       attributes:
           label: Steps to Reproduce
-          description: Start from a fresh shell, list each step in order, and name the target repository and issue.
+          description: >-
+              Start from a fresh shell, then list each step in order, naming the
+              target repository and issue.
       validations:
           required: true
     - type: textarea
@@ -42,7 +51,7 @@ body:
       id: python
       attributes:
           label: Python version
-          placeholder: '3.12.0'
+          placeholder: '3.14.0'
       validations:
           required: true
     - type: input
@@ -71,7 +80,9 @@ body:
       id: config
       attributes:
           label: Configuration
-          description: The config files or flags involved, with secrets removed. Include the agent, model, and provider names.
+          description: >-
+              The config files or flags involved, with secrets removed. Include
+              the agent, model, and provider names.
           placeholder: '~/.config/super-bee/config.yml, agent: go, model: opencode-go/kimi-k3'
       validations:
           required: false
@@ -87,7 +98,9 @@ body:
       id: output
       attributes:
           label: Logs or Error Output
-          description: Paste the full stderr, traceback, or run log. Do not trim it. If there was no error, paste the unexpected output.
+          description: >-
+              Paste the full stderr, traceback, or run log. Do not trim it. If
+              there was no error, paste the unexpected output.
           render: shell
       validations:
           required: true

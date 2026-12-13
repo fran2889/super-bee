@@ -1,0 +1,7 @@
+[general]
+contrib=contrib-title-conventional-commits
+ignore=body-is-missing,body-min-length
+
+# gitlint has no rule for the lowercase description.
+[title-match-regex]
+regex=^[a-z]+(\([a-z0-9._/-]+\))?!?: (?!\s*[A-Z]).

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Push the branch, let the agent open the PR, then post the evidence."""
 
 from __future__ import annotations

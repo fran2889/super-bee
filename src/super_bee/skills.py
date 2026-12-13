@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Resolve and verify the vendored superpowers skill tree.
 
 The skills are vendored from upstream at a pinned commit and shipped inside the
@@ -17,7 +20,7 @@ import re
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from super_bee.errors import SuperBeeError
 
@@ -40,7 +43,9 @@ class SkillManifest:
 
 def skills_dir() -> Path:
     """Return the packaged directory that holds the vendored skill tree."""
-    return Path(files("super_bee").joinpath("skills"))
+    # importlib.resources returns a Traversable; for an installed package this is
+    # a concrete filesystem Path, which is the tree the manifest verifier walks.
+    return cast(Path, files("super_bee").joinpath("skills"))
 
 
 def load_manifest(root: Path | None = None) -> SkillManifest:

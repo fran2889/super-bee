@@ -42,8 +42,8 @@ not a replacement for the global `instructions`.
 ### Catalog overlay
 
 An `agents.<name>` entry in the repo is a partial profile: only keys present in
-the file change the global entry, using `model_fields_set`. A repo-only agent
-is allowed if the merged profile has a `model`; otherwise resolution fails with
+the file change the global entry, using `model_fields_set`. A repo-only agent is
+allowed if the merged profile has a `model`; otherwise resolution fails with
 `ConfigError`. Agent names use the same format validation in both files.
 
 ### Precedence
@@ -57,10 +57,10 @@ instructions global.instructions + repo.repo_instructions
 workers      --workers > SUPER_BEE_WORKERS > repo.workers > global.workers
 ```
 
-`labels` merges per key; `allowed_commands` replaces; `git_name` and
-`git_email` must be set together; `verify_command` and `repo_path` are
-repo-scope only; the repo file still comes from the resolved base commit via
-`load_repo_text`, not the working tree.
+`labels` merges per key; `allowed_commands` replaces; `git_name` and `git_email`
+must be set together; `verify_command` and `repo_path` are repo-scope only; the
+repo file still comes from the resolved base commit via `load_repo_text`, not
+the working tree.
 
 ## Implementation shape
 
@@ -71,8 +71,8 @@ different schemas and the repo file is usually read from a git object.
 - `EnvSettings(BaseSettings)` owns `SUPER_BEE_AGENT`, `SUPER_BEE_MODEL`, and
   `SUPER_BEE_WORKERS` with `env_prefix="SUPER_BEE_"` and `env_ignore_empty`.
   `resolve_config` still accepts an explicit `env` mapping so tests and callers
-  are deterministic; the mapping is fed through an `EnvSettingsSource`
-  subclass, not hand-parsed.
+  are deterministic; the mapping is fed through an `EnvSettingsSource` subclass,
+  not hand-parsed.
 - File loading uses `YamlConfigSettingsSource` for `load_global` / `load_repo`.
   `load_repo_text` keeps `yaml.safe_load` + `model_validate` because it parses a
   git object's text, not a path.

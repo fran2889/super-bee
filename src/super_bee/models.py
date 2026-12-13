@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Resolve model specs into LangChain chat models.
 
 OpenCode Go is an OpenAI-compatible endpoint rather than a native LangChain
@@ -13,6 +16,7 @@ from collections.abc import Mapping
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
+from pydantic import SecretStr
 
 from super_bee import __version__
 from super_bee.config import ConfigError
@@ -108,7 +112,7 @@ def build_chat_model(
         model = ChatOpenAI(
             model=model_id,
             base_url=GO_BASE_URL,
-            api_key=api_key,
+            api_key=SecretStr(api_key),
             default_headers={
                 "User-Agent": f"super-bee/{__version__}",
                 "x-opencode-session": session_id,

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Git checkout, worktree, commit, diff, push, and cleanup operations.
 
 The graph is the only component that writes git history. These helpers keep the

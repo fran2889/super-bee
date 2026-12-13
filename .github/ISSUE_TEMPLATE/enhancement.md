@@ -5,16 +5,12 @@ labels: enhancement
 ---
 
 <!--
-Summary: say what is missing or wrong today, and why it matters. Do not restate
-the title.
-Scope: name the command(s), flags, config keys, labels, or provider/models this
-applies to. Delete the section when none apply.
+Say what is missing or wrong today, and why it matters. Do not restate the title.
+Name the affected command, flag, log output, or config file in the Description.
 Delete Open Questions when there are none.
 -->
 
 ## Description
-
-## Scope
 
 ## Requirements
 
