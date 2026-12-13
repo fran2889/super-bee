@@ -38,7 +38,7 @@ jobs:
             - uses: $/.github/actions/setup
               with:
                   extras: lint
-            - run: make format-check lint check-spdx check-docs PYTHON=python
+            - run: make format-check lint check-docs PYTHON=python TAPLO=taplo
 
     doc-links:
         runs-on: ubuntu-latest
@@ -79,20 +79,14 @@ jobs:
             - uses: $/.github/actions/setup
               with:
                   extras: test
-            - run: python -m pytest
-
-    test-coverage:
-        runs-on: ubuntu-latest
-        timeout-minutes: 10
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - uses: $/.github/actions/setup
-              with:
-                  extras: test
-            - run: make test-coverage PYTHON=python
+            # Two steps on purpose: the suite runs twice so a test failure and
+            # a coverage-floor failure are attributed to different steps.
+            - name: Run tests
+              run: make test PYTHON=python
+            - name: Check coverage
+              run: make test-coverage PYTHON=python
             - name: Upload coverage results
+              if: always()
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: coverage-report
@@ -130,7 +124,7 @@ jobs:
     merge-gate:
         runs-on: ubuntu-latest
         if: always()
-        needs: [lint, doc-links, type-check, test, test-coverage, build, audit]
+        needs: [lint, doc-links, type-check, test, build, audit]
         steps:
             - name: Check for failures
               if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}

@@ -53,6 +53,20 @@ checkout. `langgraph.json` is provided for tools that understand the format, but
 `langgraph dev` requires installing `langgraph-cli` yourself; it is not a
 super-bee dependency or part of the normal workflow.
 
+### Run Without Installing
+
+`uvx` runs the command straight from the GitHub repository, using uv's cache. It
+leaves no environment behind and puts nothing on your `PATH`:
+
+```console
+$ uvx --from git+https://github.com/fran2889/super-bee super-bee --version
+```
+
+The first run clones and builds the package; later runs reuse the cache. Add
+`--refresh` to bypass the cache and pick up a newer commit. A uvx run still
+needs `gh` authentication, a provider key, and a target issue or repository, and
+its locks and logs still live under `$XDG_DATA_HOME/super-bee`.
+
 ### Vendored superpowers skills
 
 `src/super_bee/skills/` is a verbatim copy of the `skills/` tree from
@@ -522,9 +536,13 @@ whole app in a container or as a dedicated OS user.
 
 ```sh
 make install                        # uv sync --all-extras --locked
-uv run --no-sync make check         # fast checks
-uv run --no-sync make check-full    # full local CI gate
+make check                          # fast checks
+make check-full                     # full local CI gate
 ```
+
+Every Python-backed target runs in the checkout's uv environment, so plain
+`make` needs no activation. The suite runs under pytest-xdist by default; use
+`make test PYTEST_ARGS=` for a serial run.
 
 Tests never reach the network: `gh`, git remotes, and model calls are injected
 or monkeypatched. The `Makefile` lists every target, and `make help` prints

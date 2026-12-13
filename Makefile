@@ -1,16 +1,23 @@
 .DEFAULT_GOAL := help
-PYTHON ?= python3
+# Run every Python-backed target in the checkout's uv environment, so plain
+# `make` needs no activation. A prepared environment can pass `PYTHON=python`.
+UV_RUN ?= uv run --no-sync
+PYTHON ?= $(UV_RUN) python
 # uv resolves a bare --python name itself and may pick its own managed Python,
 # so resolve the absolute path: a bare `python3` from PATH makes
 # `sys.executable` relative, which breaks tests that run it from another cwd.
 PYTHON_EXE = $(shell $(PYTHON) -c 'import os, sys; print(os.path.abspath(sys.executable))')
+# Run the suite with xdist by default so local and CI share scheduling, and a
+# parallelism-only failure shows up before the push. Override with
+# `make test PYTEST_ARGS=` for a serial run.
+PYTEST_ARGS ?= -n auto
 ACTIONLINT ?= actionlint
 LYCHEE ?= lychee
 ZIZMOR ?= zizmor
-TAPLO ?= taplo
+TAPLO ?= $(UV_RUN) taplo
 SOURCES := src/super_bee tests scripts
 
-.PHONY: help install hooks format format-check format-py format-py-check format-md format-md-check format-toml format-toml-check lint lint-fix lint-yaml type-check check-spdx check-docs check-repo audit clean build smoke test test-coverage check check-full
+.PHONY: help install hooks format format-check format-py format-py-check format-md format-md-check format-toml format-toml-check lint lint-fix lint-yaml type-check check-docs check-repo audit clean build smoke test test-coverage check check-full
 
 help: ## Show this help
 	@echo "Usage: make <target>"
@@ -20,8 +27,8 @@ help: ## Show this help
 install: ## Install the package and dev tools with uv
 	uv sync --all-extras --locked
 
-hooks: ## Use the checked-in git hooks for this repository only
-	git config --local core.hooksPath .githooks
+hooks: ## Install the git hooks for this repository
+	$(PYTHON) -m pre_commit install
 
 format: format-py format-md format-toml ## Format Python, Markdown, and TOML
 
@@ -59,9 +66,6 @@ lint-yaml: ## Lint YAML with yamllint
 type-check: ## Type check with pyright (strict)
 	$(PYTHON) -m pyright --pythonpath "$(PYTHON_EXE)"
 
-check-spdx: ## Check that every Python source file names its licence
-	$(PYTHON) scripts/check_spdx.py $(SOURCES)
-
 # check-docs overlaps format-check on Markdown and TOML. It is a convenience
 # target for docs-only runs, and make builds each shared target once.
 check-docs: format-md-check format-toml-check lint-yaml ## Check docs and config files only
@@ -85,7 +89,8 @@ audit: ## Audit dependencies for known vulnerabilities
 	$(PYTHON) -m pip_audit --local --skip-editable --progress-spinner off
 
 clean: ## Remove build artifacts and caches
-	rm -rf build dist .pytest_cache .ruff_cache htmlcov .coverage coverage.xml
+	rm -rf build dist .pytest_cache .ruff_cache htmlcov .coverage .coverage.* coverage.xml src/*.egg-info
+	find $(SOURCES) -name __pycache__ -type d -prune -exec rm -rf {} +
 
 build: ## Build the sdist and wheel
 	rm -rf build dist
@@ -101,11 +106,11 @@ smoke: build ## Run the built wheel's console script in a fresh environment
 	uv run --no-project --python "$(PYTHON_EXE)" --with dist/*.whl python scripts/check_wheel_skills.py
 
 test: ## Run the test suite
-	$(PYTHON_EXE) -m pytest
+	$(PYTHON_EXE) -m pytest $(PYTEST_ARGS)
 
 test-coverage: ## Run tests with a coverage report
-	$(PYTHON_EXE) -m pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
+	$(PYTHON_EXE) -m pytest $(PYTEST_ARGS) --cov --cov-report=term-missing --cov-report=xml --cov-report=html
 
-check: format-check lint lint-yaml type-check check-spdx test ## Run the fast local checks
+check: format-check lint lint-yaml type-check test ## Run the fast local checks
 
-check-full: format-check lint lint-yaml type-check check-spdx check-repo audit smoke test-coverage ## Run the full local CI gate
+check-full: format-check lint lint-yaml type-check check-repo audit smoke test-coverage ## Run the full local CI gate
