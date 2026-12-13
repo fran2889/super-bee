@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from super_bee.claims import ClaimRecord, ClaimStore
-from super_bee.commands import SubprocessRunner
+from super_bee.commands import SubprocessRunner, git_env
 from super_bee.config import LabelSet
 from super_bee.gitops import Git, WorktreeRef
 from super_bee.recovery import LockHeld, _branch, cleanup_issue, reconcile, repo_lock
@@ -73,7 +73,12 @@ def labels():
 
 def run_git(cwd, *args):
     return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+        ["git", *args],
+        cwd=cwd,
+        env=git_env(),
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 

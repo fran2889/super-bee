@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from super_bee.commands import CommandResult, SubprocessRunner
+from super_bee.commands import CommandResult, SubprocessRunner, git_env
 from super_bee.gitops import (
     Git,
     GitError,
@@ -27,7 +27,12 @@ REPO = RepoSpec(
 
 def git(cwd, *args):
     return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+        ["git", *args],
+        cwd=cwd,
+        env=git_env(),
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 
@@ -204,6 +209,7 @@ def test_non_default_base_branch_works_on_a_fresh_clone(tmp_path):
     cached.parent.mkdir(parents=True)
     subprocess.run(
         ["git", "clone", str(origin), str(cached)],
+        env=git_env(),
         check=True,
         capture_output=True,
         text=True,
@@ -648,3 +654,16 @@ def test_git_ignores_an_inherited_index_file(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "foreign-index"))
 
     assert Git(repo, SubprocessRunner()).status_porcelain() == ""
+
+
+def test_git_helper_ignores_an_inherited_hook_environment(tmp_path, monkeypatch):
+    target = make_repo(tmp_path / "target")
+    other = make_repo(tmp_path / "other")
+
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_PREFIX", "")
+
+    top = git(target, "rev-parse", "--show-toplevel")
+    assert Path(top).resolve() == target.resolve()

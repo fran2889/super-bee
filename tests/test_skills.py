@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from super_bee.commands import git_env
 from super_bee.skills import (
     SkillIntegrityError,
     load_manifest,
@@ -161,6 +162,7 @@ def git(repo: Path, *args: str) -> None:
     subprocess.run(
         ["git", *_NEUTRAL_GIT, *args],
         cwd=repo,
+        env=git_env(),
         check=True,
         capture_output=True,
         text=True,
@@ -172,6 +174,7 @@ def head(repo: Path) -> str:
     return subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=repo,
+        env=git_env(),
         check=True,
         capture_output=True,
         text=True,
@@ -375,6 +378,7 @@ def test_sync_vendors_committed_bytes_when_git_converts_line_endings(
                 "blob",
                 f"{sha}:skills/alpha/notes.md",
             ],
+            env=git_env(),
             check=True,
             capture_output=True,
         ).stdout
