@@ -507,6 +507,16 @@ def test_prepare_checkout_uses_clean_repo_path_and_fetches(tmp_path):
     assert runner.calls[2][0] == ("git", "fetch", "origin")
 
 
+def test_prepare_checkout_strips_hook_redirections(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "repo")
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
+    runner = RepoPathRunner("https://github.com/acme/widgets.git")
+
+    prepare_checkout(REPO, cache_root=tmp_path / "cache", repo_path=repo, runner=runner)
+
+    assert "GIT_DIR" not in runner.calls[0][1]["env"]
+
+
 def test_prepare_checkout_rejects_a_missing_repo_path(tmp_path):
     with pytest.raises(GitError, match="does not exist"):
         prepare_checkout(
@@ -613,3 +623,28 @@ def test_commit_all_uses_explicit_identity(tmp_path):
     )
     author = git(repo, "log", "-1", "--format=%an <%ae>")
     assert author == "Super Bee <super-bee@example.com>"
+
+
+def test_git_ignores_an_inherited_hook_environment(tmp_path, monkeypatch):
+    target = make_repo(tmp_path / "target")
+    other = make_repo(tmp_path / "other")
+    (other / "b.txt").write_text("b")
+    git(other, "add", ".")
+    git(other, "commit", "-m", "other")
+    target_head = git(target, "rev-parse", "HEAD")
+    assert target_head != git(other, "rev-parse", "HEAD")
+
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_PREFIX", "")
+
+    assert Git(target, SubprocessRunner()).head() == target_head
+
+
+def test_git_ignores_an_inherited_index_file(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "repo")
+
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "foreign-index"))
+
+    assert Git(repo, SubprocessRunner()).status_porcelain() == ""

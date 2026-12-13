@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from super_bee.commands import CommandError, CommandResult, CommandRunner
+from super_bee.commands import CommandError, CommandResult, CommandRunner, git_env
 from super_bee.errors import SuperBeeError
 from super_bee.targets import RepoSpec
 
@@ -91,7 +91,12 @@ def prepare_checkout(
             raise RepoPathError(f"repo_path {repo_dir} does not exist")
         if not repo_dir.is_dir():
             raise RepoPathError(f"repo_path {repo_dir} is not a directory")
-        status = runner.run(("git", "status", "--porcelain"), cwd=repo_dir, check=False)
+        status = runner.run(
+            ("git", "status", "--porcelain"),
+            cwd=repo_dir,
+            env=git_env(),
+            check=False,
+        )
         if status.returncode != 0:
             raise RepoPathError(f"repo_path {repo_dir} is not a git repository")
         if status.stdout.strip():
@@ -405,6 +410,7 @@ class Git:
         return self.runner.run(
             ("git", *args),
             cwd=cwd if cwd is not None else self._cwd(),
+            env=git_env(),
             check=check,
         )
 
