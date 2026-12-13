@@ -87,11 +87,20 @@ def test_git_env_filters_names_case_insensitively():
     assert git_env({"git_dir": "inherited"}) == {}
 
 
-def test_git_env_returns_a_copy_and_keeps_unrelated_settings():
-    base = {"PATH": "/bin", "GIT_CONFIG_GLOBAL": "/tmp/gitconfig"}
+def test_git_env_returns_a_copy_and_does_not_mutate_the_input():
+    base = {
+        "GIT_DIR": "/elsewhere/.git",
+        "PATH": "/bin",
+        "GIT_CONFIG_GLOBAL": "/tmp/gitconfig",
+    }
     env = git_env(base)
-    assert env == base
+    assert env == {"PATH": "/bin", "GIT_CONFIG_GLOBAL": "/tmp/gitconfig"}
     assert env is not base
+    assert base == {
+        "GIT_DIR": "/elsewhere/.git",
+        "PATH": "/bin",
+        "GIT_CONFIG_GLOBAL": "/tmp/gitconfig",
+    }
 
 
 def test_git_env_reads_the_process_environment(monkeypatch):
