@@ -24,6 +24,8 @@ Anything else is a reported failure, never a silently converted PR.
 ## Requirements
 
 - Python 3.14 and [`uv`](https://docs.astral.sh/uv/)
+- Linux or macOS on x86_64 or arm64. Windows is not supported: the repository
+  lock in `super_bee.recovery` uses `fcntl`.
 - An authenticated [`gh`](https://cli.github.com/) CLI with the `repo` scope
   (`gh auth login`); super-bee reads that token into memory and never writes it
   to disk, config, logs, or a child-process environment
@@ -537,9 +539,16 @@ whole app in a container or as a dedicated OS user.
 
 ```sh
 make install                        # uv sync --all-extras --locked
+make hooks                          # install the pre-commit hooks
 make check                          # fast checks
 make check-full                     # full local CI gate
 ```
+
+`make hooks` installs three pre-commit hooks: `pre-commit` runs ruff on staged
+Python files, `commit-msg` runs gitlint, and `pre-push` runs
+`make type-check test check-docs`. pre-commit refuses to install while
+`core.hooksPath` is set; clear an old value first with
+`git config --local --unset-all core.hooksPath`.
 
 Every Python-backed target runs in the checkout's uv environment, so plain
 `make` needs no activation. The suite runs under pytest-xdist by default; use

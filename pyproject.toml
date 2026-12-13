@@ -24,7 +24,8 @@ keywords = [
 classifiers = [
   "Environment :: Console",
   "Intended Audience :: Developers",
-  "Operating System :: OS Independent",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.14",
   "Topic :: Software Development :: Quality Assurance",
