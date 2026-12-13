@@ -251,6 +251,28 @@ def test_sync_copies_every_skill_and_writes_metadata(tmp_path, sync_module):
     verify_manifest(dest)
 
 
+def test_sync_ignores_an_inherited_hook_environment(tmp_path, sync_module, monkeypatch):
+    source, sha = make_upstream(tmp_path)
+    dest = tmp_path / "dest"
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-b", "main")
+    (other / "x.txt").write_text("x")
+    git(other, "add", ".")
+    git(other, "commit", "-m", "other")
+
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_PREFIX", "")
+
+    sync_module.sync_skills(source, dest, sha)
+
+    manifest = json.loads((dest / "MANIFEST.json").read_text())
+    assert manifest["ref"] == sha
+    verify_manifest(dest)
+
+
 def test_sync_records_a_non_default_upstream(tmp_path, sync_module):
     source, sha = make_upstream(tmp_path)
     dest = tmp_path / "dest"

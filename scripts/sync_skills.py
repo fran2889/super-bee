@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from super_bee.commands import git_env
 from super_bee.errors import SuperBeeError
 from super_bee.skills import verify_manifest
 
@@ -31,7 +32,7 @@ class SkillSyncError(RuntimeError):
 
 def _run(command: list[str]) -> bytes:
     try:
-        result = subprocess.run(command, check=True, capture_output=True)
+        result = subprocess.run(command, env=git_env(), check=True, capture_output=True)
     except OSError as exc:
         raise SkillSyncError(f"cannot run {command[0]}: {exc}") from exc
     except subprocess.CalledProcessError as exc:
