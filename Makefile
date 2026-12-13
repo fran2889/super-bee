@@ -84,9 +84,21 @@ check-repo: ## Run the workflow and link checks
 # dependency that will not resolve there means the project metadata is broken and
 # that should fail, while `--local` legitimately skips anything already installed
 # from elsewhere.
+#
+# TEMPORARY (2026-12-13): orjson 3.13.0, a transitive dependency of langsmith
+# and langgraph-sdk, carries four OSV advisories published on 2026-12-10. They
+# affect every release up to and including 3.13.0, which is the newest on PyPI,
+# so there is no version to upgrade to. Delete AUDIT_IGNORED once a fixed
+# release exists and the lock is bumped; see issue #15.
+AUDIT_IGNORED := \
+	--ignore-vuln PYSEC-2026-4403 \
+	--ignore-vuln PYSEC-2026-4404 \
+	--ignore-vuln PYSEC-2026-4405 \
+	--ignore-vuln PYSEC-2026-4406
+
 audit: ## Audit dependencies for known vulnerabilities
 	$(PYTHON) -m pip_audit . --skip-editable --strict --progress-spinner off
-	$(PYTHON) -m pip_audit --local --skip-editable --progress-spinner off
+	$(PYTHON) -m pip_audit --local --skip-editable $(AUDIT_IGNORED) --progress-spinner off
 
 clean: ## Remove build artifacts and caches
 	rm -rf build dist .pytest_cache .ruff_cache htmlcov .coverage .coverage.* coverage.xml src/*.egg-info
