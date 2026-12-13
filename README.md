@@ -25,7 +25,8 @@ Anything else is a reported failure, never a silently converted PR.
 
 - Python 3.14 and [`uv`](https://docs.astral.sh/uv/)
 - Linux or macOS on x86_64 or arm64. Windows is not supported: the repository
-  lock in `super_bee.recovery` uses `fcntl`.
+  lock in `super_bee.recovery` uses `fcntl`; native support is tracked in
+  [#16](https://github.com/fran2889/super-bee/issues/16).
 - An authenticated [`gh`](https://cli.github.com/) CLI with the `repo` scope
   (`gh auth login`); super-bee reads that token into memory and never writes it
   to disk, config, logs, or a child-process environment

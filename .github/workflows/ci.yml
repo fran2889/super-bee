@@ -76,6 +76,7 @@ jobs:
                   persist-credentials: false
             # macOS runs in nightly.yml; Windows is skipped until the repository
             # lock is portable, because super_bee.recovery imports fcntl.
+            # Native support is tracked in #16.
             - uses: $/.github/actions/setup
               with:
                   extras: test

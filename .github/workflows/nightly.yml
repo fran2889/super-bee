@@ -14,7 +14,8 @@ concurrency:
 
 jobs:
     # Linux runs in ci.yml; Windows is skipped until the repository lock is
-    # portable, because super_bee.recovery imports fcntl.
+    # portable, because super_bee.recovery imports fcntl. Native support is
+    # tracked in #16.
     test:
         runs-on: macos-latest
         timeout-minutes: 20
