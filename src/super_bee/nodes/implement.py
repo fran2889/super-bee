@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Implement the planned change, or address blocking review findings."""
 
 from __future__ import annotations
@@ -80,10 +83,7 @@ def validate_report(report: ImplementationReport) -> list[str]:
 
 
 def _has_command_evidence(task: TaskEvidence) -> bool:
-    return any(
-        command.command.strip() and isinstance(command.returncode, int)
-        for command in task.commands
-    )
+    return any(command.command.strip() for command in task.commands)
 
 
 def _prior_report(state: GraphState) -> ImplementationReport | None:

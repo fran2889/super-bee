@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Resolution of the repository verification command.
 
 The command is either configured explicitly (repo-scope ``verify_command``)
@@ -244,5 +247,5 @@ def _read_text(path: Path) -> str | None:
     """Read a detection input, treating missing or unreadable files as absent."""
     try:
         return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except OSError, UnicodeDecodeError:
         return None

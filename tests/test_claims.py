@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 import json
 
 import pytest
@@ -5,10 +8,16 @@ import pytest
 from super_bee.claims import ClaimError, ClaimRecord, ClaimStore
 
 
+def _read(store: ClaimStore, repo: str, number: int = 7) -> ClaimRecord:
+    record = store.read(repo, number)
+    assert record is not None
+    return record
+
+
 def test_claim_round_trip(tmp_path):
     s = ClaimStore(tmp_path)
     s.write("acme/widgets", ClaimRecord(7, "queue", "agent/issue-7-x", "/w"))
-    assert s.read("acme/widgets", 7).source == "queue"
+    assert _read(s, "acme/widgets").source == "queue"
     s.remove("acme/widgets", 7)
     assert s.read("acme/widgets", 7) is None
 
@@ -58,8 +67,8 @@ def test_claim_repositories_are_isolated(tmp_path):
     store.write("acme/widgets", ClaimRecord(7, "queue", "b", "/w"))
     store.write("acme/gadgets", ClaimRecord(7, "explicit", "c", "/x"))
 
-    assert store.read("acme/widgets", 7).branch == "b"
-    assert store.read("acme/gadgets", 7).branch == "c"
+    assert _read(store, "acme/widgets").branch == "b"
+    assert _read(store, "acme/gadgets").branch == "c"
 
 
 def test_claim_overwrite_replaces_the_record(tmp_path):
@@ -67,7 +76,7 @@ def test_claim_overwrite_replaces_the_record(tmp_path):
     store.write("acme/widgets", ClaimRecord(7, "queue", "agent/issue-7-a", "/a"))
     store.write("acme/widgets", ClaimRecord(7, "explicit", "agent/issue-7-b", "/b"))
 
-    record = store.read("acme/widgets", 7)
+    record = _read(store, "acme/widgets")
     assert record.source == "explicit"
     assert record.branch == "agent/issue-7-b"
     assert record.worktree == "/b"

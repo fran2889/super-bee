@@ -1,0 +1,31 @@
+# Installed by `make hooks`. The pre-push gate runs through `make`, so it uses
+# the checkout's locked environment through `PYTHON` and `TAPLO`. The per-file
+# hooks invoke their console scripts through uv directly.
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+repos:
+    - repo: local
+      hooks:
+          - id: ruff-check
+            name: ruff check
+            entry: uv run --no-sync ruff check --fix
+            language: unsupported
+            types: [python]
+            stages: [pre-commit]
+          - id: ruff-format
+            name: ruff format
+            entry: uv run --no-sync ruff format
+            language: unsupported
+            types: [python]
+            stages: [pre-commit]
+          - id: gitlint
+            name: gitlint
+            entry: uv run --no-sync gitlint --msg-filename
+            language: unsupported
+            stages: [commit-msg]
+          - id: local-gates
+            name: local gates
+            entry: make type-check test check-docs
+            language: unsupported
+            stages: [pre-push]
+            pass_filenames: false
+            always_run: true

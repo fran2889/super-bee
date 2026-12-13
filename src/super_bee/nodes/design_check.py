@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Fold a fresh-context builder check back into the design document."""
 
 from __future__ import annotations

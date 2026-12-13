@@ -1,7 +1,6 @@
 # coder-bee × superpowers integration — design
 
-Date: 2026-11-28
-Status: approved (2026-11-28)
+Date: 2026-11-28 Status: approved (2026-11-28)
 
 ## Intent
 
@@ -15,9 +14,9 @@ keeps it.
 Two frictions motivated the change:
 
 - **Output quality.** The loop is thinner than the skills it cites. The
-  brainstorming builder check, `writing-plans`' structure, `subagent-driven-
-  development`'s per-task review, and `verification-before-completion`'s
-  evidence discipline never reach the run.
+  brainstorming builder check, `writing-plans`' structure,
+  `subagent-driven- development`'s per-task review, and
+  `verification-before-completion`'s evidence discipline never reach the run.
 - **Speed.** One large implementer context does every task. Fresh, cheaper
   per-task contexts should cut turns and cost.
 
@@ -38,8 +37,8 @@ Two frictions motivated the change:
 - Add the reviewer's "declined to judge" list and the spec-silence rubric.
 - Detect the stack family and add curated command prefixes so the agent can run
   the focused commands the skills call for.
-- Keep the graph deterministic for claiming, the canonical verify gate,
-  terminal routing, and every git and GitHub write.
+- Keep the graph deterministic for claiming, the canonical verify gate, terminal
+  routing, and every git and GitHub write.
 
 ## Non-goals
 
@@ -81,9 +80,10 @@ Two frictions motivated the change:
    into prompts. Cheapest, but it is static text again, adds no subagents, and
    cannot help speed. Rejected.
 2. **Agent-owned phases plus one new `design_check` node (chosen).** Keep the
-   graph shell. Use Deep Agents subagents inside `implement`, add a fresh-context
-   builder check after `design`, and use the skills directly for the artifacts
-   and per-task evidence. Smallest change that buys the output and context wins.
+   graph shell. Use Deep Agents subagents inside `implement`, add a
+   fresh-context builder check after `design`, and use the skills directly for
+   the artifacts and per-task evidence. Smallest change that buys the output and
+   context wins.
 3. **Graph-owned task loop.** The plan returns structured tasks and the graph
    iterates implement → review per task. Strongest guarantees, but it rebuilds
    SDD's controller in Python, needs a brittle plan-to-structure contract, and
@@ -94,8 +94,8 @@ Two frictions motivated the change:
 
 ### Skill-owned artifacts: design and plan
 
-- `design` and `plan` receive the exact output path. The agent follows the
-  skill and writes the file itself, including `writing-plans`' self-review.
+- `design` and `plan` receive the exact output path. The agent follows the skill
+  and writes the file itself, including `writing-plans`' self-review.
 - The prompt overrides only the skills' human interaction points: no human is
   present, the execution method is already subagent-driven, and the human gate
   is the PR. It does not restate the skill's sections.
@@ -137,7 +137,9 @@ Two frictions motivated the change:
 - `implement` is an SDD controller Deep Agent. It follows
   `subagent-driven-development`, `test-driven-development`, and
   `verification-before-completion`.
+
 - Subagents:
+
   - `task-implementer`: `model=config.model`, `tools=[run_command]`, skills
     mounted, writes the worktree. It receives one task's text, the design, the
     plan's interfaces and global constraints, and the report path. It never
@@ -147,28 +149,35 @@ Two frictions motivated the change:
     the implementer report, the cumulative diff, and the global constraints. It
     returns spec compliance, quality verdict, findings, and declined-to-judge
     lines.
+
 - Controller tools: filesystem access and a read-only `worktree_diff` tool, plus
   a writable `/ledger/` mount outside the worktree for `progress.md`.
+
 - `worktree_diff` returns the working-tree diff from the commit the implement
   node started on (`implement_base_sha`, recorded by the node), plus untracked
   files. `Git.diff` is `git diff <base>...HEAD` and would miss uncommitted
   implementation work; the final `review` keeps the HEAD-based diff because the
   graph has committed by then.
+
 - Per task: dispatch implementer → TDD red/green evidence → dispatch task
   reviewer → fix loop up to `max_review_rounds`, re-dispatching a fresh
   implementer with the prior report and recording rulings and deferred minors.
   Deep Agents' `task` tool starts a fresh subagent per call; there is no
   live-subagent resume.
+
 - Review-driven fix rounds reuse the same node in `fix` mode: one fresh
   implementer receives the blocking findings, the prior report, and the design
   and plan. The controller returns a merged report that keeps the task evidence
   and adds the fixes. The graph's `review` is the scoped re-review, so the
   controller does not dispatch a second reviewer for fixes.
+
 - The graph commits one change after the node, as today: `reset_soft` to the
   expected head, then `commit_all`. The controller must not commit.
+
 - The controller returns `ImplementationReport` through structured output: tasks
   with status and command evidence, rulings, deferred minors, summary, and
   unfinished work. The graph validates it before routing:
+
   - every task has a title and a status;
   - every `done` task has at least one command evidence entry with a command and
     an integer return code;
@@ -177,12 +186,15 @@ Two frictions motivated the change:
   A `blocked` task, or an invalid report, fails the node with the reasons. A
   task review that exhausts its fix rounds with an unresolved critical or major
   marks the task `blocked`, so the anti-goal holds: no PR ships it.
+
 - Task reviewers return structured JSON in a `ToolMessage`; the controller's
   report is the only structured state. The graph cannot detect a finding the
   controller omits; the final `review` is the backstop.
+
 - Cumulative-diff tradeoff: task reviewers see the whole implementation so far
   and are scoped to the task's files. If that proves noisy, a `commit_task` tool
   can give per-task diffs; not in v1.
+
 - The final whole-branch review stays the graph's `review` node; the controller
   does not duplicate it.
 
@@ -244,8 +256,8 @@ Two frictions motivated the change:
 - `ResolvedConfig` records whether `allowed_commands` was explicitly configured;
   the resolved value alone cannot tell, because `GlobalConfig` defaults to the
   built-in list.
-- An explicit `allowed_commands` list wins. The canonical verify command is always
-  added as a whole command prefix, so nothing wider is permitted.
+- An explicit `allowed_commands` list wins. The canonical verify command is
+  always added as a whole command prefix, so nothing wider is permitted.
 - When the list was not explicit, the run uses the detected families' curated
   prefixes:
   - Python: `uv run`, `pytest`, `python -m pytest`, `ruff`, `mypy`.
@@ -255,8 +267,8 @@ Two frictions motivated the change:
     `cargo check`.
   - Go: `go test`, `go vet`, `go build`.
   - Make: `make`.
-  - JVM: `./gradlew test`, `./gradlew check`, `./gradlew build`,
-    `./mvnw test`, `./mvnw verify`, `./mvnw package`.
+  - JVM: `./gradlew test`, `./gradlew check`, `./gradlew build`, `./mvnw test`,
+    `./mvnw verify`, `./mvnw package`.
 - When the list was not explicit and at least one family is detected, the run
   replaces the built-in defaults with the union of the family prefixes. When no
   family is detected, it falls back to the built-in defaults. This keeps the
@@ -314,8 +326,8 @@ resolve -> claim -> prepare
 - Subagent cost and latency; the report and ledger make it observable.
 - Re-dispatching a fresh implementer per round costs a re-read; the report file
   keeps it bounded.
-- The controller transcribes task-review JSON into the report; an omitted finding
-  is invisible to the graph, and the final review is the backstop.
+- The controller transcribes task-review JSON into the report; an omitted
+  finding is invisible to the graph, and the final review is the backstop.
 - Controller non-compliance with the plan; report validation fails the node.
 - Cumulative-diff review noise; the `commit_task` alternative is documented.
 - Builder check over-asking; a needs-input stop is expensive and loses the
@@ -339,8 +351,8 @@ resolve -> claim -> prepare
   than ruled on by the executor.
 - The per-task cap is `max_review_rounds`, not SDD's fixed five, and the
   controller re-dispatches a fresh implementer with the prior report instead of
-  resuming a live subagent or escalating models, because Deep Agents' `task` tool
-  has no child-session resume and there is no per-role tier config.
+  resuming a live subagent or escalating models, because Deep Agents' `task`
+  tool has no child-session resume and there is no per-role tier config.
 - `finishing-a-development-branch`'s final suite run is represented by
   `verified_head`, not a literal second run.
 
@@ -354,4 +366,5 @@ resolve -> claim -> prepare
   declined-to-judge lines.
 - A red suite ends in `failed`; no pull request is created or pushed.
 - The suite gate cannot publish a tree that changed after verification.
-- A mid-sized issue's logs show per-task implementer and reviewer subagent calls.
+- A mid-sized issue's logs show per-task implementer and reviewer subagent
+  calls.

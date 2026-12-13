@@ -1,7 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Fran
+# SPDX-License-Identifier: GPL-3.0-only
+
 """Review the committed change with a fresh-context model call."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +16,7 @@ from super_bee.nodes._common import (
     minor_findings,
     review_from_state,
 )
-from super_bee.schemas import ImplementationReport
+from super_bee.schemas import Finding, ImplementationReport
 from super_bee.services import Services
 from super_bee.state import GraphState
 
@@ -66,7 +70,7 @@ def route_after_review(state: GraphState, max_review_rounds: int = 2) -> str:
     return "implement"
 
 
-def _exhausted_error(findings, review_round: int, limit: int) -> str:
+def _exhausted_error(findings: Sequence[Finding], review_round: int, limit: int) -> str:
     details = "\n".join(f"- {finding_error_line(finding)}" for finding in findings)
     return (
         f"review: blocking findings remain after {limit} fix round(s) "
