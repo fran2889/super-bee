@@ -30,7 +30,10 @@ base_branch: main
 
 # Omit to auto-detect. Must be one command: it is split with shlex and run
 # without a shell. If no allowed_commands prefix covers it, its first argv
-# token is added to the policy automatically.
+# token is added to the policy automatically. Detection selects a Makefile
+# `test:` target over language runners and also runs `make install` first when
+# an `install:` target exists; an explicit command gets no setup step, so set
+# this to `make test` to skip the inferred `make install`.
 # verify_command: "uv run pytest -q"
 
 # Replaces the global allowlist; never merges with it.
