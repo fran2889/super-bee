@@ -9,9 +9,9 @@ You need Python 3.14 or newer, git, GNU make, and
 [uv](https://docs.astral.sh/uv/). uv installs Python 3.14 for you when it is
 missing. Running the tool also needs an authenticated
 [`gh` CLI](https://cli.github.com/) with the `repo` scope and a provider API
-key. super-bee runs on Linux and macOS on x86_64 or arm64. Windows is not
-supported: the repository lock in `super_bee.recovery` uses `fcntl`, and native
-support is tracked in [#16](https://github.com/fran2889/super-bee/issues/16).
+key. super-bee runs on Linux and macOS on x86_64. Windows is not supported: the
+repository lock in `super_bee.recovery` uses `fcntl`, and native support is
+tracked in [#16](https://github.com/fran2889/super-bee/issues/16).
 
 1. **Clone the repository:**
 

@@ -83,9 +83,10 @@ edit. No Node.js toolchain is part of the build or the test suite.
 
 - The terminal vocabulary is fixed: `outcome=pr`, `outcome=needs_input`, and
   `outcome=failed`; a partial publication prints `outcome=partial` with its
-  reason. Repository mode adds a
-  `processed=... pr=... needs_input=... failed=... partial=...` summary. Do not
-  report a failure or partial run as a successful pull request.
+  reason, and an issue the graph rejects prints `outcome=invalid`. Repository
+  mode adds a `processed=... pr=... needs_input=... failed=... partial=...`
+  summary, with `invalid=...` appended when an issue was rejected. Do not report
+  a failure or partial run as a successful pull request.
 - `0` means every processed issue succeeded, including an empty ready queue. `1`
   means at least one issue failed or was partial. `2` is invalid input, invalid
   configuration, an unresolvable verify command, or a held repository lock.
