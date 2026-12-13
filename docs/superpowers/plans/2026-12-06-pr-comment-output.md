@@ -1,10 +1,19 @@
 # PR Comment Output Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use
+> superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task. Steps use
+> checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Split the single PR evidence comment into verification, review, and decisions comments, trim verification to the command, render decisions with context, fix the non-blocking findings rendering, and remove em dashes from comment templates.
+**Goal:** Split the single PR evidence comment into verification, review, and
+decisions comments, trim verification to the command, render decisions with
+context, fix the non-blocking findings rendering, and remove em dashes from
+comment templates.
 
-**Architecture:** `publish` builds and posts three comments with distinct markers, each retried independently. `Decision` gains an optional `context` field. Everything else is presentation; the graph order and the review gate are unchanged.
+**Architecture:** `publish` builds and posts three comments with distinct
+markers, each retried independently. `Decision` gains an optional `context`
+field. Everything else is presentation; the graph order and the review gate are
+unchanged.
 
 **Tech Stack:** Python 3.12, Pydantic v2, LangGraph, pytest, ruff.
 
@@ -12,34 +21,47 @@
 
 ## Global Constraints
 
-- No em dash in any rendered comment template. Model-authored text is not rewritten.
-- Verification comments show the command and pass/fail only: no output and no exit code.
-- Decision format threshold: four or fewer decisions render open, five or more collapse.
+- No em dash in any rendered comment template. Model-authored text is not
+  rewritten.
+- Verification comments show the command and pass/fail only: no output and no
+  exit code.
+- Decision format threshold: four or fewer decisions render open, five or more
+  collapse.
 - The pull request is still opened only at `publish`, after review passes.
 - `Decision.context` defaults to `""` so existing checkpoints validate.
-- Run `uv run ruff format src/super_bee tests` and `uv run ruff check src/super_bee tests` before each commit.
+- Run `uv run ruff format src/super_bee tests` and
+  `uv run ruff check src/super_bee tests` before each commit.
 - Commit subjects are conventional, lowercase, imperative, and have no footer.
 
 ## Review Focus
 
-- A passing verification comment must not leak command output or the exit code. Pinned by `test_verification_comment_names_the_command_only`.
-- Two minor findings must render as separate list items, not one paragraph. Pinned by `test_review_findings_render_as_separate_items`.
-- A collapsed summary must escape `<` and `&` so it cannot break the `<details>` markup. Pinned by `test_collapsed_decision_escapes_summary_html`.
-- A failure posting one comment must still post the others and mark the run `partial`. Pinned by `test_publish_marks_partial_when_one_comment_fails`.
-- No rendered comment may contain an em dash. Pinned by `test_rendered_comments_have_no_em_dash`.
+- A passing verification comment must not leak command output or the exit code.
+  Pinned by `test_verification_comment_names_the_command_only`.
+- Two minor findings must render as separate list items, not one paragraph.
+  Pinned by `test_review_findings_render_as_separate_items`.
+- A collapsed summary must escape `<` and `&` so it cannot break the `<details>`
+  markup. Pinned by `test_collapsed_decision_escapes_summary_html`.
+- A failure posting one comment must still post the others and mark the run
+  `partial`. Pinned by `test_publish_marks_partial_when_one_comment_fails`.
+- No rendered comment may contain an em dash. Pinned by
+  `test_rendered_comments_have_no_em_dash`.
 
----
+______________________________________________________________________
 
 ## Task 1: Add `Decision.context`
 
 **Files:**
+
 - Modify: `src/super_bee/schemas.py:17-33`
 - Modify: `src/super_bee/nodes/_common.py:129-142`
 - Modify: `src/super_bee/prompts.py:102-112`, `src/super_bee/prompts.py:669-685`
-- Test: `tests/test_schemas.py:72-85`, `tests/test_graph.py:92-120`, `tests/test_prompts.py`
+- Test: `tests/test_schemas.py:72-85`, `tests/test_graph.py:92-120`,
+  `tests/test_prompts.py`
 
 **Interfaces:**
-- Produces: `Decision.context: str` with default `""`. `settled_decision(question)` copies `question.context.strip()` into it.
+
+- Produces: `Decision.context: str` with default `""`.
+  `settled_decision(question)` copies `question.context.strip()` into it.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -86,7 +108,8 @@ def test_design_prompt_includes_decision_context():
 
 - [ ] **Step 2: Run the tests and confirm they fail**
 
-Run: `uv run pytest tests/test_schemas.py::test_decision_context_defaults_to_empty tests/test_graph.py::test_clear_best_questions_become_agent_decisions_on_the_pr tests/test_prompts.py::test_design_prompt_includes_decision_context -v`
+Run:
+`uv run pytest tests/test_schemas.py::test_decision_context_defaults_to_empty tests/test_graph.py::test_clear_best_questions_become_agent_decisions_on_the_pr tests/test_prompts.py::test_design_prompt_includes_decision_context -v`
 
 Expected: FAIL. The schema test fails on the missing attribute; the graph test
 has no `context` key; the prompt test does not find the sentence.
@@ -130,7 +153,8 @@ In `_decisions_section`, render the context when present:
 
 - [ ] **Step 4: Run the tests and confirm they pass**
 
-Run: `uv run pytest tests/test_schemas.py tests/test_graph.py tests/test_prompts.py -q`
+Run:
+`uv run pytest tests/test_schemas.py tests/test_graph.py tests/test_prompts.py -q`
 
 Expected: PASS.
 
@@ -143,15 +167,17 @@ git add src/super_bee/schemas.py src/super_bee/nodes/_common.py src/super_bee/pr
 git commit -m "feat: add context to decisions"
 ```
 
----
+______________________________________________________________________
 
 ## Task 2: Add verification and review markers
 
 **Files:**
+
 - Modify: `src/super_bee/github.py:24-33`
 - Test: `tests/test_github.py:227-235`
 
 **Interfaces:**
+
 - Produces: `VERIFICATION_MARKER = "<!-- super-bee:verification -->"` and
   `REVIEW_MARKER = "<!-- super-bee:review -->"`, both in `AGENT_MARKERS`.
 
@@ -176,7 +202,8 @@ def test_agent_marker_comments_are_never_human_answers():
 
 - [ ] **Step 2: Run the test and confirm it fails**
 
-Run: `uv run pytest tests/test_github.py::test_agent_marker_comments_are_never_human_answers -v`
+Run:
+`uv run pytest tests/test_github.py::test_agent_marker_comments_are_never_human_answers -v`
 
 Expected: FAIL with an import error for the new names.
 
@@ -213,21 +240,24 @@ git add src/super_bee/github.py tests/test_github.py
 git commit -m "feat(github): mark verification and review comments"
 ```
 
----
+______________________________________________________________________
 
 ## Task 3: Split `publish` into three comments
 
 **Files:**
+
 - Modify: `src/super_bee/nodes/publish.py`
 - Modify: `tests/conftest.py:95-105`, `tests/conftest.py:147-155`
 - Test: `tests/test_nodes_execution.py:118-131`, `767-945`
 
 **Interfaces:**
-- Consumes: `VERIFICATION_MARKER` and `REVIEW_MARKER` from Task 2; `Decision.context` from Task 1.
+
+- Consumes: `VERIFICATION_MARKER` and `REVIEW_MARKER` from Task 2;
+  `Decision.context` from Task 1.
+
 - Produces: `_verification_comment(state) -> str | None`,
   `_review_comment(state) -> str | None`,
-  `_decisions_comment(state) -> str | None`,
-  `_finding_item(finding) -> str`.
+  `_decisions_comment(state) -> str | None`, `_finding_item(finding) -> str`.
 
 - [ ] **Step 1: Extend the fake so one marker can fail**
 
@@ -376,29 +406,40 @@ def test_rendered_comments_have_no_em_dash(fakes, state):
 
 Update these existing tests to the new layout:
 
-- `test_publish_posts_evidence_and_keeps_the_record`: assert three comments
-  and the three headings instead of one.
+- `test_publish_posts_evidence_and_keeps_the_record`: assert three comments and
+  the three headings instead of one.
+
 - `test_publish_skips_empty_evidence_on_reuse`: unchanged, still asserts no
   comments.
+
 - `test_publish_lists_minor_findings_as_non_blocking`: inspect
   `fakes.github.pr_comments[1]`.
+
 - `test_publish_omits_non_blocking_section_without_minor_findings`: inspect
   `fakes.github.pr_comments[1]`.
+
 - `test_evidence_comment_lists_task_verification`: inspect
   `fakes.github.pr_comments[0]`.
+
 - `test_evidence_comment_lists_unfinished_work`: inspect
   `fakes.github.pr_comments[1]`.
+
 - `test_evidence_comment_lists_deferred_minors_and_declined_lines`: inspect
   `fakes.github.pr_comments[1]`.
+
 - `test_publish_only_logs_decisions_made_without_the_user`: inspect
   `fakes.github.pr_comments[-1]`.
+
 - `test_existing_pr_does_not_push_or_create`: replace the last-comment check
   with `assert any("## Verification" in c for c in fakes.github.pr_comments)`.
+
 - `test_publish_retries_the_evidence_comment`: rename to
-  `test_publish_retries_a_failing_comment` and assert
-  `pr_comment_attempts == 5` and `len(pr_comments) == 3`.
+  `test_publish_retries_a_failing_comment` and assert `pr_comment_attempts == 5`
+  and `len(pr_comments) == 3`.
+
 - `test_publish_notes_a_missing_evidence_comment`: assert
   `pr_comment_attempts == 9` (three comments, three attempts each).
+
 - Delete `test_decisions_table_includes_escaped_alternatives` and
   `test_publish_evidence_fence_survives_backticks_in_output`; Task 4 replaces
   the first and the second has no output to fence.
@@ -638,16 +679,19 @@ git add src/super_bee/nodes/publish.py tests/conftest.py tests/test_nodes_execut
 git commit -m "refactor(publish): split evidence into three comments"
 ```
 
----
+______________________________________________________________________
 
 ## Task 4: Collapse decisions at five or more
 
 **Files:**
+
 - Modify: `src/super_bee/nodes/publish.py`
 - Test: `tests/test_nodes_execution.py`
 
 **Interfaces:**
+
 - Produces: `_collapsed_decision(decision) -> str`.
+
 - Consumes: `_decision_body` and `DECISION_OPEN_LIMIT` from Task 3.
 
 - [ ] **Step 1: Write the failing tests**
@@ -703,7 +747,8 @@ def test_collapsed_decision_escapes_summary_html(fakes, state):
 
 - [ ] **Step 2: Run the tests and confirm they fail**
 
-Run: `uv run pytest tests/test_nodes_execution.py::test_four_decisions_stay_open tests/test_nodes_execution.py::test_five_decisions_collapse tests/test_nodes_execution.py::test_collapsed_decision_escapes_summary_html -v`
+Run:
+`uv run pytest tests/test_nodes_execution.py::test_four_decisions_stay_open tests/test_nodes_execution.py::test_five_decisions_collapse tests/test_nodes_execution.py::test_collapsed_decision_escapes_summary_html -v`
 
 Expected: FAIL. All decisions render open and the summary does not exist.
 
@@ -753,15 +798,17 @@ git add src/super_bee/nodes/publish.py tests/test_nodes_execution.py
 git commit -m "feat(publish): collapse long decision lists"
 ```
 
----
+______________________________________________________________________
 
 ## Task 5: Remove em dashes from needs-input comments
 
 **Files:**
+
 - Modify: `src/super_bee/nodes/needs_input.py:88-102`
 - Test: `tests/test_nodes_execution.py:220-224`
 
 **Interfaces:**
+
 - Produces: needs-input comment lines that use a colon instead of an em dash.
 
 - [ ] **Step 1: Write the failing test**
@@ -781,7 +828,8 @@ def test_needs_input_comment_has_no_em_dash(fakes, state):
 
 - [ ] **Step 2: Run the test and confirm it fails**
 
-Run: `uv run pytest tests/test_nodes_execution.py::test_needs_input_comment_has_no_em_dash -v`
+Run:
+`uv run pytest tests/test_nodes_execution.py::test_needs_input_comment_has_no_em_dash -v`
 
 Expected: FAIL. The decision line still contains an em dash.
 
@@ -814,18 +862,20 @@ git add src/super_bee/nodes/needs_input.py tests/test_nodes_execution.py
 git commit -m "refactor(needs-input): remove em dashes"
 ```
 
----
+______________________________________________________________________
 
 ## Task 6: Update the README and run the full gate
 
 **Files:**
+
 - Modify: `README.md:490-498`
+
 - Test: `tests/` (whole suite)
 
 - [ ] **Step 1: Update the README paragraph**
 
-Replace the paragraph that describes one evidence comment and its decision
-table with:
+Replace the paragraph that describes one evidence comment and its decision table
+with:
 
 ```markdown
 Every judgment call made without the user is recorded on the pull request in
@@ -847,8 +897,8 @@ Expected: PASS.
 
 - [ ] **Step 3: Run the formatting and lint checks**
 
-Run: `uv run ruff format --check src/super_bee tests`
-Run: `uv run ruff check src/super_bee tests`
+Run: `uv run ruff format --check src/super_bee tests` Run:
+`uv run ruff check src/super_bee tests`
 
 Expected: both PASS.
 
@@ -859,15 +909,15 @@ git add README.md
 git commit -m "docs: describe the split PR comments"
 ```
 
----
+______________________________________________________________________
 
 ## Self-Review Notes
 
-- Spec coverage: three comments (Task 3), verification trim (Task 3),
-  decisions context and layout (Tasks 1 and 4), findings rendering (Task 3),
-  em dashes (Tasks 3 and 5), README (Task 6).
+- Spec coverage: three comments (Task 3), verification trim (Task 3), decisions
+  context and layout (Tasks 1 and 4), findings rendering (Task 3), em dashes
+  (Tasks 3 and 5), README (Task 6).
 - Type consistency: `Decision.context` is produced in Task 1 and consumed in
-  Task 3. `_decision_body` and `DECISION_OPEN_LIMIT` are produced in Task 3
-  and consumed in Task 4.
-- The orphaned helpers `_fenced`, `_BACKTICKS`, and `_backtick_runs` are
-  deleted in Task 3 so lint stays clean.
+  Task 3. `_decision_body` and `DECISION_OPEN_LIMIT` are produced in Task 3 and
+  consumed in Task 4.
+- The orphaned helpers `_fenced`, `_BACKTICKS`, and `_backtick_runs` are deleted
+  in Task 3 so lint stays clean.

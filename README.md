@@ -506,11 +506,11 @@ Every judgment call made without the user is recorded on the pull request in
 three comments. A verification comment states the canonical command and any
 per-task command evidence. A review comment carries the verdict, summary,
 non-blocking findings, deferred minors, unfinished work, and the reviewer's
-declined-to-judge lines. A decisions comment gives each decision a short
-section with its context, the decision and its reason, and the alternatives
-considered; five or more decisions collapse behind `<details>`. The branch is
-only ever pushed with `git push -u origin <branch>`; super-bee never
-force-pushes or deletes a remote branch.
+declined-to-judge lines. A decisions comment gives each decision a short section
+with its context, the decision and its reason, and the alternatives considered;
+five or more decisions collapse behind `<details>`. The branch is only ever
+pushed with `git push -u origin <branch>`; super-bee never force-pushes or
+deletes a remote branch.
 
 The branch name, pull request title, and body are written by the agents, which
 read the repository's `AGENTS.md`, `CONTRIBUTING.md`, and pull request template.
