@@ -138,6 +138,7 @@ def settled_decision(question: Question) -> Decision:
     )
     return Decision(
         topic=question.question,
+        context=question.context.strip(),
         chosen=chosen,
         rationale=rationale,
         alternatives=alternatives,
