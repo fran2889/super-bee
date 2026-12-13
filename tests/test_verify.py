@@ -207,10 +207,11 @@ def test_makefile_install_target_is_the_setup_command(tmp_path):
     assert cmd.setup == SetupCommand("make install", ("make", "install"))
 
 
-def test_configured_make_test_gets_the_install_setup(tmp_path):
+def test_configured_make_test_skips_the_install_setup(tmp_path):
     _write(tmp_path / "Makefile", "install:\n\tuv sync\ntest:\n\tpytest\n")
     cmd = resolve_verify_command("make test", tmp_path)
-    assert cmd.setup == SetupCommand("make install", ("make", "install"))
+    assert cmd.command == "make test"
+    assert cmd.setup is None
 
 
 def test_install_target_without_make_test_is_not_setup(tmp_path):

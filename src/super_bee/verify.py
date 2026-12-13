@@ -7,13 +7,14 @@ The command is either configured explicitly (repo-scope ``verify_command``)
 or auto-detected from the base checkout. Detection never guesses between
 unrelated suites: zero or multiple language candidates is an error the user
 fixes by setting ``verify_command``. A Makefile ``test`` target is the
-repository's declared gate and always wins over language detection. When the
-same Makefile also has an ``install`` target, that command is resolved as the
-setup step and run before every verification attempt, so the gate sees the
-environment the repository's own install target builds. Repository stack
-families are detected separately from markers and the verify command, so a
-configured verify command still narrows the command allowlist to the stacks the
-repository uses.
+repository's declared gate and always wins over language detection. When
+detection selects ``make test``, a Makefile ``install`` target is resolved as
+the setup step and run before the gate on each verification phase, so the gate
+sees the environment the repository's own install target builds. An explicit
+``verify_command`` runs exactly as written and gets no setup step. Repository
+stack families are detected separately from markers and the verify command, so
+a configured verify command still narrows the command allowlist to the stacks
+the repository uses.
 """
 
 from __future__ import annotations
@@ -114,23 +115,19 @@ class VerifyError(ValueError):
 def resolve_verify_command(configured: str | None, repo_root: Path) -> VerifyCommand:
     """Resolve the verification command for ``repo_root``.
 
-    An explicit ``configured`` command always wins over detection. Otherwise
-    the repository is inspected; exactly one language candidate is required,
-    unless a Makefile ``test`` target declares the gate. A Makefile ``install``
-    target becomes the setup command whenever ``make test`` is the gate. Raises
-    :class:`VerifyError` for invalid commands, no candidate, or several
-    candidates.
+    An explicit ``configured`` command always wins over detection and runs
+    exactly as written. Otherwise the repository is inspected; exactly one
+    language candidate is required, unless a Makefile ``test`` target declares
+    the gate. When detection selects ``make test``, a Makefile ``install``
+    target becomes the setup command. Raises :class:`VerifyError` for invalid
+    commands, no candidate, or several candidates.
     """
     root = Path(repo_root)
 
     if configured is not None:
         command = configured.strip()
-        argv = _parse(command, "configured")
         return VerifyCommand(
-            command=command,
-            argv=argv,
-            source="config",
-            setup=_detect_setup(root, argv),
+            command=command, argv=_parse(command, "configured"), source="config"
         )
 
     candidates = _detect(root)
@@ -158,7 +155,7 @@ def resolve_verify_command(configured: str | None, repo_root: Path) -> VerifyCom
 
 
 def _detect_setup(repo_root: Path, verify_argv: Sequence[str]) -> SetupCommand | None:
-    """Resolve ``make install`` as setup when ``make test`` is the gate."""
+    """Resolve ``make install`` as setup when detected ``make test`` is the gate."""
     if tuple(verify_argv[:2]) != ("make", "test"):
         return None
     makefile = _read_text(repo_root / "Makefile")
