@@ -303,3 +303,28 @@ def test_worktree_diff_tool_leaves_a_short_diff_alone():
     tool = make_worktree_diff_tool(lambda: diff)
 
     assert tool.invoke({}) == diff
+
+
+_GIT_REDIRECTIONS = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_WORK_TREE",
+)
+
+
+@pytest.mark.parametrize("name", _GIT_REDIRECTIONS)
+def test_env_strips_git_repository_redirections(name):
+    env = sanitized_env({name: "inherited", "PATH": "/bin"})
+    assert name not in env
+    assert env["PATH"] == "/bin"
+
+
+def test_env_keeps_non_redirection_git_settings():
+    env = sanitized_env({"GIT_CONFIG_GLOBAL": "/tmp/gitconfig"})
+    assert env["GIT_CONFIG_GLOBAL"] == "/tmp/gitconfig"
