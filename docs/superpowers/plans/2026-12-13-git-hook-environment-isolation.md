@@ -11,8 +11,9 @@ git hook that exports repository-redirection variables.
 
 **Architecture:** One helper, `git_env`, in `super_bee.commands` returns a copy
 of an environment without git's nine repository-redirection names. `Git._run`,
-`prepare_checkout`'s status call, `sanitized_env`, and the test helpers use it.
-The implementation and the tests keep independent copies of the name list.
+`prepare_checkout`'s status and clone calls, `sanitized_env`, the test helpers,
+and `scripts/sync_skills.py` use it. The implementation and the tests keep
+independent copies of the name list.
 
 **Tech Stack:** Python 3.14, pytest, ruff, pyright, uv.
 
@@ -140,14 +141,14 @@ Expected: 12 passed (9 parametrized names plus 3 tests).
 
 ```bash
 git add src/super_bee/commands.py tests/test_commands.py
-git commit -m "fix(commands): filter git repository redirections from child environments"
+git commit -m "fix(commands): strip git repository redirections"
 ```
 
 ### Task 2: Keep the named repository authoritative in `gitops`
 
 **Files:**
 
-- Modify: `src/super_bee/gitops.py:17`, `:94`, `:399-409`
+- Modify: `src/super_bee/gitops.py:17`, `:94`, `:123`, `:399-409`
 - Test: `tests/test_gitops.py`
 
 **Interfaces:**
@@ -202,26 +203,38 @@ def test_prepare_checkout_strips_hook_redirections(tmp_path, monkeypatch):
     assert "GIT_DIR" not in runner.calls[0][1]["env"]
 ```
 
+Extend `test_prepare_checkout_clones_into_cache_root` with
+`monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")` and add
+`assert "GIT_DIR" not in runner.calls[0][1]["env"]` after its argv assertion.
+`gh` shells out to git, so the cache clone needs the same strip.
+
 - [x] **Step 2: Run the tests to verify they fail**
 
 Run:
 `uv run pytest tests/test_gitops.py -k "inherited_hook_environment or inherited_index_file or strips_hook_redirections" -v`
 
+Run:
+`uv run pytest tests/test_gitops.py::test_prepare_checkout_clones_into_cache_root -v`
+
 Expected: the hook-environment test resolves the other repository's `HEAD`, the
-index test reports `D  a.txt`, and the checkout test raises `TypeError` because
-`env` is `None`.
+index test reports `D  a.txt`, and both checkout tests raise `KeyError` because
+the recorded call has no `env`.
 
 - [x] **Step 3: Implement the environment**
 
 In `src/super_bee/gitops.py`, import `git_env` from `super_bee.commands`, add
 `env=git_env()` to the `runner.run(("git", "status", "--porcelain"), ...)` call
-in `prepare_checkout`, and add `env=git_env()` to `Git._run`'s
+in `prepare_checkout`, add `env=git_env()` to the `gh repo clone` call with a
+comment that `gh` shells out to git, and add `env=git_env()` to `Git._run`'s
 `self.runner.run(...)` call.
 
 - [x] **Step 4: Run the tests to verify they pass**
 
 Run:
 `uv run pytest tests/test_gitops.py -k "inherited_hook_environment or inherited_index_file or strips_hook_redirections" -v`
+
+Run:
+`uv run pytest tests/test_gitops.py::test_prepare_checkout_clones_into_cache_root -v`
 
 Expected: 3 passed.
 
@@ -390,11 +403,60 @@ git add tests/test_cli.py tests/test_gitops.py tests/test_recovery.py tests/test
 git commit -m "test: pin git hook isolation in test helpers"
 ```
 
+### Task 4a: Cover the sync script after the hook-like gate
+
+**Status:** added during Task 5. The hook-like full-suite run failed 15
+`tests/test_skills.py` cases because `scripts/sync_skills.py` inherited the
+hook's `GIT_DIR` and read the invoking checkout's `HEAD`.
+
+**Files:**
+
+- Modify: `scripts/sync_skills.py:32-35`
+- Test: `tests/test_skills.py`
+
+**Interfaces:**
+
+- Consumes: `git_env` from Task 1.
+
+- Produces: no new public interface; `_run` keeps its signature.
+
+- [x] **Step 1: Write the failing test**
+
+Add `test_sync_ignores_an_inherited_hook_environment`: build an upstream with
+`make_upstream`, create and commit a second repository, point `GIT_DIR`,
+`GIT_COMMON_DIR`, `GIT_WORK_TREE`, and `GIT_PREFIX` at it, then call
+`sync_module.sync_skills(source, dest, sha)` and assert the manifest ref.
+
+- [x] **Step 2: Run it and verify it fails**
+
+Run:
+`uv run pytest tests/test_skills.py::test_sync_ignores_an_inherited_hook_environment -v`
+
+Expected: `SkillSyncError: source HEAD ... does not match requested ref ...`.
+
+- [x] **Step 3: Pass the filtered environment**
+
+Import `git_env` in `scripts/sync_skills.py` and add `env=git_env()` to `_run`'s
+`subprocess.run`.
+
+- [x] **Step 4: Run the tests**
+
+Run: `uv run pytest tests/test_skills.py -q`
+
+Expected: 54 passed.
+
+- [x] **Step 5: Commit**
+
+```bash
+git add scripts/sync_skills.py tests/test_skills.py
+git commit -m "fix(skills): ignore git hook redirections in sync script"
+```
+
 ### Task 5: Run the completion gates
 
 **Files:**
 
-- No file changes.
+- No planned file changes. This gate added Task 4a and amended the design.
 
 **Interfaces:**
 
@@ -410,7 +472,7 @@ Expected: format, lint, YAML, type check, and the full test suite pass.
 
 - [x] **Step 2: Prove a hook-like environment leaves the checkout unchanged**
 
-Run this from the repository root, only after Tasks 1 to 4 pass:
+Run this from the repository root, only after Tasks 1 to 4a pass:
 
 ```bash
 before=$(git rev-parse HEAD; git ls-files -s | sha256sum; git config --local --list)
@@ -424,7 +486,9 @@ Expected: the suite passes and the final `test` exits 0, proving `HEAD`, the
 index content, and the local config are unchanged. `git ls-files -s` is used
 instead of hashing `.git/index` so a harmless stat-cache refresh does not read
 as corruption. If the comparison fails, the fix is incomplete: restore the
-checkout before continuing.
+checkout before continuing. If the suite fails in a call site this plan missed,
+fix it with `git_env`, add a regression test, record a ruling, and add the work
+to this plan as Task 4a did.
 
 - [x] **Step 3: Run the full gate**
 
@@ -436,5 +500,6 @@ of claiming it passed.
 
 - [x] **Step 4: Report**
 
-Record the gate results and any skipped target. Do not push or open a pull
-request until the branch is reviewed.
+Record the gate results and any skipped target. Amend the design to include the
+Task 4a scope and commit it with the gates. Do not push or open a pull request
+until the branch is reviewed.

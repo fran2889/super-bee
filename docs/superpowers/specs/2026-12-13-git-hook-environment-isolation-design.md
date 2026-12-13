@@ -27,8 +27,8 @@ that runs `make type-check test check-docs`; the test helpers in
 
 ## Goals
 
-- `Git._run` and the `git status` call in `prepare_checkout` ignore inherited
-  repository redirections.
+- `Git._run`, `prepare_checkout`'s status call, and its `gh repo clone` call
+  ignore inherited repository redirections.
 - The test `git()` helpers and every direct `subprocess.run(["git", ...])` call
   in `tests/` ignore them.
 - `sanitized_env` drops them, so the agent's `run_command` and the verification
@@ -64,11 +64,11 @@ that runs `make type-check test check-docs`; the test helpers in
 
 1. **One helper applied at each boundary (chosen).** A shared
    `git_env(base=None)` in `src/super_bee/commands.py` returns a copy of the
-   environment without the redirection names. `Git._run`, the `prepare_checkout`
-   status call, `sanitized_env`, and the test helpers all use it. Explicit, one
-   source of truth, works with any `CommandRunner`, and testable at the helper
-   and at real repositories. A future git call site can still forget it; review
-   is the guard.
+   environment without the redirection names. `Git._run`, `prepare_checkout`'s
+   status and clone calls, `sanitized_env`, and the test helpers all use it.
+   Explicit, one source of truth, works with any `CommandRunner`, and testable
+   at the helper and at real repositories. A future git call site can still
+   forget it; review is the guard.
 2. **Strip automatically in `SubprocessRunner.run`.** Rejected: implicit, covers
    production call sites but not the raw `subprocess.run` test helpers, and
    hides why a child's environment differs.
@@ -97,7 +97,7 @@ GIT_WORK_TREE
 case-insensitively so a lower-case export is filtered too.
 
 - `Git._run` passes `env=git_env()` on every git command, and
-  `prepare_checkout`'s initial `git status` does the same.
+  `prepare_checkout`'s initial `git status` and `gh repo clone` do the same.
 - `sanitized_env(base)` starts from `git_env(base)`, then removes credentials
   and adds the non-interactive settings as it does today.
 - The test helpers import `git_env` and pass `env=git_env()` at call time, so
