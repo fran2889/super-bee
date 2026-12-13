@@ -38,12 +38,13 @@ that runs `make type-check test check-docs`; the test helpers in
   checkout.
 - Regression tests pin a hook-like environment and an inherited
   `GIT_INDEX_FILE`, and pin every filtered name.
+- `scripts/sync_skills.py` uses the helper too. The hook-like full-suite gate
+  showed that it otherwise reads the invoking checkout's `HEAD` and fails
+  `tests/test_skills.py`, so it is part of the fix even though the issue does
+  not name it.
 
 ## Non-goals
 
-- `scripts/sync_skills.py`. It is a manual maintenance tool, not runtime code or
-  the test suite, and the issue does not name it. It can adopt the helper later
-  without changing this design.
 - Changing verification detection, the command policy, or any GitHub code.
 - Mutating `os.environ` for the whole process. The filter applies to child
   environments only.
