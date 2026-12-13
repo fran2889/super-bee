@@ -42,17 +42,17 @@ format-py-check: ## Check Python formatting with ruff
 
 format-md: ## Format and reflow Markdown with mdformat
 	@test -z "$$(git ls-files -co --exclude-standard -- '*/.mdformat.toml')" || { echo "nested .mdformat.toml is not allowed" >&2; exit 1; }
-	git ls-files -z -- '*.md' ':!:CHANGELOG.md' ':!:src/super_bee/skills/**' | xargs -0 $(PYTHON) -m mdformat
+	git ls-files -z -- '*.md' ':!:CHANGELOG.md' ':!:src/super_bee/skills/**' | xargs -0 -r $(PYTHON) -m mdformat
 
 format-md-check: ## Check Markdown formatting with mdformat
 	@test -z "$$(git ls-files -co --exclude-standard -- '*/.mdformat.toml')" || { echo "nested .mdformat.toml is not allowed" >&2; exit 1; }
-	git ls-files -z -- '*.md' ':!:CHANGELOG.md' ':!:src/super_bee/skills/**' | xargs -0 $(PYTHON) -m mdformat --check
+	git ls-files -z -- '*.md' ':!:CHANGELOG.md' ':!:src/super_bee/skills/**' | xargs -0 -r $(PYTHON) -m mdformat --check
 
 format-toml: ## Format TOML with taplo
-	git ls-files -z -- '*.toml' | xargs -0 $(TAPLO) fmt --no-auto-config
+	git ls-files -z -- '*.toml' | xargs -0 -r $(TAPLO) fmt --no-auto-config
 
 format-toml-check: ## Check TOML formatting with taplo
-	git ls-files -z -- '*.toml' | xargs -0 $(TAPLO) fmt --check --no-auto-config
+	git ls-files -z -- '*.toml' | xargs -0 -r $(TAPLO) fmt --check --no-auto-config
 
 lint: ## Lint with ruff
 	$(PYTHON) -m ruff check $(SOURCES)
@@ -61,7 +61,7 @@ lint-fix: ## Lint and apply safe fixes
 	$(PYTHON) -m ruff check --fix $(SOURCES)
 
 lint-yaml: ## Lint YAML with yamllint
-	git ls-files -z -- '*.yml' '*.yaml' | xargs -0 $(PYTHON) -m yamllint --strict -c .yamllint.yml
+	git ls-files -z -- '*.yml' '*.yaml' | xargs -0 -r $(PYTHON) -m yamllint --strict -c .yamllint.yml
 
 type-check: ## Type check with pyright (strict)
 	$(PYTHON) -m pyright --pythonpath "$(PYTHON_EXE)"
