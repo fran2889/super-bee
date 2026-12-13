@@ -93,6 +93,13 @@ def test_resolve_rejects_a_closed_issue(fakes, state):
         resolve_issue(fakes.services, state)
 
 
+def test_resolve_rejects_a_repository_target(fakes, state):
+    state["issue_url"] = "https://github.com/acme/widgets"
+
+    with pytest.raises(InputError, match="must point at an issue"):
+        resolve_issue(fakes.services, state)
+
+
 def test_claim_writes_sidecar(fakes, state):
     claim_issue(fakes.services, state)
 
