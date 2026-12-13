@@ -69,7 +69,7 @@ ______________________________________________________________________
 
 - Produces: `git_env(base: Mapping[str, str] | None = None) -> dict[str, str]`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add `pytest` and `git_env` to the imports in `tests/test_commands.py`, then
 append:
@@ -110,13 +110,13 @@ def test_git_env_reads_the_process_environment(monkeypatch):
     assert "GIT_DIR" not in git_env()
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run pytest tests/test_commands.py -k git_env -v`
 
 Expected: collection fails with `ImportError: cannot import name 'git_env'`.
 
-- [ ] **Step 3: Implement the helper**
+- [x] **Step 3: Implement the helper**
 
 In `src/super_bee/commands.py`, add `import os`, add `Mapping` to the
 `collections.abc` import, and place a private tuple of the nine names and this
@@ -130,13 +130,13 @@ def git_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
 The body returns a new dict from `os.environ` when `base` is `None`, otherwise
 from `base`, dropping keys whose upper-case form is in the tuple.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `uv run pytest tests/test_commands.py -k git_env -v`
 
 Expected: 12 passed (9 parametrized names plus 3 tests).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/super_bee/commands.py tests/test_commands.py
@@ -157,7 +157,7 @@ git commit -m "fix(commands): filter git repository redirections from child envi
 - Produces: no new public interface; `Git` and `prepare_checkout` keep their
   signatures.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/test_gitops.py`:
 
@@ -202,7 +202,7 @@ def test_prepare_checkout_strips_hook_redirections(tmp_path, monkeypatch):
     assert "GIT_DIR" not in runner.calls[0][1]["env"]
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run:
 `uv run pytest tests/test_gitops.py -k "inherited_hook_environment or inherited_index_file or strips_hook_redirections" -v`
@@ -211,27 +211,27 @@ Expected: the hook-environment test resolves the other repository's `HEAD`, the
 index test reports `D  a.txt`, and the checkout test raises `TypeError` because
 `env` is `None`.
 
-- [ ] **Step 3: Implement the environment**
+- [x] **Step 3: Implement the environment**
 
 In `src/super_bee/gitops.py`, import `git_env` from `super_bee.commands`, add
 `env=git_env()` to the `runner.run(("git", "status", "--porcelain"), ...)` call
 in `prepare_checkout`, and add `env=git_env()` to `Git._run`'s
 `self.runner.run(...)` call.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run:
 `uv run pytest tests/test_gitops.py -k "inherited_hook_environment or inherited_index_file or strips_hook_redirections" -v`
 
 Expected: 3 passed.
 
-- [ ] **Step 5: Run the gitops suite**
+- [x] **Step 5: Run the gitops suite**
 
 Run: `uv run pytest tests/test_gitops.py -q`
 
 Expected: all tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/super_bee/gitops.py tests/test_gitops.py
@@ -251,7 +251,7 @@ git commit -m "fix(gitops): ignore git hook redirections for repository commands
 
 - Produces: no new public interface; `sanitized_env` keeps its signature.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Append to `tests/test_tools.py`:
 
@@ -281,34 +281,34 @@ def test_env_keeps_non_redirection_git_settings():
     assert env["GIT_CONFIG_GLOBAL"] == "/tmp/gitconfig"
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run:
 `uv run pytest tests/test_tools.py -k "git_repository_redirections or non_redirection_git_settings" -v`
 
 Expected: 10 failed; each redirection name is still present.
 
-- [ ] **Step 3: Implement the strip**
+- [x] **Step 3: Implement the strip**
 
 In `src/super_bee/tools.py`, import `git_env` from `super_bee.commands` and
 change the first line of `sanitized_env` from building from `base` to building
 from `git_env(base)`. Keep the credential filter and the three git/gh settings
 unchanged.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run:
 `uv run pytest tests/test_tools.py -k "git_repository_redirections or non_redirection_git_settings" -v`
 
 Expected: 10 passed.
 
-- [ ] **Step 5: Run the tools suite**
+- [x] **Step 5: Run the tools suite**
 
 Run: `uv run pytest tests/test_tools.py -q`
 
 Expected: all tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/super_bee/tools.py tests/test_tools.py
@@ -331,7 +331,7 @@ git commit -m "fix(tools): strip git repository redirections from child environm
 
 - Produces: no public interface. The test helpers keep their signatures.
 
-- [ ] **Step 1: Write the failing helper test**
+- [x] **Step 1: Write the failing helper test**
 
 Append to `tests/test_gitops.py`:
 
@@ -349,14 +349,14 @@ def test_git_helper_ignores_an_inherited_hook_environment(tmp_path, monkeypatch)
     assert Path(top).resolve() == target.resolve()
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [x] **Step 2: Run the test to verify it fails**
 
 Run:
 `uv run pytest tests/test_gitops.py::test_git_helper_ignores_an_inherited_hook_environment -v`
 
 Expected: FAIL; the helper resolves `other`, not `target`.
 
-- [ ] **Step 3: Pass the filtered environment in every test git call**
+- [x] **Step 3: Pass the filtered environment in every test git call**
 
 Import `git_env` from `super_bee.commands` in each test module and add
 `env=git_env()` to:
@@ -369,21 +369,21 @@ Import `git_env` from `super_bee.commands` in each test module and add
 
 Do not change any other argument.
 
-- [ ] **Step 4: Run the test to verify it passes**
+- [x] **Step 4: Run the test to verify it passes**
 
 Run:
 `uv run pytest tests/test_gitops.py::test_git_helper_ignores_an_inherited_hook_environment -v`
 
 Expected: PASS.
 
-- [ ] **Step 5: Run the affected suites**
+- [x] **Step 5: Run the affected suites**
 
 Run:
 `uv run pytest tests/test_cli.py tests/test_gitops.py tests/test_recovery.py tests/test_skills.py -q`
 
 Expected: all tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add tests/test_cli.py tests/test_gitops.py tests/test_recovery.py tests/test_skills.py
@@ -402,13 +402,13 @@ git commit -m "test: pin git hook isolation in test helpers"
 
 - Produces: verification evidence.
 
-- [ ] **Step 1: Run the fast gate**
+- [x] **Step 1: Run the fast gate**
 
 Run: `make check`
 
 Expected: format, lint, YAML, type check, and the full test suite pass.
 
-- [ ] **Step 2: Prove a hook-like environment leaves the checkout unchanged**
+- [x] **Step 2: Prove a hook-like environment leaves the checkout unchanged**
 
 Run this from the repository root, only after Tasks 1 to 4 pass:
 
@@ -426,7 +426,7 @@ instead of hashing `.git/index` so a harmless stat-cache refresh does not read
 as corruption. If the comparison fails, the fix is incomplete: restore the
 checkout before continuing.
 
-- [ ] **Step 3: Run the full gate**
+- [x] **Step 3: Run the full gate**
 
 Run: `make check-full`
 
@@ -434,7 +434,7 @@ Expected: the full CI gate passes. If a network-only tool (`check-repo`,
 `audit`) is unavailable, record which target did not run and its error instead
 of claiming it passed.
 
-- [ ] **Step 4: Report**
+- [x] **Step 4: Report**
 
 Record the gate results and any skipped target. Do not push or open a pull
 request until the branch is reviewed.
