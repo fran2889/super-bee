@@ -4,7 +4,14 @@
 import sys
 from pathlib import Path
 
-from super_bee.commands import CommandError, CommandResult, SubprocessRunner
+import pytest
+
+from super_bee.commands import (
+    CommandError,
+    CommandResult,
+    SubprocessRunner,
+    git_env,
+)
 
 
 def test_runner_captures_stdout():
@@ -55,3 +62,38 @@ def test_runner_uses_cwd_and_env(tmp_path):
 def test_command_result_output_prefers_stdout():
     assert CommandResult(("x",), 0, "out", "err").output == "out"
     assert CommandResult(("x",), 0, "", "err").output == "err"
+
+
+_REPOSITORY_ENV_NAMES = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_WORK_TREE",
+)
+
+
+@pytest.mark.parametrize("name", _REPOSITORY_ENV_NAMES)
+def test_git_env_drops_repository_redirections(name):
+    env = git_env({name: "inherited", "PATH": "/bin"})
+    assert env == {"PATH": "/bin"}
+
+
+def test_git_env_filters_names_case_insensitively():
+    assert git_env({"git_dir": "inherited"}) == {}
+
+
+def test_git_env_returns_a_copy_and_keeps_unrelated_settings():
+    base = {"PATH": "/bin", "GIT_CONFIG_GLOBAL": "/tmp/gitconfig"}
+    env = git_env(base)
+    assert env == base
+    assert env is not base
+
+
+def test_git_env_reads_the_process_environment(monkeypatch):
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
+    assert "GIT_DIR" not in git_env()

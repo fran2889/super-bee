@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -12,6 +13,34 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from super_bee.errors import SuperBeeError
+
+_REPOSITORY_ENV_VARS = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_WORK_TREE",
+)
+
+
+def git_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return ``base`` without git's repository-redirection variables.
+
+    A git hook exports variables such as ``GIT_DIR`` to its children, and a
+    child's ``-C`` or ``cwd`` does not override them. Removing the names here
+    keeps the repository named by the caller authoritative. ``base`` defaults
+    to the process environment and is never mutated.
+    """
+    source = os.environ if base is None else base
+    return {
+        key: value
+        for key, value in source.items()
+        if key.upper() not in _REPOSITORY_ENV_VARS
+    }
 
 
 @dataclass(frozen=True, slots=True)
