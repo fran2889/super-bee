@@ -567,7 +567,8 @@ def test_prepare_checkout_rejects_non_repository(tmp_path):
         )
 
 
-def test_prepare_checkout_clones_into_cache_root(tmp_path):
+def test_prepare_checkout_clones_into_cache_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
     runner = Recorder()
     target = tmp_path / "cache" / "acme__widgets" / "repo"
     g = prepare_checkout(REPO, cache_root=tmp_path / "cache", runner=runner)
@@ -579,6 +580,7 @@ def test_prepare_checkout_clones_into_cache_root(tmp_path):
         "acme/widgets",
         str(target),
     )
+    assert "GIT_DIR" not in runner.calls[0][1]["env"]
     assert target.parent.is_dir()
 
 

@@ -120,7 +120,11 @@ def prepare_checkout(
         return checkout
 
     repo_dir.parent.mkdir(parents=True, exist_ok=True)
-    runner.run(("gh", "repo", "clone", spec.slug, str(repo_dir)))
+    # gh shells out to git, so the clone needs the same redirection strip.
+    runner.run(
+        ("gh", "repo", "clone", spec.slug, str(repo_dir)),
+        env=git_env(),
+    )
     return Git(repo_dir, runner)
 
 
