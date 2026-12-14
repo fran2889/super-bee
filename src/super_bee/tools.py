@@ -98,7 +98,10 @@ def _gh_config_dir() -> str:
 
 
 def sanitized_env(base: Mapping[str, str]) -> dict[str, str]:
-    """Return ``base`` without credentials and with non-interactive git/gh settings."""
+    """Return ``base`` without credentials or git repository redirections.
+
+    Non-interactive git and gh settings are added to the result.
+    """
     env = {
         key: value
         for key, value in git_env(base).items()
