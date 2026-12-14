@@ -50,6 +50,10 @@ that runs `make type-check test check-docs`; the test helpers in
   environments only.
 - Filtering legitimate git settings. `GIT_SSH_COMMAND`, `GIT_TERMINAL_PROMPT`,
   `GIT_CONFIG_GLOBAL`, and author/committer variables stay.
+- Filtering `GIT_CONFIG_PARAMETERS`. Git does not honor `core.worktree` or
+  `core.bare` from command-line configuration, so the variable is not a
+  repository-redirection vector, and other forwarded `-c` settings remain
+  useful.
 - Windows support; `super_bee.recovery` already excludes it.
 
 ## Anti-goals
