@@ -4,8 +4,6 @@
 import sys
 from pathlib import Path
 
-import pytest
-
 from super_bee.commands import (
     CommandError,
     CommandResult,
@@ -64,22 +62,8 @@ def test_command_result_output_prefers_stdout():
     assert CommandResult(("x",), 0, "", "err").output == "err"
 
 
-_REPOSITORY_ENV_NAMES = (
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_CEILING_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_NAMESPACE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_PREFIX",
-    "GIT_WORK_TREE",
-)
-
-
-@pytest.mark.parametrize("name", _REPOSITORY_ENV_NAMES)
-def test_git_env_drops_repository_redirections(name):
-    env = git_env({name: "inherited", "PATH": "/bin"})
+def test_git_env_drops_repository_redirections(repository_env_name):
+    env = git_env({repository_env_name: "inherited", "PATH": "/bin"})
     assert env == {"PATH": "/bin"}
 
 
