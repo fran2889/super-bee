@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from super_bee.commands import git_env
 from super_bee.skills import (
     SkillIntegrityError,
     load_manifest,
@@ -161,6 +162,7 @@ def git(repo: Path, *args: str) -> None:
     subprocess.run(
         ["git", *_NEUTRAL_GIT, *args],
         cwd=repo,
+        env=git_env(),
         check=True,
         capture_output=True,
         text=True,
@@ -172,6 +174,7 @@ def head(repo: Path) -> str:
     return subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=repo,
+        env=git_env(),
         check=True,
         capture_output=True,
         text=True,
@@ -245,6 +248,28 @@ def test_sync_copies_every_skill_and_writes_metadata(tmp_path, sync_module):
     assert manifest["ref"] == sha
     assert manifest["skills"] == ["alpha", "beta"]
     assert "alpha/notes.md" in manifest["files"]
+    verify_manifest(dest)
+
+
+def test_sync_ignores_an_inherited_hook_environment(tmp_path, sync_module, monkeypatch):
+    source, sha = make_upstream(tmp_path)
+    dest = tmp_path / "dest"
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-b", "main")
+    (other / "x.txt").write_text("x")
+    git(other, "add", ".")
+    git(other, "commit", "-m", "other")
+
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_PREFIX", "")
+
+    sync_module.sync_skills(source, dest, sha)
+
+    manifest = json.loads((dest / "MANIFEST.json").read_text())
+    assert manifest["ref"] == sha
     verify_manifest(dest)
 
 
@@ -375,6 +400,7 @@ def test_sync_vendors_committed_bytes_when_git_converts_line_endings(
                 "blob",
                 f"{sha}:skills/alpha/notes.md",
             ],
+            env=git_env(),
             check=True,
             capture_output=True,
         ).stdout

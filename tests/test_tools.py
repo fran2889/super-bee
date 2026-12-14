@@ -303,3 +303,14 @@ def test_worktree_diff_tool_leaves_a_short_diff_alone():
     tool = make_worktree_diff_tool(lambda: diff)
 
     assert tool.invoke({}) == diff
+
+
+def test_env_strips_git_repository_redirections(repository_env_name):
+    env = sanitized_env({repository_env_name: "inherited", "PATH": "/bin"})
+    assert repository_env_name not in env
+    assert env["PATH"] == "/bin"
+
+
+def test_env_keeps_non_redirection_git_settings():
+    env = sanitized_env({"GIT_CONFIG_GLOBAL": "/tmp/gitconfig"})
+    assert env["GIT_CONFIG_GLOBAL"] == "/tmp/gitconfig"

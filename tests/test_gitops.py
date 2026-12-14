@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from super_bee.commands import CommandResult, SubprocessRunner
+from super_bee.commands import CommandResult, SubprocessRunner, git_env
 from super_bee.gitops import (
     Git,
     GitError,
@@ -27,7 +27,12 @@ REPO = RepoSpec(
 
 def git(cwd, *args):
     return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+        ["git", *args],
+        cwd=cwd,
+        env=git_env(),
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 
@@ -204,6 +209,7 @@ def test_non_default_base_branch_works_on_a_fresh_clone(tmp_path):
     cached.parent.mkdir(parents=True)
     subprocess.run(
         ["git", "clone", str(origin), str(cached)],
+        env=git_env(),
         check=True,
         capture_output=True,
         text=True,
@@ -507,6 +513,16 @@ def test_prepare_checkout_uses_clean_repo_path_and_fetches(tmp_path):
     assert runner.calls[2][0] == ("git", "fetch", "origin")
 
 
+def test_prepare_checkout_strips_hook_redirections(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "repo")
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
+    runner = RepoPathRunner("https://github.com/acme/widgets.git")
+
+    prepare_checkout(REPO, cache_root=tmp_path / "cache", repo_path=repo, runner=runner)
+
+    assert "GIT_DIR" not in runner.calls[0][1]["env"]
+
+
 def test_prepare_checkout_rejects_a_missing_repo_path(tmp_path):
     with pytest.raises(GitError, match="does not exist"):
         prepare_checkout(
@@ -551,7 +567,8 @@ def test_prepare_checkout_rejects_non_repository(tmp_path):
         )
 
 
-def test_prepare_checkout_clones_into_cache_root(tmp_path):
+def test_prepare_checkout_clones_into_cache_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
     runner = Recorder()
     target = tmp_path / "cache" / "acme__widgets" / "repo"
     g = prepare_checkout(REPO, cache_root=tmp_path / "cache", runner=runner)
@@ -563,6 +580,7 @@ def test_prepare_checkout_clones_into_cache_root(tmp_path):
         "acme/widgets",
         str(target),
     )
+    assert "GIT_DIR" not in runner.calls[0][1]["env"]
     assert target.parent.is_dir()
 
 
@@ -613,3 +631,41 @@ def test_commit_all_uses_explicit_identity(tmp_path):
     )
     author = git(repo, "log", "-1", "--format=%an <%ae>")
     assert author == "Super Bee <super-bee@example.com>"
+
+
+def test_git_ignores_an_inherited_hook_environment(tmp_path, monkeypatch):
+    target = make_repo(tmp_path / "target")
+    other = make_repo(tmp_path / "other")
+    (other / "b.txt").write_text("b")
+    git(other, "add", ".")
+    git(other, "commit", "-m", "other")
+    target_head = git(target, "rev-parse", "HEAD")
+    assert target_head != git(other, "rev-parse", "HEAD")
+
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_PREFIX", "")
+
+    assert Git(target, SubprocessRunner()).head() == target_head
+
+
+def test_git_ignores_an_inherited_index_file(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path / "repo")
+
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "foreign-index"))
+
+    assert Git(repo, SubprocessRunner()).status_porcelain() == ""
+
+
+def test_git_helper_ignores_an_inherited_hook_environment(tmp_path, monkeypatch):
+    target = make_repo(tmp_path / "target")
+    other = make_repo(tmp_path / "other")
+
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_PREFIX", "")
+
+    top = git(target, "rev-parse", "--show-toplevel")
+    assert Path(top).resolve() == target.resolve()

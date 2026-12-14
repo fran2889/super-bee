@@ -19,7 +19,7 @@ import pytest
 from super_bee import cli
 from super_bee.batch import IssueResult
 from super_bee.claims import ClaimRecord, ClaimStore
-from super_bee.commands import SubprocessRunner
+from super_bee.commands import SubprocessRunner, git_env
 from super_bee.config import ResolvedConfig
 from super_bee.errors import SuperBeeError
 from super_bee.github import GitHub, GitHubError, IssueSummary
@@ -33,7 +33,14 @@ ISSUE_URL = f"https://github.com/{REPO}/issues/7"
 
 
 def git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+    subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        env=git_env(),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
 def make_repo(tmp_path: Path) -> Path:
@@ -51,6 +58,7 @@ def make_repo(tmp_path: Path) -> Path:
     origin = tmp_path / "origin.git"
     subprocess.run(
         ["git", "init", "--bare", "-b", "main", str(origin)],
+        env=git_env(),
         check=True,
         capture_output=True,
     )

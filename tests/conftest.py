@@ -49,6 +49,17 @@ QUESTION_BODY = "Which DB should the queue use?\n\n<!-- super-bee:needs-input --
 ANSWER_BODY = "Use Postgres"
 DISCUSSION_BODY = "The callback fails only in production."
 BASE_SHA = "0123456789abcdef0123456789abcdef01234567"
+REPOSITORY_ENV_NAMES = (
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_WORK_TREE",
+)
 
 
 def write_document(path: Path, text: str) -> None:
@@ -562,6 +573,12 @@ class Fakes:
     agents: FakeAgents
     runner: FakeRunner
     claims: ClaimStore
+
+
+@pytest.fixture(params=REPOSITORY_ENV_NAMES)
+def repository_env_name(request) -> str:
+    """Yield one git repository-redirection variable name per test case."""
+    return cast(str, request.param)
 
 
 @pytest.fixture

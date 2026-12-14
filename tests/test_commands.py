@@ -4,7 +4,12 @@
 import sys
 from pathlib import Path
 
-from super_bee.commands import CommandError, CommandResult, SubprocessRunner
+from super_bee.commands import (
+    CommandError,
+    CommandResult,
+    SubprocessRunner,
+    git_env,
+)
 
 
 def test_runner_captures_stdout():
@@ -55,3 +60,33 @@ def test_runner_uses_cwd_and_env(tmp_path):
 def test_command_result_output_prefers_stdout():
     assert CommandResult(("x",), 0, "out", "err").output == "out"
     assert CommandResult(("x",), 0, "", "err").output == "err"
+
+
+def test_git_env_drops_repository_redirections(repository_env_name):
+    env = git_env({repository_env_name: "inherited", "PATH": "/bin"})
+    assert env == {"PATH": "/bin"}
+
+
+def test_git_env_filters_names_case_insensitively():
+    assert git_env({"git_dir": "inherited"}) == {}
+
+
+def test_git_env_returns_a_copy_and_does_not_mutate_the_input():
+    base = {
+        "GIT_DIR": "/elsewhere/.git",
+        "PATH": "/bin",
+        "GIT_CONFIG_GLOBAL": "/tmp/gitconfig",
+    }
+    env = git_env(base)
+    assert env == {"PATH": "/bin", "GIT_CONFIG_GLOBAL": "/tmp/gitconfig"}
+    assert env is not base
+    assert base == {
+        "GIT_DIR": "/elsewhere/.git",
+        "PATH": "/bin",
+        "GIT_CONFIG_GLOBAL": "/tmp/gitconfig",
+    }
+
+
+def test_git_env_reads_the_process_environment(monkeypatch):
+    monkeypatch.setenv("GIT_DIR", "/elsewhere/.git")
+    assert "GIT_DIR" not in git_env()
