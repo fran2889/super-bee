@@ -213,7 +213,14 @@ from the base checkout and requires exactly one candidate:
 | `go.mod`                                         | `go test ./...`      |
 | `Makefile` with a `test:` target                 | `make test`          |
 
-Zero or several candidates is an error; set `verify_command`. The command is
+Zero or several language candidates is an error; set `verify_command`. A
+`Makefile` with a `test:` target declares the repository's gate, so it always
+wins over language detection. When detection selects that `make test` and the
+same Makefile also has an `install:` target, super-bee runs `make install`
+before the gate on each verification phase and then `make test`, so the gate
+sees the environment the repository's own install target builds. An explicit
+`verify_command` runs exactly as written and gets no setup step, so setting
+`verify_command: make test` skips the inferred `make install`. The command is
 split with `shlex` and run **without a shell**, so it must be one command, not a
 pipeline or `&&` chain.
 
