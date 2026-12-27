@@ -2099,6 +2099,7 @@ dependencies = [
     { name = "pydantic-settings", extra = ["yaml"] },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "wcmatch" },
 ]
 
 [package.optional-dependencies]
@@ -2160,6 +2161,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'lint'", specifier = "~=0.17.1" },
     { name = "taplo", marker = "(platform_machine == 'i686' and extra == 'lint') or (platform_machine == 'x86_64' and extra == 'lint') or (sys_platform != 'linux' and extra == 'lint')", specifier = "~=0.9.3" },
     { name = "twine", marker = "extra == 'build'", specifier = ">=6" },
+    { name = "wcmatch", specifier = ">=13.0" },
     { name = "yamllint", marker = "extra == 'lint'", specifier = "~=1.38" },
 ]
 provides-extras = ["lint", "type", "hooks", "test", "build", "audit"]
