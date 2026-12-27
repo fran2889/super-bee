@@ -111,12 +111,3 @@ body:
           description: Drag in a capture that shows the problem. Paste text output into Logs or Error Output instead.
       validations:
           required: false
-    - type: checkboxes
-      id: preflight
-      attributes:
-          label: Before submitting
-          options:
-              - label: I checked the troubleshooting section and this is not a known issue
-                required: true
-              - label: I am on the latest version
-                required: true
