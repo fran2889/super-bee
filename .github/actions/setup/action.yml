@@ -1,5 +1,5 @@
-name: Set up super-bee
-description: Install Python and super-bee from the locked uv environment
+name: Set up Python
+description: Install Python and the locked uv environment
 
 inputs:
     python-version:
@@ -24,7 +24,7 @@ runs:
               enable-cache: true
               cache-dependency-glob: uv.lock
               activate-environment: true
-        - name: Install super-bee from uv.lock
+        - name: Install dependencies
           shell: bash
           env:
               EXTRAS: ${{ inputs.extras }}

@@ -61,14 +61,14 @@ jobs:
               if: ${{ steps.release.outputs.release_created }}
               run: make build PYTHON=python
 
-            - name: Upload to release
+            - name: Upload to Release
               if: ${{ steps.release.outputs.release_created }}
               run: gh release upload "$TAG" dist/*
               env:
                   TAG: ${{ steps.release.outputs.tag_name }}
                   GH_TOKEN: ${{ steps.app-token.outputs.token }}
 
-            - name: Publish release
+            - name: Publish Release
               if: ${{ steps.release.outputs.release_created }}
               run: gh release edit "$TAG" --draft=false
               env:
