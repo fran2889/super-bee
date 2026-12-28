@@ -21,7 +21,7 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 5
         steps:
-            - name: Validate the tag format
+            - name: Validate release tag format
               env:
                   TAG: ${{ inputs.tag }}
               run: |
