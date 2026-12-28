@@ -5,12 +5,19 @@ labels: enhancement
 ---
 
 <!--
+Shared title and body rules: CONTRIBUTING.md, Issue and PR titles and bodies.
+
 Say what is missing or wrong today, and why it matters. Do not restate the title.
-Name the affected command, flag, log output, or config file in the Description.
+Scope: name the affected workflow area (issue selection, workflow phases,
+labels, configuration, logging, ...) or run target (single issue or
+repository). Delete the section when none apply.
+
 Delete Open Questions when there are none.
 -->
 
 ## Description
+
+## Scope: workflow area or run target
 
 ## Requirements
 
