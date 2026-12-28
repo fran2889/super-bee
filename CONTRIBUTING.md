@@ -54,16 +54,19 @@ tracked in [#16](https://github.com/fran2889/super-bee/issues/16).
 
 4. **Lint, format, and type check:**
 
-   The project uses Ruff for formatting and linting, and Pyright in strict mode
+   The project uses Ruff for formatting and linting, docformatter for docstring
+   formatting, interrogate for docstring coverage, and Pyright in strict mode
    for types. Run the read-only checks first:
 
    ```bash
    make format-check
    make lint
+   make docstring-check
    make type-check
    ```
 
-   The SPDX header check is part of `make lint`.
+   The SPDX header check is part of `make lint`. `make docstring-check` enforces
+   100% docstring coverage on the public surface.
 
    Apply fixes with:
 
@@ -118,9 +121,10 @@ make install
 **Git hooks.** `make hooks` installs the [`pre-commit`](https://pre-commit.com)
 hooks declared in `.pre-commit-config.yaml`:
 
-- `pre-commit` runs `ruff check --fix` and `ruff format` on staged Python files.
-- `pre-push` runs `make type-check test check-docs`, so the slower gates fail
-  before CI sees them.
+- `pre-commit` runs `ruff check --fix`, `docformatter`, and `ruff format` on
+  staged Python files.
+- `pre-push` runs `make type-check test check-docs docstring-check`, so the
+  slower gates fail before CI sees them.
 - `commit-msg` runs `gitlint` with the checked-in `.gitlint` configuration. See
   [Pull request process](#pull-request-process) for the commit rules.
 
