@@ -17,7 +17,7 @@ repos:
             language: unsupported
             types: [python]
             files: ^src/super_bee/
-            exclude: ^src/super_bee/prompts\.py$
+            exclude: ^src/super_bee/(prompts\.py|skills/)
             stages: [pre-commit]
           - id: ruff-format
             name: ruff format

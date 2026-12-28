@@ -18,7 +18,8 @@ TAPLO ?= $(UV_RUN) taplo
 SOURCES := src/super_bee tests scripts
 DOCSTRING_SOURCES := src/super_bee
 # Prompt templates contain triple-quoted return strings docformatter misreads as docstrings.
-DOCFORMATTER_EXCLUDE := prompts.py
+# The vendored skills tree is read-only and excluded from Python tooling.
+DOCFORMATTER_EXCLUDE := prompts.py skills
 
 .PHONY: help install hooks format format-check format-py format-py-check format-md format-md-check format-toml format-toml-check lint lint-fix lint-yaml docstring-check type-check check-docs check-repo audit clean build smoke test test-coverage check check-full
 
@@ -39,11 +40,11 @@ format-check: format-py-check format-md-check format-toml-check ## Check Python,
 
 # docformatter exits 3 after rewriting a file; 1 and 2 are real failures.
 format-py: ## Format Python docstrings and code
-	$(PYTHON) -m docformatter --in-place --exclude=$(DOCFORMATTER_EXCLUDE) $(DOCSTRING_SOURCES) || test $$? -eq 3
+	$(PYTHON) -m docformatter --in-place $(DOCSTRING_SOURCES) --exclude $(DOCFORMATTER_EXCLUDE) || test $$? -eq 3
 	$(PYTHON) -m ruff format $(SOURCES)
 
 format-py-check: ## Check Python docstring and code formatting
-	$(PYTHON) -m docformatter --check --exclude=$(DOCFORMATTER_EXCLUDE) $(DOCSTRING_SOURCES)
+	$(PYTHON) -m docformatter --check $(DOCSTRING_SOURCES) --exclude $(DOCFORMATTER_EXCLUDE)
 	$(PYTHON) -m ruff format --check $(SOURCES)
 
 format-md: ## Format and reflow Markdown with mdformat
@@ -72,7 +73,7 @@ lint-yaml: ## Lint YAML with yamllint
 # Repeat the floor so a config that is not discovered cannot fall back to
 # interrogate's 80 percent default.
 docstring-check: ## Check docstring coverage on the public surface
-	$(PYTHON) -m interrogate --fail-under 100 $(DOCSTRING_SOURCES)
+	$(PYTHON) -m interrogate --fail-under 100 --exclude src/super_bee/skills $(DOCSTRING_SOURCES)
 
 type-check: ## Type check with pyright (strict)
 	$(PYTHON) -m pyright --pythonpath "$(PYTHON_EXE)"

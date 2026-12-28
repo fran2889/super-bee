@@ -420,8 +420,7 @@ def load_repo(path: Path) -> RepoConfig:
 def load_repo_text(text: str, source: Path | str) -> RepoConfig:
     """Validate repository config text read from a git object rather than disk.
 
-    ``source`` is reported in errors; it is often ``<slug>@<branch>:.super-
-    bee.yml``.
+    ``source`` is reported in errors, often ``<slug>@<branch>:.super-bee.yml``.
     """
     return _model_from_text(text, Path(str(source)), RepoConfig)
 
