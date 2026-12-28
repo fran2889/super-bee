@@ -148,8 +148,8 @@ class _CallableStructuredTool(StructuredTool):
 
     ``make_run_command_tool`` must return ``Callable[[str], str]`` while still
     handing a regular tool to the agent framework. ``StructuredTool`` is not
-    itself callable in langchain-core 1.x, so this subclass restores the
-    direct-call contract on top of the normal ``invoke`` behaviour.
+    itself callable in langchain-core 1.x, so this subclass restores the direct-
+    call contract on top of the normal ``invoke`` behaviour.
     """
 
     def __call__(self, command: str) -> str:

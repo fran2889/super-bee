@@ -4,9 +4,9 @@
 """Assembly of the deterministic workflow graph.
 
 LangGraph owns the control flow: the graph decides between asking for input,
-looping through another implementation round, publishing, and failing. Nodes
-are thin adapters over :mod:`super_bee.nodes`, and every failure after the
-claim is routed to :func:`~super_bee.nodes.fail.fail_issue` for cleanup.
+looping through another implementation round, publishing, and failing. Nodes are
+thin adapters over :mod:`super_bee.nodes`, and every failure after the claim is
+routed to :func:`~super_bee.nodes.fail.fail_issue` for cleanup.
 """
 
 from __future__ import annotations

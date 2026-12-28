@@ -63,8 +63,8 @@ class WorktreeRef:
 def slugify(title: str) -> str:
     """Turn an issue title into a short branch-name slug.
 
-    Lowercases, collapses runs of non-alphanumeric characters into ``-``,
-    trims, caps the result at 40 characters, and falls back to ``"issue"``.
+    Lowercases, collapses runs of non-alphanumeric characters into ``-``, trims,
+    caps the result at 40 characters, and falls back to ``"issue"``.
     """
     slug = _NON_ALPHANUMERIC.sub("-", title.lower()).strip("-")
     slug = slug[:_SLUG_MAX_LENGTH].strip("-")
@@ -82,8 +82,8 @@ def prepare_checkout(
 
     A caller-supplied ``repo_path`` is used as-is and must be a clean git
     repository. Otherwise a cached clone lives at
-    ``<cache_root>/<owner>__<name>/repo``; a missing clone is created with
-    ``gh repo clone`` and an existing one is fetched.
+    ``<cache_root>/<owner>__<name>/repo``; a missing clone is created with ``gh
+    repo clone`` and an existing one is fetched.
     """
     if repo_path is not None:
         repo_dir = Path(repo_path).expanduser()
@@ -131,8 +131,8 @@ def prepare_checkout(
 class Git:
     """Git operations for one base checkout and its current worktree.
 
-    Repository-wide commands (fetch, worktree management, branch inspection)
-    run in the base checkout. Commands that touch the working tree -- staging,
+    Repository-wide commands (fetch, worktree management, branch inspection) run
+    in the base checkout. Commands that touch the working tree -- staging,
     committing, diffing, resetting, and pushing -- run in the worktree created
     by the most recent :meth:`add_worktree` call, or in the base checkout when
     there is none. The graph therefore keeps one ``Git`` per issue and creates
@@ -140,6 +140,7 @@ class Git:
     """
 
     def __init__(self, repo_dir: Path, runner: CommandRunner) -> None:
+        """Bind git operations to ``repo_dir`` through ``runner``."""
         self.repo_dir = Path(repo_dir)
         self.runner = runner
         self._worktree: Worktree | None = None
@@ -431,9 +432,9 @@ def _remote_slug(url: str) -> str | None:
 def _parse_worktrees(output: str) -> list[WorktreeRef]:
     """Parse ``git worktree list --porcelain`` output into records.
 
-    Each record starts with a ``worktree <path>`` line and may carry a
-    ``branch refs/heads/<name>`` line. Records are separated by blank lines,
-    but the parser also tolerates a missing trailing blank line.
+    Each record starts with a ``worktree <path>`` line and may carry a ``branch
+    refs/heads/<name>`` line. Records are separated by blank lines, but the
+    parser also tolerates a missing trailing blank line.
     """
     refs: list[WorktreeRef] = []
     path: Path | None = None

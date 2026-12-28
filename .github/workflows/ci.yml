@@ -38,7 +38,7 @@ jobs:
             - uses: $/.github/actions/setup
               with:
                   extras: lint
-            - run: make format-check lint check-docs PYTHON=python TAPLO=taplo
+            - run: make format-check lint check-docs docstring-check PYTHON=python TAPLO=taplo
 
     doc-links:
         runs-on: ubuntu-latest

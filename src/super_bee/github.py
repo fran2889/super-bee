@@ -4,10 +4,10 @@
 """A thin wrapper over the authenticated GitHub API and issue-comment helpers.
 
 GitHub is reached through :mod:`ghapi` using the token the already-authenticated
-``gh`` CLI provides. super-bee reads that token with ``gh auth token`` into memory
-and never writes it to disk, config, logs, or a child-process environment.
-Methods translate to endpoint calls and parse their responses into immutable
-records.
+``gh`` CLI provides. super-bee reads that token with ``gh auth token`` into
+memory and never writes it to disk, config, logs, or a child-process
+environment. Methods translate to endpoint calls and parse their responses into
+immutable records.
 """
 
 from __future__ import annotations
@@ -125,6 +125,7 @@ class GitHub:
     """Issue, label, comment, and pull-request operations for one repository."""
 
     def __init__(self, repo: str, client: Any | None = None) -> None:
+        """Bind the GitHub API client to ``owner/name`` repository ``repo``."""
         self.repo = repo
         self._client = client
         self._login: str | None = None

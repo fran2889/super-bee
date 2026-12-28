@@ -3,18 +3,17 @@
 
 """Resolution of the repository verification command.
 
-The command is either configured explicitly (repo-scope ``verify_command``)
-or auto-detected from the base checkout. Detection never guesses between
-unrelated suites: zero or multiple language candidates is an error the user
-fixes by setting ``verify_command``. A Makefile ``test`` target is the
-repository's declared gate and always wins over language detection. When
-detection selects ``make test``, a Makefile ``install`` target is resolved as
-the setup step and run before the gate on each verification phase, so the gate
-sees the environment the repository's own install target builds. An explicit
-``verify_command`` runs exactly as written and gets no setup step. Repository
-stack families are detected separately from markers and the verify command, so
-a configured verify command still narrows the command allowlist to the stacks
-the repository uses.
+The command is either configured explicitly (repo-scope ``verify_command``) or
+auto-detected from the base checkout. Detection never guesses between unrelated
+suites: zero or multiple language candidates is an error the user fixes by
+setting ``verify_command``. A Makefile ``test`` target is the repository's
+declared gate and always wins over language detection. When detection selects
+``make test``, a Makefile ``install`` target is resolved as the setup step and
+run before the gate on each verification phase, so the gate sees the environment
+the repository's own install target builds. An explicit ``verify_command`` runs
+exactly as written and gets no setup step. Repository stack families are
+detected separately from markers and the verify command, so a configured verify
+command still narrows the command allowlist to the stacks the repository uses.
 """
 
 from __future__ import annotations
@@ -103,11 +102,12 @@ class VerifyCommand:
 class VerifyError(ValueError):
     """Raised when no single verification command can be resolved.
 
-    ``candidates`` lists the commands detection found, so callers can report
-    why resolution failed.
+    ``candidates`` lists the commands detection found, so callers can report why
+    resolution failed.
     """
 
     def __init__(self, message: str, candidates: tuple[str, ...] = ()):
+        """Record the ambiguous verification command candidates."""
         self.candidates = candidates
         super().__init__(message)
 
@@ -169,10 +169,10 @@ def detect_families(
 ) -> frozenset[Family]:
     """Return the stack families present in ``repo_root``.
 
-    Markers describe the repository, and the first token of ``verify_argv``
-    adds the family the verification command runs even without markers.
-    Multiple matches union, so a polyglot repository reports every family it
-    has a marker or command hint for.
+    Markers describe the repository, and the first token of ``verify_argv`` adds
+    the family the verification command runs even without markers. Multiple
+    matches union, so a polyglot repository reports every family it has a marker
+    or command hint for.
     """
     root = Path(repo_root)
     families: set[Family] = set()
@@ -258,8 +258,7 @@ def _detect_pytest(repo_root: Path) -> str | None:
     """Return the single pytest candidate, preferring a uv project.
 
     All pytest signals describe the same test suite, so they count as one
-    candidate rather than making a repository with a ``conftest.py``
-    ambiguous.
+    candidate rather than making a repository with a ``conftest.py`` ambiguous.
     """
     if (repo_root / "uv.lock").is_file():
         pyproject = _read_text(repo_root / "pyproject.toml")

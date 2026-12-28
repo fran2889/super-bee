@@ -4,12 +4,12 @@
 """Resolve and verify the vendored superpowers skill tree.
 
 The skills are vendored from upstream at a pinned commit and shipped inside the
-package. A ``MANIFEST.json`` records the upstream URL, the pinned ref, the
-top-level skill directories, and a SHA-256 digest for every other file. Loading
-that manifest returns those recorded fields; verifying it walks the tree and
-rejects anything that has drifted from the recorded state, so a broken or
-tampered vendored tree fails loudly at startup instead of surfacing a subtle
-agent misbehavior later.
+package. A ``MANIFEST.json`` records the upstream URL, the pinned ref, the top-
+level skill directories, and a SHA-256 digest for every other file. Loading that
+manifest returns those recorded fields; verifying it walks the tree and rejects
+anything that has drifted from the recorded state, so a broken or tampered
+vendored tree fails loudly at startup instead of surfacing a subtle agent
+misbehavior later.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ class SkillIntegrityError(SuperBeeError):
 
 @dataclass(frozen=True)
 class SkillManifest:
+    """The upstream source and file digests recorded for the vendored skills."""
+
     upstream: str
     ref: str
     skills: tuple[str, ...]

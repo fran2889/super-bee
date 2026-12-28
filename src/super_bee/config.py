@@ -3,10 +3,10 @@
 
 """Configuration models and global/repo/environment resolution.
 
-Two optional YAML files supply configuration: a global file with agent
-profiles and portable defaults, and a repo file with overrides plus
-repo-specific settings. Values are resolved with the precedence
-``CLI flag -> environment -> repo -> global -> built-in default``.
+Two optional YAML files supply configuration: a global file with agent profiles
+and portable defaults, and a repo file with overrides plus repo-specific
+settings. Values are resolved with the precedence ``CLI flag -> environment ->
+repo -> global -> built-in default``.
 
 Environment values come from :mod:`pydantic_settings`; the YAML files keep
 separate schemas because the repo file is normally read from a git object and
@@ -420,7 +420,8 @@ def load_repo(path: Path) -> RepoConfig:
 def load_repo_text(text: str, source: Path | str) -> RepoConfig:
     """Validate repository config text read from a git object rather than disk.
 
-    ``source`` is reported in errors; it is often ``<slug>@<branch>:.super-bee.yml``.
+    ``source`` is reported in errors; it is often ``<slug>@<branch>:.super-
+    bee.yml``.
     """
     return _model_from_text(text, Path(str(source)), RepoConfig)
 
@@ -472,9 +473,9 @@ def resolve_config(
 ) -> ResolvedConfig:
     """Merge global, repo, environment, and CLI configuration.
 
-    Raises :class:`ConfigError` when no agent profile or model can be
-    selected, when the selected profile is unknown, or when an environment
-    override is malformed.
+    Raises :class:`ConfigError` when no agent profile or model can be selected,
+    when the selected profile is unknown, or when an environment override is
+    malformed.
     """
     env_config = _env_settings(env)
     catalog = _merged_agents(global_config, repo_config)

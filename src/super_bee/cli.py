@@ -4,9 +4,9 @@
 """The super-bee command line and its per-invocation orchestration.
 
 The CLI is deliberately thin: it parses one target, resolves configuration and
-the verification command, takes the repository lock, and hands each issue to
-its own graph run. Concurrency lives in :mod:`super_bee.batch`; cleanup and
-stale-claim recovery live in :mod:`super_bee.recovery`.
+the verification command, takes the repository lock, and hands each issue to its
+own graph run. Concurrency lives in :mod:`super_bee.batch`; cleanup and stale-
+claim recovery live in :mod:`super_bee.recovery`.
 """
 
 from __future__ import annotations
@@ -388,8 +388,8 @@ def _detection_root(checkout: Git, base_sha: str) -> Generator[Path]:
     """Materialize the base commit's verify-detection inputs in a temp directory.
 
     Detection must read the branch that will actually be checked out, not a
-    stale working tree. Only the small set of files detection inspects is
-    copied out of the git object store.
+    stale working tree. Only the small set of files detection inspects is copied
+    out of the git object store.
     """
     with tempfile.TemporaryDirectory(prefix="super-bee-detect-") as directory:
         root = Path(directory)

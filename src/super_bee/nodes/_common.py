@@ -51,6 +51,7 @@ def issue_from_state(state: GraphState) -> Issue:
 
 
 def comment_from_state(data: dict[str, Any]) -> Comment:
+    """Rebuild a :class:`Comment` from its checkpointed dictionary form."""
     return Comment(
         author=data["author"],
         body=data["body"],

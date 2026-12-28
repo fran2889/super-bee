@@ -43,13 +43,14 @@ class ClaimStore:
     """JSON claim sidecars under ``<root>/<owner>__<repo>/<issue>.json``."""
 
     def __init__(self, root: Path) -> None:
+        """Create a store rooted at ``root`` for per-repository claim files."""
         self.root = Path(root)
 
     def write(self, repo: str, record: ClaimRecord) -> Path:
         """Atomically write ``record`` for ``repo`` and return its path.
 
-        The write goes through a temporary file in the same directory so a
-        hard kill leaves either the previous sidecar or the new one, never a
+        The write goes through a temporary file in the same directory so a hard
+        kill leaves either the previous sidecar or the new one, never a
         truncated JSON document.
         """
         directory = self._directory(repo)
