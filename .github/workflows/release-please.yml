@@ -57,9 +57,9 @@ jobs:
               with:
                   extras: build
 
-            - name: Build and check artifacts
+            - name: Build and smoke-test the wheel
               if: ${{ steps.release.outputs.release_created }}
-              run: make build PYTHON=python
+              run: make smoke PYTHON=python
 
             - name: Upload to Release
               if: ${{ steps.release.outputs.release_created }}

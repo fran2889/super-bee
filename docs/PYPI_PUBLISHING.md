@@ -55,8 +55,8 @@ trusted publisher scoped to this workflow and the `pypi` environment.
 1. Merge the release-please pull request, for example
    `chore(main): release 0.2.0`. release-please creates the `v0.2.0` tag and a
    draft GitHub release, then the `Release Please` workflow builds the wheel and
-   sdist, checks them with `twine`, attaches them to the draft, and publishes
-   the release.
+   sdist, checks them with `twine`, smoke-tests the wheel in a fresh
+   environment, attaches them to the draft, and publishes the release.
 2. Wait for the `Release Please` workflow to finish successfully.
 3. Navigate to **Actions** > **Publish to PyPI** in the GitHub repository.
 4. Click **Run workflow**.
