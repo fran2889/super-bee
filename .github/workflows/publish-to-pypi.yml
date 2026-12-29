@@ -16,7 +16,8 @@ concurrency:
     cancel-in-progress: false
 
 jobs:
-    # Validate outside the environment so a bad tag never deploys to PyPI.
+    # One gate for every publish target: a bad tag must stop the run before
+    # any job can reach publish credentials.
     verify-release:
         runs-on: ubuntu-latest
         timeout-minutes: 5

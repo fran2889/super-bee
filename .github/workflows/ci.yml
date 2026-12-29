@@ -37,6 +37,18 @@ jobs:
                   extras: lint
             - run: make format-check lint check-docs PYTHON=python TAPLO=taplo
 
+    type-check:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: $/.github/actions/setup
+              with:
+                  extras: type
+            - run: make type-check PYTHON=python
+
     doc-links:
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -52,7 +64,7 @@ jobs:
                       '*.md' docs .github
                   fail: true
 
-    type-check:
+    audit:
         runs-on: ubuntu-latest
         timeout-minutes: 10
         steps:
@@ -61,8 +73,22 @@ jobs:
                   persist-credentials: false
             - uses: $/.github/actions/setup
               with:
-                  extras: type
-            - run: make type-check PYTHON=python
+                  extras: audit
+            - name: Audit dependencies
+              run: make audit PYTHON=python
+
+    build:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: $/.github/actions/setup
+              with:
+                  extras: build
+            - name: Build and smoke-test the wheel
+              run: make smoke PYTHON=python
 
     test:
         runs-on: ubuntu-latest
@@ -93,42 +119,16 @@ jobs:
                       htmlcov/
                   retention-days: 7
 
-    build:
-        runs-on: ubuntu-latest
-        timeout-minutes: 10
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - uses: $/.github/actions/setup
-              with:
-                  extras: build
-            - name: Build and smoke-test the wheel
-              run: make smoke PYTHON=python
-
-    audit:
-        runs-on: ubuntu-latest
-        timeout-minutes: 10
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - uses: $/.github/actions/setup
-              with:
-                  extras: audit
-            - name: Audit dependencies
-              run: make audit PYTHON=python
-
     merge-gate:
         runs-on: ubuntu-latest
         if: always()
         needs:
             - lint
-            - doc-links
             - type-check
-            - test
-            - build
+            - doc-links
             - audit
+            - build
+            - test
         steps:
             - name: Check for failures
               if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
