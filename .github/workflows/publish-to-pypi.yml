@@ -4,7 +4,7 @@ on:
     workflow_dispatch:
         inputs:
             tag:
-                description: Release tag to publish, for example v0.2.0
+                description: Release tag to publish, for example v1.0.0
                 required: true
                 type: string
 
@@ -16,7 +16,6 @@ concurrency:
     cancel-in-progress: false
 
 jobs:
-    # Validate outside the environment so a bad tag never deploys to PyPI.
     verify-release:
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -25,8 +24,9 @@ jobs:
               env:
                   TAG: ${{ inputs.tag }}
               run: |
-                  if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                      echo "error: tag must look like v1.2.3, got '$TAG'" >&2
+                  if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                      echo "Invalid tag: '$TAG'." >&2
+                      echo "Expected vMAJOR.MINOR.PATCH, for example v1.0.0." >&2
                       exit 1
                   fi
 
@@ -34,8 +34,6 @@ jobs:
         needs: verify-release
         runs-on: ubuntu-latest
         timeout-minutes: 10
-        # Job-level permissions override the workflow-level block, so contents:
-        # read is repeated here. Trusted publishing also needs id-token: write.
         permissions:
             contents: read
             id-token: write
@@ -50,8 +48,6 @@ jobs:
                   TAG: ${{ inputs.tag }}
               run: |
                   mkdir -p dist
-                  # A draft release is invisible to a contents: read token, so a
-                  # draft or missing release fails here. Publish the release first.
                   gh release download "$TAG" --dir dist --pattern '*.whl' --pattern '*.tar.gz'
                   ls -l dist
 

@@ -11,12 +11,9 @@ inputs:
         required: false
         default: ''
 
-# A local action is read from the workspace; the checkout stays in the calling job.
 runs:
     using: composite
     steps:
-        # Activate the venv so later steps, including the calling job's, use
-        # python, make, and console scripts without a `uv run` prefix.
         - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
           with:
               version: '0.9.26'
