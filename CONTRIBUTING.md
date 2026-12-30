@@ -143,9 +143,10 @@ per-file hooks call their console scripts through uv directly.
 
 ## Code conventions
 
-Most code conventions are enforced by Ruff and Pyright. Run `make lint`,
-`make format-check`, and `make type-check`, and read `pyproject.toml` for the
-full rule set; it covers the SPDX header, import order, and the line length.
+Most code conventions are enforced by Ruff, Pyright, docformatter, and
+interrogate. Run `make lint`, `make format-check`, `make docstring-check`, and
+`make type-check`, and read `pyproject.toml` for the full rule set; it covers
+the SPDX header, import order, docstrings, and the line length.
 
 The conventions the tools cannot check are reviewed by hand:
 

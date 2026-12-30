@@ -3,7 +3,7 @@
 
 """Exception types shared across super-bee."""
 
-from __future__ import annotations
+__all__ = ["InputError", "RunFailure", "SuperBeeError"]
 
 
 class SuperBeeError(Exception):
