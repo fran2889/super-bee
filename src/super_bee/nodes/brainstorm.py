@@ -15,9 +15,9 @@ from super_bee.state import GraphState
 def brainstorm_issue(services: Services, state: GraphState) -> dict[str, Any]:
     """Run the brainstorm agent and record its structured result.
 
-    A question marked as having a clear best candidate is not a reason to stop;
-    it is a decision the agent already made. Convert it into a ``Decision`` so
-    the PR decision log covers it and downstream prompts see the settled choice.
+    A question marked as having a clear best candidate is not a reason to stop; it is a
+    decision the agent already made. Convert it into a ``Decision`` so the PR decision
+    log covers it and downstream prompts see the settled choice.
     """
     result = services.agents.brainstorm(agent_context(services, state))
     decisions = list(result.decisions)

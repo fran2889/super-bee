@@ -29,10 +29,10 @@ DECISION_OPEN_LIMIT = 4
 def publish_issue(services: Services, state: GraphState) -> dict[str, Any]:
     """Push the branch, let the agent open the PR, then post the evidence.
 
-    An existing PR is reused. A remote branch without an open pull request is
-    refused rather than overwritten, and so is a tree that changed after the
-    verified head. The claim record keeps the PR URL as soon as creation
-    succeeds, so a re-run finds it without a deterministic branch name.
+    An existing PR is reused. A remote branch without an open pull request is refused
+    rather than overwritten, and so is a tree that changed after the verified head. The
+    claim record keeps the PR URL as soon as creation succeeds, so a re-run finds it
+    without a deterministic branch name.
     """
     number = state["issue"]["number"]
     branch = state["branch"]

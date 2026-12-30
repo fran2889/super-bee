@@ -24,16 +24,15 @@ _OUTPUT_TAIL_CHARS = 8_000
 def verify_issue(services: Services, state: GraphState) -> dict[str, Any]:
     """Run ``services.verify.argv`` directly; the agent never decides the gate.
 
-    When the gate is the repository's ``make test`` target and its Makefile also
-    has an ``install`` target, that setup command runs first. A setup failure
-    becomes the captured evidence and flows through the same fix loop as a
-    failing gate. Verification has its own failure budget, separate from review
-    findings. ``max_review_rounds=N`` allows N implementation attempts to fix a
-    failing verify command; the N+1st failure is exhausted. The graph commits no
-    work from this node unless the command changes the tracked tree or moves
-    HEAD; in that case the changes are preserved in a graph-owned commit and the
-    command is re-run once, so the recorded ``verified_head`` describes the tree
-    the suite actually passed on.
+    When the gate is the repository's ``make test`` target and its Makefile also has an
+    ``install`` target, that setup command runs first. A setup failure becomes the
+    captured evidence and flows through the same fix loop as a failing gate.
+    Verification has its own failure budget, separate from review findings.
+    ``max_review_rounds=N`` allows N implementation attempts to fix a failing verify
+    command; the N+1st failure is exhausted. The graph commits no work from this node
+    unless the command changes the tracked tree or moves HEAD; in that case the changes
+    are preserved in a graph-owned commit and the command is re-run once, so the
+    recorded ``verified_head`` describes the tree the suite actually passed on.
     """
     number = state["issue"]["number"]
     expected_head = services.git.head()

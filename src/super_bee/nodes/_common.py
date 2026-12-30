@@ -34,9 +34,9 @@ BLOCKING_SEVERITIES = frozenset({"critical", "major"})
 def issue_from_state(state: GraphState) -> Issue:
     """Rebuild the issue record carried in ``state``.
 
-    The checkpointed payload keeps every comment, including the agent's own
-    marker questions; the prompt builder filters those out. Human answers are
-    also tracked separately in ``human_answers``.
+    The checkpointed payload keeps every comment, including the agent's own marker
+    questions; the prompt builder filters those out. Human answers are also tracked
+    separately in ``human_answers``.
     """
     data = state["issue"]
     return Issue(
