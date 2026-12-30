@@ -264,6 +264,7 @@ def sync_skills(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Sync the vendored skills tree to the requested upstream commit."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", required=True, help="upstream commit to pin")
     parser.add_argument(

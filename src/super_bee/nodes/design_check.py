@@ -17,10 +17,9 @@ from super_bee.state import GraphState
 def check_design(services: Services, state: GraphState) -> dict[str, Any]:
     """Run the builder check and commit only the design it amended.
 
-    Answers the document already contains and calls a sensible builder can
-    settle are appended to the design. A question a human must decide leaves
-    the document untouched and is carried in ``open_questions`` so the existing
-    request-input path can post it.
+    Answers the document already contains and calls a sensible builder can settle are
+    appended to the design. A question a human must decide leaves the document untouched
+    and is carried in ``open_questions`` so the existing request-input path can post it.
     """
     path = Path(state["design_path"])
     design = path.read_text(encoding="utf-8")

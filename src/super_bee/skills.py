@@ -3,13 +3,12 @@
 
 """Resolve and verify the vendored superpowers skill tree.
 
-The skills are vendored from upstream at a pinned commit and shipped inside the
-package. A ``MANIFEST.json`` records the upstream URL, the pinned ref, the
-top-level skill directories, and a SHA-256 digest for every other file. Loading
-that manifest returns those recorded fields; verifying it walks the tree and
-rejects anything that has drifted from the recorded state, so a broken or
-tampered vendored tree fails loudly at startup instead of surfacing a subtle
-agent misbehavior later.
+The skills are vendored from upstream at a pinned commit and shipped inside the package.
+A ``MANIFEST.json`` records the upstream URL, the pinned ref, the top- level skill
+directories, and a SHA-256 digest for every other file. Loading that manifest returns
+those recorded fields; verifying it walks the tree and rejects anything that has drifted
+from the recorded state, so a broken or tampered vendored tree fails loudly at startup
+instead of surfacing a subtle agent misbehavior later.
 """
 
 from __future__ import annotations
@@ -35,6 +34,8 @@ class SkillIntegrityError(SuperBeeError):
 
 @dataclass(frozen=True)
 class SkillManifest:
+    """The upstream source and file digests recorded for the vendored skills."""
+
     upstream: str
     ref: str
     skills: tuple[str, ...]
@@ -51,9 +52,9 @@ def skills_dir() -> Path:
 def load_manifest(root: Path | None = None) -> SkillManifest:
     """Read and validate ``<root>/MANIFEST.json``.
 
-    ``root`` defaults to :func:`skills_dir`. Raises :class:`SkillIntegrityError`
-    when the file cannot be read or parsed, or when a recorded field is missing
-    or the wrong shape.
+    ``root`` defaults to :func:`skills_dir`. Raises :class:`SkillIntegrityError` when
+    the file cannot be read or parsed, or when a recorded field is missing or the wrong
+    shape.
     """
     root = skills_dir() if root is None else Path(root)
     path = root / "MANIFEST.json"
@@ -96,11 +97,11 @@ def _manifest_from_data(name: str, data: Any) -> SkillManifest:
 def verify_manifest(root: Path | None = None) -> None:
     """Verify that ``root`` matches its manifest exactly.
 
-    ``root`` defaults to :func:`skills_dir`. Raises :class:`SkillIntegrityError`
-    on the first discrepancy found, in the order: a symlink anywhere in the
-    tree, a ``SOURCE.md`` that does not record the manifest ref, a file set that
-    differs from the manifest, a file whose digest differs, or top-level
-    directories that differ from the recorded skills.
+    ``root`` defaults to :func:`skills_dir`. Raises :class:`SkillIntegrityError` on the
+    first discrepancy found, in the order: a symlink anywhere in the tree, a
+    ``SOURCE.md`` that does not record the manifest ref, a file set that differs from
+    the manifest, a file whose digest differs, or top-level directories that differ from
+    the recorded skills.
     """
     root = skills_dir() if root is None else Path(root)
 

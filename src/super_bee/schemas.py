@@ -4,10 +4,9 @@
 """Structured results returned by the naming, brainstorming, and review agents.
 
 The naming and review phases run as model calls with structured output, and
-brainstorming returns a structured result. The builder check and the SDD
-controller also return structured results. These models are the contract: graph
-routing reads ``has_clear_best_candidate``, ``severity``, and ``status`` rather
-than parsing prose.
+brainstorming returns a structured result. The builder check and the SDD controller also
+return structured results. These models are the contract: graph routing reads
+``has_clear_best_candidate``, ``severity``, and ``status`` rather than parsing prose.
 """
 
 from __future__ import annotations

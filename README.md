@@ -552,11 +552,11 @@ make check                          # fast checks
 make check-full                     # full local CI gate
 ```
 
-`make hooks` installs three pre-commit hooks: `pre-commit` runs ruff on staged
-Python files, `commit-msg` runs gitlint, and `pre-push` runs
-`make type-check test check-docs`. pre-commit refuses to install while
-`core.hooksPath` is set; clear an old value first with
-`git config --local --unset-all core.hooksPath`.
+`make hooks` installs three pre-commit hooks: `pre-commit` runs ruff,
+docformatter, and ruff formatting on staged Python files, `commit-msg` runs
+gitlint, and `pre-push` runs `make type-check test check-docs docstring-check`.
+pre-commit refuses to install while `core.hooksPath` is set; clear an old value
+first with `git config --local --unset-all core.hooksPath`.
 
 Every Python-backed target runs in the checkout's uv environment, so plain
 `make` needs no activation. The suite runs under pytest-xdist by default; use
@@ -570,9 +570,9 @@ them.
 
 release-please turns Conventional Commit pull request titles into a draft
 release and version bump. The release workflow builds the sdist and wheel,
-smoke-tests the wheel, and attaches both to the release. Publishing to PyPI is a
-manual workflow run against a published tag, using trusted publishing through
-the protected `pypi` environment; see
+checks them with Twine, smoke-tests the wheel, and attaches both to the release.
+Publishing to PyPI is a manual workflow run against a published tag, using
+trusted publishing through the protected `pypi` environment; see
 [docs/PYPI_PUBLISHING.md](docs/PYPI_PUBLISHING.md) for the runbook.
 
 ## Licence

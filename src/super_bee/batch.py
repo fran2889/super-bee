@@ -3,9 +3,9 @@
 
 """Bounded, failure-isolating execution of one issue per worker.
 
-The graph is single-issue and sequential. This module only decides how many
-issues run at once, keeps their results in input order, and stops handing out
-new work when an interrupt asks it to.
+The graph is single-issue and sequential. This module only decides how many issues run
+at once, keeps their results in input order, and stops handing out new work when an
+interrupt asks it to.
 """
 
 from __future__ import annotations
@@ -37,10 +37,9 @@ def run_batch(
 ) -> list[IssueResult]:
     """Process ``issues`` with at most ``workers`` concurrent calls.
 
-    Results are returned in input order. A worker raising an exception is
-    recorded as a ``failed`` result so the rest of the queue continues. When
-    ``stop`` is set, no further issues are submitted; workers already running
-    are allowed to finish.
+    Results are returned in input order. A worker raising an exception is recorded as a
+    ``failed`` result so the rest of the queue continues. When ``stop`` is set, no
+    further issues are submitted; workers already running are allowed to finish.
     """
     if workers < 1:
         raise ValueError("workers must be at least 1")

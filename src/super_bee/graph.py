@@ -3,10 +3,10 @@
 
 """Assembly of the deterministic workflow graph.
 
-LangGraph owns the control flow: the graph decides between asking for input,
-looping through another implementation round, publishing, and failing. Nodes
-are thin adapters over :mod:`super_bee.nodes`, and every failure after the
-claim is routed to :func:`~super_bee.nodes.fail.fail_issue` for cleanup.
+LangGraph owns the control flow: the graph decides between asking for input, looping
+through another implementation round, publishing, and failing. Nodes are thin adapters
+over :mod:`super_bee.nodes`, and every failure after the claim is routed to
+:func:`~super_bee.nodes.fail.fail_issue` for cleanup.
 """
 
 from __future__ import annotations
@@ -73,10 +73,10 @@ logger = logging.getLogger("super_bee")
 def _logged(name: str, node: Callable[[GraphState], dict[str, Any]]) -> Any:
     """Log a node's start and result on the default ``super_bee`` logger.
 
-    LangGraph types ``add_node`` as a union of callable protocols, and pyright
-    cannot match a plain function against them (it reads the ``state`` parameter
-    as keyword-only). The wrapper stays typed at this boundary and is handed to
-    ``add_node`` as ``Any``; the node functions themselves remain fully checked.
+    LangGraph types ``add_node`` as a union of callable protocols, and pyright cannot
+    match a plain function against them (it reads the ``state`` parameter as keyword-
+    only). The wrapper stays typed at this boundary and is handed to ``add_node`` as
+    ``Any``; the node functions themselves remain fully checked.
     """
 
     def logged(state: GraphState) -> dict[str, Any]:

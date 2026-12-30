@@ -3,10 +3,10 @@
 
 """The super-bee command line and its per-invocation orchestration.
 
-The CLI is deliberately thin: it parses one target, resolves configuration and
-the verification command, takes the repository lock, and hands each issue to
-its own graph run. Concurrency lives in :mod:`super_bee.batch`; cleanup and
-stale-claim recovery live in :mod:`super_bee.recovery`.
+The CLI is deliberately thin: it parses one target, resolves configuration and the
+verification command, takes the repository lock, and hands each issue to its own graph
+run. Concurrency lives in :mod:`super_bee.batch`; cleanup and recovery of stale claims
+live in :mod:`super_bee.recovery`.
 """
 
 from __future__ import annotations
@@ -193,9 +193,9 @@ def build_services(
 ) -> Services:
     """Build one issue's collaborators over a shared base checkout.
 
-    Each call creates a fresh :class:`~super_bee.gitops.Git`, so worktrees are
-    never shared between concurrent issue runs. ``repo_dir`` is the base
-    checkout the CLI prepared once; when omitted it is prepared here.
+    Each call creates a fresh :class:`~super_bee.gitops.Git`, so worktrees are never
+    shared between concurrent issue runs. ``repo_dir`` is the base checkout the CLI
+    prepared once; when omitted it is prepared here.
     """
     repo = target.repo if isinstance(target, IssueSpec) else target
     command_runner = runner or SubprocessRunner()
@@ -387,9 +387,9 @@ def _resolve(args: argparse.Namespace, target: Target) -> _Resolution:
 def _detection_root(checkout: Git, base_sha: str) -> Generator[Path]:
     """Materialize the base commit's verify-detection inputs in a temp directory.
 
-    Detection must read the branch that will actually be checked out, not a
-    stale working tree. Only the small set of files detection inspects is
-    copied out of the git object store.
+    Detection must read the branch that will actually be checked out, not a stale
+    working tree. Only the small set of files detection inspects is copied out of the
+    git object store.
     """
     with tempfile.TemporaryDirectory(prefix="super-bee-detect-") as directory:
         root = Path(directory)
@@ -413,8 +413,8 @@ def _base_checkout(
 ) -> Git:
     """Prepare the base checkout, relaxing cleanliness for a read-only dry run.
 
-    A mutating run refuses a dirty ``repo_path``; ``--dry-run`` only reads the
-    config and detection inputs, so it accepts an in-progress checkout.
+    A mutating run refuses a dirty ``repo_path``; ``--dry-run`` only reads the config
+    and detection inputs, so it accepts an in-progress checkout.
     """
     repo_path = repo_config.repo_path if repo_config is not None else None
     if allow_dirty and repo_path is not None:
@@ -602,9 +602,9 @@ def _thread_id(issue: IssueSpec) -> str:
 def _reset_checkpoint_thread(checkpointer: Any, thread_id: str) -> None:
     """Delete an earlier run's checkpoints for ``thread_id`` when supported.
 
-    ``SqliteSaver`` (and the other LangGraph savers shipped with the installed
-    version) implement ``delete_thread``. A lightweight test double without it
-    simply starts from a clean thread.
+    ``SqliteSaver`` (and the other LangGraph savers shipped with the installed version)
+    implement ``delete_thread``. A lightweight test double without it simply starts from
+    a clean thread.
     """
     delete = getattr(checkpointer, "delete_thread", None)
     if delete is not None:

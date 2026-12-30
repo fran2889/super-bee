@@ -3,12 +3,12 @@
 
 """Repository locks and stale-claim reconciliation.
 
-Only one super-bee process may work on a repository at a time. The lock makes
-that a fact: once it is held, any issue still labeled ``agent:in-progress``
-belongs to a run that died, so the next invocation can clean it up before
-listing work. Cleanup follows the same rules as a graceful interrupt: remove
-the worktree, delete the local branch only when no open pull request exists,
-and finish the label transition. Remote branches are never touched.
+Only one super-bee process may work on a repository at a time. The lock makes that a
+fact: once it is held, any issue still labeled ``agent:in-progress`` belongs to a run
+that died, so the next invocation can clean it up before listing work. Cleanup follows
+the same rules as a graceful interrupt: remove the worktree, delete the local branch
+only when no open pull request exists, and finish the label transition. Remote branches
+are never touched.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ class LockHeld(SuperBeeError):
     """Raised when another local process holds the repository lock."""
 
     def __init__(self, repo: str, path: Path) -> None:
+        """Record which repository lock could not be acquired."""
         self.repo = repo
         self.path = path
         super().__init__(f"repository lock already held for {repo}: {path}")
@@ -100,8 +101,8 @@ def cleanup_issue(
 def sidecar_is_published(github: GitHub, claim: ClaimRecord | None) -> bool:
     """Return whether a sidecar already owns a pull request.
 
-    The recorded URL is authoritative; otherwise the branch is probed so a
-    crash between creation and recording still keeps the link.
+    The recorded URL is authoritative; otherwise the branch is probed so a crash between
+    creation and recording still keeps the link.
     """
     if claim is None:
         return False
@@ -121,9 +122,9 @@ def reconcile(
 ) -> list[int]:
     """Clean up every stale in-progress claim and return the issue numbers.
 
-    Must only be called while holding :func:`repo_lock`, which guarantees any
-    in-progress issue was left behind by a dead process. A missing or corrupt
-    sidecar is treated as an explicit claim, so it is never requeued.
+    Must only be called while holding :func:`repo_lock`, which guarantees any in-
+    progress issue was left behind by a dead process. A missing or corrupt sidecar is
+    treated as an explicit claim, so it is never requeued.
     """
     reconciled: list[int] = []
     for issue in github.list_in_progress(labels.in_progress):
@@ -168,9 +169,8 @@ def _worktree(
 ) -> Path | None:
     """Return the registered worktree that must be removed, if any.
 
-    The registered worktree of ``branch`` wins, wherever it lives; then the
-    sidecar path; then the issue's own worktree path. A path outside those is
-    never removed.
+    The registered worktree of ``branch`` wins, wherever it lives; then the sidecar
+    path; then the issue's own worktree path. A path outside those is never removed.
     """
     root = git.repo_dir.resolve()
     worktrees = [
