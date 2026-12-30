@@ -150,7 +150,7 @@ class AgentBackend(Protocol):
         branch: str,
         base: str,
     ) -> str:
-        """Commit, push, and summarize the verified implementation."""
+        """Open the pull request for the verified branch and return its message."""
         ...
 
 
@@ -391,7 +391,7 @@ class DeepAgentBackend:
         branch: str,
         base: str,
     ) -> str:
-        """Run the publish agent to commit, push, and report the change."""
+        """Run the publish agent to open the pull request and return its message."""
         prompt = prompts.publish_prompt(
             ctx.issue, ctx.instructions, branch=branch, base=base
         )

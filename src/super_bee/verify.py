@@ -107,7 +107,7 @@ class VerifyError(ValueError):
     """
 
     def __init__(self, message: str, candidates: tuple[str, ...] = ()):
-        """Record the ambiguous verification command candidates."""
+        """Record the candidate commands considered during resolution."""
         self.candidates = candidates
         super().__init__(message)
 

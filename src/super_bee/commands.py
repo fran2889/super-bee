@@ -89,7 +89,7 @@ class CommandRunner(Protocol):
         input: str | None = None,
         check: bool = True,
     ) -> CommandResult:
-        """Run ``argv`` and return its captured output."""
+        """Run ``argv`` and return its captured result."""
         ...
 
 
