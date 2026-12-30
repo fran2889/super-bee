@@ -11,6 +11,14 @@ repos:
             language: unsupported
             types: [python]
             stages: [pre-commit]
+          - id: docformatter
+            name: docformatter
+            entry: uv run --no-sync python -m docformatter --in-place
+            language: unsupported
+            types: [python]
+            files: ^src/super_bee/
+            exclude: ^src/super_bee/(prompts\.py|skills/)
+            stages: [pre-commit]
           - id: ruff-format
             name: ruff format
             entry: uv run --no-sync ruff format
@@ -24,7 +32,7 @@ repos:
             stages: [commit-msg]
           - id: local-gates
             name: local gates
-            entry: make type-check test check-docs
+            entry: make type-check test check-docs docstring-check
             language: unsupported
             stages: [pre-push]
             pass_filenames: false

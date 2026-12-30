@@ -3,14 +3,12 @@
 
 """The Deep Agent backend used by every agent phase.
 
-Each phase builds a fresh Deep Agent over the issue worktree. The vendored
-skills live outside that worktree, so a :class:`CompositeBackend` mounts them
-at ``/skills/``; they never appear in the target repository, the diff, or the
-pull request.
+Each phase builds a fresh Deep Agent over the issue worktree. The vendored skills live
+outside that worktree, so a :class:`CompositeBackend` mounts them at ``/skills/``; they
+never appear in the target repository, the diff, or the pull request.
 
-Review is deliberately not a Deep Agent: it is a fresh-context chat-model call
-with structured output and no tools, so it can judge the change without
-changing it.
+Review is deliberately not a Deep Agent: it is a fresh-context chat-model call with
+structured output and no tools, so it can judge the change without changing it.
 """
 
 from __future__ import annotations
@@ -80,9 +78,13 @@ class AgentBackend(Protocol):
 
     def name(
         self, ctx: AgentContext, previous: str = "", reason: str = ""
-    ) -> NameResult: ...
+    ) -> NameResult:
+        """Choose a short issue title, retrying after a rejected suggestion."""
+        ...
 
-    def brainstorm(self, ctx: AgentContext) -> BrainstormResult: ...
+    def brainstorm(self, ctx: AgentContext) -> BrainstormResult:
+        """Produce the initial brainstorm and clarifying questions."""
+        ...
 
     def design(
         self,
@@ -90,7 +92,9 @@ class AgentBackend(Protocol):
         brainstorm: BrainstormResult,
         path: Path,
         previous_error: str = "",
-    ) -> None: ...
+    ) -> None:
+        """Write the design document at ``path`` in the issue worktree."""
+        ...
 
     def plan(
         self,
@@ -99,11 +103,15 @@ class AgentBackend(Protocol):
         design: str,
         path: Path,
         previous_error: str = "",
-    ) -> None: ...
+    ) -> None:
+        """Write the implementation plan at ``path`` in the issue worktree."""
+        ...
 
     def builder_check(
         self, ctx: AgentContext, design: str, path: Path
-    ) -> BuilderCheckResult: ...
+    ) -> BuilderCheckResult:
+        """Review the design for implementability before planning."""
+        ...
 
     def implement(
         self,
@@ -116,7 +124,9 @@ class AgentBackend(Protocol):
         findings: Sequence[Finding] = (),
         prior_report: ImplementationReport | None = None,
         verification_failure: TestEvidence | None = None,
-    ) -> ImplementationReport: ...
+    ) -> ImplementationReport:
+        """Implement the plan and return the reported changes and evidence."""
+        ...
 
     def review(
         self,
@@ -126,7 +136,9 @@ class AgentBackend(Protocol):
         diff: str,
         verification_output: str,
         report: ImplementationReport | None = None,
-    ) -> ReviewResult: ...
+    ) -> ReviewResult:
+        """Review the implementation against the design and plan."""
+        ...
 
     def publish(
         self,
@@ -135,7 +147,9 @@ class AgentBackend(Protocol):
         *,
         branch: str,
         base: str,
-    ) -> str: ...
+    ) -> str:
+        """Open the pull request for the verified branch and return its message."""
+        ...
 
 
 class DeepAgentBackend:
@@ -149,6 +163,7 @@ class DeepAgentBackend:
         runner: CommandRunner | None,
         session_id: str,
     ) -> None:
+        """Bind the resolved configuration and per-run agent workspace."""
         self.config = config
         self.skills_dir = Path(skills_dir)
         self.runner = runner
@@ -157,6 +172,7 @@ class DeepAgentBackend:
     def name(
         self, ctx: AgentContext, previous: str = "", reason: str = ""
     ) -> NameResult:
+        """Generate a concise issue title with the naming agent."""
         prompt = prompts.name_prompt(ctx.issue, ctx.instructions, previous, reason)
         agent = self._agent(
             ctx,
@@ -170,6 +186,7 @@ class DeepAgentBackend:
         return structured
 
     def brainstorm(self, ctx: AgentContext) -> BrainstormResult:
+        """Ask the brainstorm agent for a first design direction and questions."""
         prompt = prompts.brainstorm_prompt(
             ctx.issue, ctx.human_answers, ctx.previous_questions, ctx.instructions
         )
@@ -187,6 +204,7 @@ class DeepAgentBackend:
         path: Path,
         previous_error: str = "",
     ) -> None:
+        """Write the design document with the design agent."""
         prompt = prompts.design_prompt(
             ctx.issue,
             brainstorm,
@@ -204,6 +222,7 @@ class DeepAgentBackend:
         path: Path,
         previous_error: str = "",
     ) -> None:
+        """Write the implementation plan with the planning agent."""
         prompt = prompts.plan_prompt(
             ctx.issue,
             brainstorm,
@@ -217,6 +236,7 @@ class DeepAgentBackend:
     def builder_check(
         self, ctx: AgentContext, design: str, path: Path
     ) -> BuilderCheckResult:
+        """Ask the builder-check agent whether the design is implementable."""
         prompt = prompts.builder_check_prompt(
             ctx.issue,
             _virtual_path(ctx.worktree, path),
@@ -341,6 +361,7 @@ class DeepAgentBackend:
         verification_output: str,
         report: ImplementationReport | None = None,
     ) -> ReviewResult:
+        """Review the implementation with a fresh-context review model."""
         prompt = prompts.review_prompt(
             ctx.issue,
             design,
@@ -368,6 +389,7 @@ class DeepAgentBackend:
         branch: str,
         base: str,
     ) -> str:
+        """Run the publish agent to open the pull request and return its message."""
         prompt = prompts.publish_prompt(
             ctx.issue, ctx.instructions, branch=branch, base=base
         )
@@ -450,9 +472,9 @@ class DeepAgentBackend:
 def _virtual_path(worktree: Path, path: Path) -> str:
     """Return the workspace path the filesystem backend and rules address.
 
-    The backend is rooted at the worktree, so agents see and write
-    worktree-relative paths, never host-absolute ones. The prompt and the
-    matching allow rule must name this same path.
+    The backend is rooted at the worktree, so agents see and write paths relative to the
+    worktree, never host-absolute ones. The prompt and the matching allow rule must name
+    this same path.
     """
     try:
         return "/" + Path(path).relative_to(worktree).as_posix()

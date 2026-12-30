@@ -53,10 +53,10 @@ def implement_issue(services: Services, state: GraphState) -> dict[str, Any]:
 def validate_report(report: ImplementationReport) -> list[str]:
     """Return every reason the controller's report cannot be committed.
 
-    A report must cover at least one task. Every task needs a title and a
-    status; a ``done`` task needs command evidence with a non-empty command and
-    an integer return code. A ``blocked`` task always stops the phase, and its
-    reason is included when it has one.
+    A report must cover at least one task. Every task needs a title and a status; a
+    ``done`` task needs command evidence with a non-empty command and an integer return
+    code. A ``blocked`` task always stops the phase, and its reason is included when it
+    has one.
     """
     if not report.tasks:
         return ["the report has no tasks"]

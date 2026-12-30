@@ -15,8 +15,8 @@ from super_bee.state import GraphState
 def claim_issue(services: Services, state: GraphState) -> dict[str, Any]:
     """Label the issue in progress and keep any existing run record.
 
-    The branch, worktree, and PR URL survive a re-run so a published issue can
-    be recognised without a deterministic branch name.
+    The branch, worktree, and PR URL survive a re-run so a published issue can be
+    recognised without a deterministic branch name.
     """
     number = state["issue"]["number"]
     repo = services.github.repo

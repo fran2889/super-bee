@@ -3,9 +3,9 @@
 
 """Resolve model specs into LangChain chat models.
 
-OpenCode Go is an OpenAI-compatible endpoint rather than a native LangChain
-provider, so it is built with ``ChatOpenAI`` pointed at the Go base URL.
-Every other spec is handed to ``init_chat_model`` unchanged.
+OpenCode Go is an OpenAI-compatible endpoint rather than a native LangChain provider, so
+it is built with ``ChatOpenAI`` pointed at the Go base URL. Every other spec is handed
+to ``init_chat_model`` unchanged.
 """
 
 from __future__ import annotations
@@ -51,8 +51,8 @@ class ModelConfigError(ConfigError):
 def normalize_model_spec(spec: str) -> tuple[str, str]:
     """Split a model spec into ``(provider, model_id)``.
 
-    ``opencode-go:<id>`` and ``opencode-go/<id>`` are both accepted, as is
-    the standard ``provider:model`` form.
+    ``opencode-go:<id>`` and ``opencode-go/<id>`` are both accepted, as is the standard
+    ``provider:model`` form.
     """
     spec = spec.strip()
     if not spec:
@@ -83,8 +83,8 @@ def build_chat_model(
 ) -> BaseChatModel:
     """Build the chat model described by ``spec``.
 
-    OpenCode Go requires an API key, so a missing ``OPENCODE_API_KEY`` is an
-    error rather than a silent fallback.
+    OpenCode Go requires an API key, so a missing ``OPENCODE_API_KEY`` is an error
+    rather than a silent fallback.
     """
     provider, model_id = normalize_model_spec(spec)
     env = os.environ if environ is None else environ
@@ -174,6 +174,7 @@ def validate_models(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> None:
+    """Validate that both configured models can be constructed and used."""
     for spec, needs_tools, needs_structured_output in (
         (model, True, False),
         (review_model, False, True),

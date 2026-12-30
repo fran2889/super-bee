@@ -3,9 +3,9 @@
 
 """Git checkout, worktree, commit, diff, push, and cleanup operations.
 
-The graph is the only component that writes git history. These helpers keep the
-command construction thin: each method maps to one or two ``git`` invocations,
-and the caller decides policy (when to commit, push, or clean up).
+The graph is the only component that writes git history. These helpers keep the command
+construction thin: each method maps to one or two ``git`` invocations, and the caller
+decides policy (when to commit, push, or clean up).
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ class GitError(SuperBeeError):
 class RepoPathError(GitError):
     """Raised when the configured ``repo_path`` is unusable.
 
-    These failures describe invalid input, so the CLI reports them like any
-    other configuration error instead of as a runtime failure.
+    These failures describe invalid input, so the CLI reports them like any other
+    configuration error instead of as a runtime failure.
     """
 
 
@@ -63,8 +63,8 @@ class WorktreeRef:
 def slugify(title: str) -> str:
     """Turn an issue title into a short branch-name slug.
 
-    Lowercases, collapses runs of non-alphanumeric characters into ``-``,
-    trims, caps the result at 40 characters, and falls back to ``"issue"``.
+    Lowercases, collapses runs of non-alphanumeric characters into ``-``, trims, caps
+    the result at 40 characters, and falls back to ``"issue"``.
     """
     slug = _NON_ALPHANUMERIC.sub("-", title.lower()).strip("-")
     slug = slug[:_SLUG_MAX_LENGTH].strip("-")
@@ -80,10 +80,9 @@ def prepare_checkout(
 ) -> Git:
     """Return a :class:`Git` for the base checkout of ``spec``.
 
-    A caller-supplied ``repo_path`` is used as-is and must be a clean git
-    repository. Otherwise a cached clone lives at
-    ``<cache_root>/<owner>__<name>/repo``; a missing clone is created with
-    ``gh repo clone`` and an existing one is fetched.
+    A caller-supplied ``repo_path`` is used as-is and must be a clean git repository.
+    Otherwise a cached clone lives at ``<cache_root>/<owner>__<name>/repo``; a missing
+    clone is created with ``gh repo clone`` and an existing one is fetched.
     """
     if repo_path is not None:
         repo_dir = Path(repo_path).expanduser()
@@ -131,15 +130,16 @@ def prepare_checkout(
 class Git:
     """Git operations for one base checkout and its current worktree.
 
-    Repository-wide commands (fetch, worktree management, branch inspection)
-    run in the base checkout. Commands that touch the working tree -- staging,
-    committing, diffing, resetting, and pushing -- run in the worktree created
-    by the most recent :meth:`add_worktree` call, or in the base checkout when
-    there is none. The graph therefore keeps one ``Git`` per issue and creates
-    its worktree before committing anything.
+    Repository-wide commands (fetch, worktree management, branch inspection) run in the
+    base checkout. Commands that touch the working tree -- staging, committing, diffing,
+    resetting, and pushing -- run in the worktree created by the most recent
+    :meth:`add_worktree` call, or in the base checkout when there is none. The graph
+    therefore keeps one ``Git`` per issue and creates its worktree before committing
+    anything.
     """
 
     def __init__(self, repo_dir: Path, runner: CommandRunner) -> None:
+        """Bind git operations to ``repo_dir`` through ``runner``."""
         self.repo_dir = Path(repo_dir)
         self.runner = runner
         self._worktree: Worktree | None = None
@@ -168,9 +168,9 @@ class Git:
     def resolve_base(self, base_branch: str) -> str:
         """Fetch and resolve ``origin/<base_branch>`` to a commit SHA.
 
-        The local branch may be stale or absent, so the remote-tracking ref is
-        the only trustworthy base. Failures name the branch instead of falling
-        back to a local branch or the working tree.
+        The local branch may be stale or absent, so the remote-tracking ref is the only
+        trustworthy base. Failures name the branch instead of falling back to a local
+        branch or the working tree.
         """
         self.fetch()
         result = self._run(
@@ -203,8 +203,8 @@ class Git:
     def add_worktree(self, path: Path, branch: str | None, base_sha: str) -> Worktree:
         """Create a worktree at ``path`` from ``base_sha``.
 
-        With ``branch=None`` the checkout is detached, so a name can be chosen
-        before any branch exists.
+        With ``branch=None`` the checkout is detached, so a name can be chosen before
+        any branch exists.
         """
         path = Path(path)
         args = ["worktree", "add"]
@@ -247,8 +247,8 @@ class Git:
     def list_worktrees(self) -> list[WorktreeRef]:
         """Return every checkout registered with this repository.
 
-        Includes the main checkout and any linked worktrees, in the order git
-        prints them. A detached checkout has no branch.
+        Includes the main checkout and any linked worktrees, in the order git prints
+        them. A detached checkout has no branch.
         """
         result = self._run("worktree", "list", "--porcelain", cwd=self.repo_dir)
         return _parse_worktrees(result.stdout)
@@ -296,8 +296,8 @@ class Git:
     ) -> str | None:
         """Commit every change, returning the new SHA or ``None`` when clean.
 
-        An explicit git identity is carried into the commit so cached clones
-        outside the user's global git ``includeIf`` paths still work.
+        An explicit git identity is carried into the commit so cached clones outside the
+        user's global git ``includeIf`` paths still work.
         """
         return self._commit(("add", "-A"), message, author_name, author_email)
 
@@ -310,8 +310,8 @@ class Git:
     ) -> str | None:
         """Commit changes to tracked files, leaving untracked files alone.
 
-        Verification may leave build artifacts behind; those stay untracked
-        instead of being folded into the graph-owned commit.
+        Verification may leave build artifacts behind; those stay untracked instead of
+        being folded into the graph-owned commit.
         """
         return self._commit(("add", "-u"), message, author_name, author_email)
 
@@ -325,8 +325,8 @@ class Git:
     ) -> str | None:
         """Commit exactly one file and leave every other change alone.
 
-        ``path`` must live inside the current worktree, so an agent-written
-        stray file cannot ride into the graph-owned commit.
+        ``path`` must live inside the current worktree, so an agent-written stray file
+        cannot ride into the graph-owned commit.
         """
         try:
             relative = Path(path).resolve().relative_to(self._cwd().resolve())
@@ -369,8 +369,8 @@ class Git:
     def status_porcelain(self) -> str:
         """Return tracked changes only, empty when the tracked tree is clean.
 
-        Untracked files are ignored so verification artifacts never read as a
-        dirty tree.
+        Untracked files are ignored so verification artifacts never read as a dirty
+        tree.
         """
         result = self._run("status", "--porcelain", "--untracked-files=no")
         return result.stdout.strip()
@@ -382,10 +382,10 @@ class Git:
     def worktree_diff(self, base_sha: str) -> str:
         """Return the working-tree diff from base, including untracked files.
 
-        Untracked files are included through intent-to-add index entries, which
-        are cleared again afterwards. Only paths that were untracked are reset,
-        so already-staged changes survive and a later ``commit_tracked`` cannot
-        pick the untracked files up.
+        Untracked files are included through intent-to-add index entries, which are
+        cleared again afterwards. Only paths that were untracked are reset, so already-
+        staged changes survive and a later ``commit_tracked`` cannot pick the untracked
+        files up.
         """
         listed = self._run("ls-files", "--others", "--exclude-standard", "-z")
         untracked = [path for path in listed.stdout.split("\0") if path]
@@ -431,9 +431,9 @@ def _remote_slug(url: str) -> str | None:
 def _parse_worktrees(output: str) -> list[WorktreeRef]:
     """Parse ``git worktree list --porcelain`` output into records.
 
-    Each record starts with a ``worktree <path>`` line and may carry a
-    ``branch refs/heads/<name>`` line. Records are separated by blank lines,
-    but the parser also tolerates a missing trailing blank line.
+    Each record starts with a ``worktree <path>`` line and may carry a ``branch`` line
+    naming ``refs/heads/<name>``. Records are separated by blank lines, but the parser
+    also tolerates a missing trailing blank line.
     """
     refs: list[WorktreeRef] = []
     path: Path | None = None
