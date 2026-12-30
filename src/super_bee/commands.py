@@ -30,10 +30,10 @@ _REPOSITORY_ENV_VARS = (
 def git_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
     """Return ``base`` without git's repository-redirection variables.
 
-    A git hook exports variables such as ``GIT_DIR`` to its children, and a
-    child's ``-C`` or ``cwd`` does not override them. Removing the names here
-    keeps the repository named by the caller authoritative. ``base`` defaults to
-    the process environment and is never mutated.
+    A git hook exports variables such as ``GIT_DIR`` to its children, and a child's
+    ``-C`` or ``cwd`` does not override them. Removing the names here keeps the
+    repository named by the caller authoritative. ``base`` defaults to the process
+    environment and is never mutated.
     """
     source = os.environ if base is None else base
     return {
@@ -54,8 +54,7 @@ class CommandResult:
 
     @property
     def output(self) -> str:
-        """Return captured stdout, falling back to stderr, without trailing
-        whitespace."""
+        """Return trimmed stdout, falling back to trimmed stderr."""
         return self.stdout.strip() or self.stderr.strip()
 
 

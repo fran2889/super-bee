@@ -69,8 +69,8 @@ def _repo_spec(owner: str, name: str) -> RepoSpec:
 def parse_target(raw: str) -> Target:
     """Parse an issue URL, repository URL, ``owner/repo`` slug, or SSH remote.
 
-    Only GitHub targets are accepted, and the result is always normalized.
-    Raises :class:`ValueError` for anything else.
+    Only GitHub targets are accepted, and the result is always normalized. Raises
+    :class:`ValueError` for anything else.
     """
     match = _ISSUE_URL_RE.fullmatch(raw)
     if match:

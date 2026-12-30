@@ -65,8 +65,13 @@ tracked in [#16](https://github.com/fran2889/super-bee/issues/16).
    make type-check
    ```
 
-   The SPDX header check is part of `make lint`. `make docstring-check` enforces
-   100% docstring coverage on the public surface.
+   The SPDX header check is part of `make lint`. Ruff's `D` rules enforce
+   docstring style, and `make docstring-check` enforces 100% docstring coverage
+   on the public surface. `make format` reflows docstrings with docformatter at
+   88 columns for summaries and descriptions. docformatter 1.7.8 can split an
+   inline literal or corrupt a two-sentence summary followed by a description,
+   and it accepts the corrupted result; read the diff and reword rather than
+   lowering the gate.
 
    Apply fixes with:
 
@@ -75,11 +80,11 @@ tracked in [#16](https://github.com/fran2889/super-bee/issues/16).
    make lint-fix
    ```
 
-   Ruff checks 88 columns, pyflakes and syntax errors, import order, and the
-   SPDX header. Pyright runs in strict mode with the relaxations recorded and
-   justified in `pyproject.toml` for the untyped runtime stack, `GraphState`,
-   and the test fakes. The conventions the tools cannot check are in
-   [Code conventions](#code-conventions).
+   Ruff checks 88 columns, pyflakes and syntax errors, docstring rules, import
+   order, and the SPDX header. Pyright runs in strict mode with the relaxations
+   recorded and justified in `pyproject.toml` for the untyped runtime stack,
+   `GraphState`, and the test fakes. The conventions the tools cannot check are
+   in [Code conventions](#code-conventions).
 
 5. **Run and build:**
 
@@ -121,8 +126,8 @@ make install
 **Git hooks.** `make hooks` installs the [`pre-commit`](https://pre-commit.com)
 hooks declared in `.pre-commit-config.yaml`:
 
-- `pre-commit` runs `ruff check --fix`, `docformatter`, and `ruff format` on
-  staged Python files.
+- `pre-commit` runs `ruff check --fix`, `docformatter` (on staged files under
+  `src/super_bee/`), and `ruff format` on staged Python files.
 - `pre-push` runs `make type-check test check-docs docstring-check`, so the
   slower gates fail before CI sees them.
 - `commit-msg` runs `gitlint` with the checked-in `.gitlint` configuration. See
@@ -163,6 +168,13 @@ The conventions the tools cannot check are reviewed by hand:
   `github.py` own those writes, and an agent never gets `git` or `gh` access.
 - Public APIs document the contract a caller needs, including injected
   dependencies. Treat untrusted input as `object` and narrow it before use.
+- Docstrings: `make docstring-check` measures coverage over the public surface
+  of `src/super_bee/` and fails below 100 percent. Private helpers, nested
+  functions, and tests are out of scope. `make format` reflows docstrings with
+  docformatter at 88 columns for summaries and descriptions. The summary is one
+  sentence. docformatter 1.7.8 can split an inline literal or corrupt a
+  two-sentence summary followed by a description, and it accepts the corrupted
+  result; read the diff and reword rather than lowering the gate.
 - Use `from __future__ import annotations` in modules that benefit from it.
 - Prose: no em dashes; use a colon, a semicolon, or two sentences. Use the
   Oxford comma.

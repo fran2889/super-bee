@@ -3,11 +3,11 @@
 
 """Local claim sidecars that record why an issue is in progress.
 
-A sidecar is written when an issue is claimed and removed on every terminal
-outcome. If a run is killed before it can clean up, the sidecar tells recovery
-whether the issue came from the ready queue (and may be requeued) or from an
-explicit target (and must not be). A missing sidecar is read as explicit: a
-crashed manual run is never silently requeued.
+A sidecar is written when an issue is claimed and removed on every terminal outcome. If
+a run is killed before it can clean up, the sidecar tells recovery whether the issue
+came from the ready queue (and may be requeued) or from an explicit target (and must not
+be). A missing sidecar is read as explicit: a crashed manual run is never silently
+requeued.
 """
 
 from __future__ import annotations
@@ -49,9 +49,9 @@ class ClaimStore:
     def write(self, repo: str, record: ClaimRecord) -> Path:
         """Atomically write ``record`` for ``repo`` and return its path.
 
-        The write goes through a temporary file in the same directory so a hard
-        kill leaves either the previous sidecar or the new one, never a
-        truncated JSON document.
+        The write goes through a temporary file in the same directory so a hard kill
+        leaves either the previous sidecar or the new one, never a truncated JSON
+        document.
         """
         directory = self._directory(repo)
         directory.mkdir(parents=True, exist_ok=True)

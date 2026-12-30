@@ -3,17 +3,17 @@
 
 """Resolution of the repository verification command.
 
-The command is either configured explicitly (repo-scope ``verify_command``) or
-auto-detected from the base checkout. Detection never guesses between unrelated
-suites: zero or multiple language candidates is an error the user fixes by
-setting ``verify_command``. A Makefile ``test`` target is the repository's
-declared gate and always wins over language detection. When detection selects
-``make test``, a Makefile ``install`` target is resolved as the setup step and
-run before the gate on each verification phase, so the gate sees the environment
-the repository's own install target builds. An explicit ``verify_command`` runs
-exactly as written and gets no setup step. Repository stack families are
-detected separately from markers and the verify command, so a configured verify
-command still narrows the command allowlist to the stacks the repository uses.
+The command is either configured explicitly (repo-scope ``verify_command``) or auto-
+detected from the base checkout. Detection never guesses between unrelated suites: zero
+or multiple language candidates is an error the user fixes by setting
+``verify_command``. A Makefile ``test`` target is the repository's declared gate and
+always wins over language detection. When detection selects ``make test``, a Makefile
+``install`` target is resolved as the setup step and run before the gate on each
+verification phase, so the gate sees the environment the repository's own install target
+builds. An explicit ``verify_command`` runs exactly as written and gets no setup step.
+Repository stack families are detected separately from markers and the verify command,
+so a configured verify command still narrows the command allowlist to the stacks the
+repository uses.
 """
 
 from __future__ import annotations
@@ -115,12 +115,12 @@ class VerifyError(ValueError):
 def resolve_verify_command(configured: str | None, repo_root: Path) -> VerifyCommand:
     """Resolve the verification command for ``repo_root``.
 
-    An explicit ``configured`` command always wins over detection and runs
-    exactly as written. Otherwise the repository is inspected; exactly one
-    language candidate is required, unless a Makefile ``test`` target declares
-    the gate. When detection selects ``make test``, a Makefile ``install``
-    target becomes the setup command. Raises :class:`VerifyError` for invalid
-    commands, no candidate, or several candidates.
+    An explicit ``configured`` command always wins over detection and runs exactly as
+    written. Otherwise the repository is inspected; exactly one language candidate is
+    required, unless a Makefile ``test`` target declares the gate. When detection
+    selects ``make test``, a Makefile ``install`` target becomes the setup command.
+    Raises :class:`VerifyError` for invalid commands, no candidate, or several
+    candidates.
     """
     root = Path(repo_root)
 
@@ -169,10 +169,9 @@ def detect_families(
 ) -> frozenset[Family]:
     """Return the stack families present in ``repo_root``.
 
-    Markers describe the repository, and the first token of ``verify_argv`` adds
-    the family the verification command runs even without markers. Multiple
-    matches union, so a polyglot repository reports every family it has a marker
-    or command hint for.
+    Markers describe the repository, and the first token of ``verify_argv`` adds the
+    family the verification command runs even without markers. Multiple matches union,
+    so a polyglot repository reports every family it has a marker or command hint for.
     """
     root = Path(repo_root)
     families: set[Family] = set()
@@ -228,9 +227,9 @@ def _parse(command: str, origin: str) -> tuple[str, ...]:
 def _detect(repo_root: Path) -> list[str]:
     """Return the verification command candidates found in ``repo_root``.
 
-    A Makefile ``test`` target is the repository's declared gate, so it wins
-    over language detection even when another runner's markers are present.
-    Without one, the language candidates are returned and must be unambiguous.
+    A Makefile ``test`` target is the repository's declared gate, so it wins over
+    language detection even when another runner's markers are present. Without one, the
+    language candidates are returned and must be unambiguous.
     """
     makefile = _read_text(repo_root / "Makefile")
     if makefile is not None and _TEST_TARGET_RE.search(makefile):
@@ -257,8 +256,8 @@ def _detect(repo_root: Path) -> list[str]:
 def _detect_pytest(repo_root: Path) -> str | None:
     """Return the single pytest candidate, preferring a uv project.
 
-    All pytest signals describe the same test suite, so they count as one
-    candidate rather than making a repository with a ``conftest.py`` ambiguous.
+    All pytest signals describe the same test suite, so they count as one candidate
+    rather than making a repository with a ``conftest.py`` ambiguous.
     """
     if (repo_root / "uv.lock").is_file():
         pyproject = _read_text(repo_root / "pyproject.toml")

@@ -3,10 +3,10 @@
 
 """The checkpointed state threaded through the workflow graph.
 
-LangGraph merges node return values into this mapping. Only ``issue_url``,
-``repo``, and ``claim_source`` are known before the graph starts; every later
-field is filled by the node that produces it. :func:`initial_state` supplies the
-values the graph expects to exist from the first superstep.
+LangGraph merges node return values into this mapping. Only ``issue_url``, ``repo``, and
+``claim_source`` are known before the graph starts; every later field is filled by the
+node that produces it. :func:`initial_state` supplies the values the graph expects to
+exist from the first superstep.
 """
 
 from __future__ import annotations

@@ -3,8 +3,8 @@
 
 """The collaborators a workflow run needs, grouped for the graph nodes.
 
-One :class:`Services` instance belongs to exactly one issue: its ``git`` is
-scoped to that issue's worktree and must not be shared between workers.
+One :class:`Services` instance belongs to exactly one issue: its ``git`` is scoped to
+that issue's worktree and must not be shared between workers.
 """
 
 from __future__ import annotations

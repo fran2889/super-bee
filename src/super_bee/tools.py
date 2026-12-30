@@ -3,9 +3,9 @@
 
 """The single, allowlisted command surface exposed to the implementation agent.
 
-Commands are parsed into argv and never run through a shell. A command must
-start with an allowlisted prefix, and argv tokens that could reach the network
-or a remote repository are rejected outright.
+Commands are parsed into argv and never run through a shell. A command must start with
+an allowlisted prefix, and argv tokens that could reach the network or a remote
+repository are rejected outright.
 """
 
 from __future__ import annotations
@@ -120,8 +120,8 @@ def _output_tail(text: str) -> str:
 def _bounded_diff(text: str) -> str:
     """Return ``text`` whole, or its tail plus a truncation marker.
 
-    A truncated diff is capped at ``_DIFF_MAX_CHARS`` characters including the
-    marker, so a large review never overruns the caller's context budget.
+    A truncated diff is capped at ``_DIFF_MAX_CHARS`` characters including the marker,
+    so a large review never overruns the caller's context budget.
     """
     if len(text) <= _DIFF_MAX_CHARS:
         return text
@@ -146,10 +146,10 @@ def _partial_output(exc: subprocess.TimeoutExpired) -> str:
 class _CallableStructuredTool(StructuredTool):
     """A LangChain tool that can also be called directly with its input.
 
-    ``make_run_command_tool`` must return ``Callable[[str], str]`` while still
-    handing a regular tool to the agent framework. ``StructuredTool`` is not
-    itself callable in langchain-core 1.x, so this subclass restores the direct-
-    call contract on top of the normal ``invoke`` behaviour.
+    ``make_run_command_tool`` must return ``Callable[[str], str]`` while still handing a
+    regular tool to the agent framework. ``StructuredTool`` is not itself callable in
+    langchain-core 1.x, so this subclass restores the direct call contract on top of the
+    normal ``invoke`` behaviour.
     """
 
     def __call__(self, command: str) -> str:
@@ -207,19 +207,19 @@ def make_run_command_tool(
 def make_worktree_diff_tool(read_diff: Callable[[], str]) -> BaseTool:
     """Return a no-argument, read-only tool exposing the work in progress.
 
-    ``read_diff`` is called with no arguments on every invocation, so the
-    controller always sees the current working-tree diff rather than a snapshot
-    captured when the tool was built. The tool never edits, commits, or pushes.
+    ``read_diff`` is called with no arguments on every invocation, so the controller
+    always sees the current working-tree diff rather than a snapshot captured when the
+    tool was built. The tool never edits, commits, or pushes.
     """
 
     @tool
     def worktree_diff() -> str:
         """Read the diff of the worktree against the base commit.
 
-        Use this to review every change made so far, including files that are
-        not yet committed or tracked. The tool takes no arguments and returns
-        the complete diff, or a bounded tail with a truncation marker when the
-        diff is longer than 20,000 characters.
+        Use this to review every change made so far, including files that are not yet
+        committed or tracked. The tool takes no arguments and returns the complete diff,
+        or a bounded tail with a truncation marker when the diff is longer than 20,000
+        characters.
         """
         return _bounded_diff(read_diff())
 
@@ -246,9 +246,9 @@ def make_open_pull_request_tool(
     def open_pull_request(title: str, body: str) -> str:
         """Open the pull request for the current branch.
 
-        Pass the title and body you wrote from the repository's template and
-        guidance. Returns the pull request URL, or an ``error:`` string the
-        caller can correct and retry.
+        Pass the title and body you wrote from the repository's template and guidance.
+        Returns the pull request URL, or an ``error:`` string the caller can correct and
+        retry.
         """
         try:
             url = github.create_pr(

@@ -3,11 +3,10 @@
 
 """A thin wrapper over the authenticated GitHub API and issue-comment helpers.
 
-GitHub is reached through :mod:`ghapi` using the token the already-authenticated
-``gh`` CLI provides. super-bee reads that token with ``gh auth token`` into
-memory and never writes it to disk, config, logs, or a child-process
-environment. Methods translate to endpoint calls and parse their responses into
-immutable records.
+GitHub is reached through :mod:`ghapi` using the token the already-authenticated ``gh``
+CLI provides. super-bee reads that token with ``gh auth token`` into memory and never
+writes it to disk, config, logs, or a child-process environment. Methods translate to
+endpoint calls and parse their responses into immutable records.
 """
 
 from __future__ import annotations
@@ -319,8 +318,8 @@ class GitHub:
     ) -> list[PullRequestSummary]:
         """Return up to ``limit`` merged PRs without the excluded labels.
 
-        The window is over-fetched and filtered locally so unmerged or excluded
-        PRs cannot crowd out human ones. A GitHub failure yields no examples.
+        The window is over-fetched and filtered locally so unmerged or excluded PRs
+        cannot crowd out human ones. A GitHub failure yields no examples.
         """
         if limit < 1:
             return []
@@ -369,8 +368,8 @@ class GitHub:
     def upsert_pr_comment(self, pr_url: str, body: str, marker: str) -> str:
         """Create or update the last pull-request comment carrying ``marker``.
 
-        Pull-request conversation comments are issue comments, so the REST
-        issue-comment endpoint performs lookup, update, and creation.
+        Pull-request conversation comments are issue comments, so the REST issue-comment
+        endpoint performs lookup, update, and creation.
         """
         number = self._pr_number(pr_url)
         target = _last_marker_payload(self._comments(number), marker)

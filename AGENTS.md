@@ -116,8 +116,8 @@ Do not leave finished work unchecked or batch the updates at the end.
   ```
   Ruff enforces the header through `CPY001` with an anchored `notice-rgx`.
 - Ruff enforces the gate in `pyproject.toml`: 88 columns, pyflakes and syntax
-  errors, import sorting, and the SPDX header. The manual conventions are in
-  [CONTRIBUTING.md](./CONTRIBUTING.md#code-conventions).
+  errors, docstring rules, import sorting, and the SPDX header. The manual
+  conventions are in [CONTRIBUTING.md](./CONTRIBUTING.md#code-conventions).
 - Keep Pyright strict clean. Add explicit types at boundaries and avoid `Any`
   unless it is genuinely the type. The relaxations in `pyproject.toml` exist for
   the untyped runtime stack, the `GraphState` `TypedDict`, and the test fakes;
@@ -159,6 +159,18 @@ contributors are unlikely to reorder existing fields, while agents may.
 - Fields keep source order within their group. Do not reorder initialized
   fields.
 - An override keeps the base class order.
+
+### Docstrings
+
+- Every public module, class, function, and method has a docstring. Ruff's `D`
+  rules and `make docstring-check` (interrogate at 100 percent over
+  `src/super_bee/`) enforce it. Private helpers, nested functions, and tests are
+  out of scope.
+- The summary is one sentence. `make format` reflows docstrings with
+  docformatter: summaries and descriptions at 88 columns.
+- docformatter 1.7.8 can split a Sphinx inline literal or corrupt a two-sentence
+  summary followed by a description, and it accepts the result. Review the diff
+  and reword; do not lower the gate.
 
 ## Testing
 

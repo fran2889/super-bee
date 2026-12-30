@@ -17,8 +17,8 @@ class InputError(SuperBeeError):
 class RunFailure(SuperBeeError):
     """Raised when a workflow stage fails.
 
-    ``stage`` identifies the workflow stage that failed and ``detail`` carries
-    human-readable context about the failure.
+    ``stage`` identifies the workflow stage that failed and ``detail`` carries human-
+    readable context about the failure.
     """
 
     def __init__(self, stage: str, detail: str):

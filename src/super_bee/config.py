@@ -3,14 +3,14 @@
 
 """Configuration models and global/repo/environment resolution.
 
-Two optional YAML files supply configuration: a global file with agent profiles
-and portable defaults, and a repo file with overrides plus repo-specific
-settings. Values are resolved with the precedence ``CLI flag -> environment ->
-repo -> global -> built-in default``.
+Two optional YAML files supply configuration: a global file with agent profiles and
+portable defaults, and a repo file with overrides plus repo-specific settings.
 
-Environment values come from :mod:`pydantic_settings`; the YAML files keep
-separate schemas because the repo file is normally read from a git object and
-may only partially override the global agent catalog.
+Precedence: ``CLI flag -> environment -> repo -> global -> built-in default``.
+
+Environment values come from :mod:`pydantic_settings`; the YAML files keep separate
+schemas because the repo file is normally read from a git object and may only partially
+override the global agent catalog.
 """
 
 from __future__ import annotations
@@ -325,8 +325,8 @@ class EnvSettings(BaseSettings):
 class _MappingEnvSource(EnvSettingsSource):
     """Read ``SUPER_BEE_*`` values from an explicit mapping.
 
-    The settings class still owns prefix handling, blank filtering, and
-    validation; this source only replaces ``os.environ`` as the input.
+    The settings class still owns prefix handling, blank filtering, and validation; this
+    source only replaces ``os.environ`` as the input.
     """
 
     def __init__(self, settings_cls: type[EnvSettings], env: Mapping[str, str]) -> None:
@@ -472,9 +472,8 @@ def resolve_config(
 ) -> ResolvedConfig:
     """Merge global, repo, environment, and CLI configuration.
 
-    Raises :class:`ConfigError` when no agent profile or model can be selected,
-    when the selected profile is unknown, or when an environment override is
-    malformed.
+    Raises :class:`ConfigError` when no agent profile or model can be selected, when the
+    selected profile is unknown, or when an environment override is malformed.
     """
     env_config = _env_settings(env)
     catalog = _merged_agents(global_config, repo_config)
@@ -575,11 +574,11 @@ def resolve_allowed_commands(
 ) -> tuple[str, ...]:
     """Return the command allowlist for a run.
 
-    An explicit ``allowed_commands`` list always wins. Otherwise detected
-    families replace the built-in defaults with their curated prefixes; with no
-    detected family the defaults apply. The canonical verify and setup commands
-    are always permitted as whole command prefixes, so the gate the graph must
-    run is never denied and nothing wider is added.
+    An explicit ``allowed_commands`` list always wins. Otherwise detected families
+    replace the built-in defaults with their curated prefixes; with no detected family
+    the defaults apply. The canonical verify and setup commands are always permitted as
+    whole command prefixes, so the gate the graph must run is never denied and nothing
+    wider is added.
     """
     if config.allowed_commands_explicit:
         commands = config.allowed_commands

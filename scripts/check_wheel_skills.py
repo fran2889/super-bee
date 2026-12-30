@@ -9,6 +9,7 @@ from super_bee.skills import skills_dir, verify_manifest
 
 
 def main() -> int:
+    """Verify the built wheel contains the vendored skill tree."""
     root = skills_dir()
     for name in ("LICENSE", "SOURCE.md", "MANIFEST.json"):
         path = root / name

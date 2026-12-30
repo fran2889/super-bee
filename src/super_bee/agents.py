@@ -3,14 +3,12 @@
 
 """The Deep Agent backend used by every agent phase.
 
-Each phase builds a fresh Deep Agent over the issue worktree. The vendored
-skills live outside that worktree, so a :class:`CompositeBackend` mounts them at
-``/skills/``; they never appear in the target repository, the diff, or the pull
-request.
+Each phase builds a fresh Deep Agent over the issue worktree. The vendored skills live
+outside that worktree, so a :class:`CompositeBackend` mounts them at ``/skills/``; they
+never appear in the target repository, the diff, or the pull request.
 
-Review is deliberately not a Deep Agent: it is a fresh-context chat-model call
-with structured output and no tools, so it can judge the change without changing
-it.
+Review is deliberately not a Deep Agent: it is a fresh-context chat-model call with
+structured output and no tools, so it can judge the change without changing it.
 """
 
 from __future__ import annotations
@@ -474,9 +472,9 @@ class DeepAgentBackend:
 def _virtual_path(worktree: Path, path: Path) -> str:
     """Return the workspace path the filesystem backend and rules address.
 
-    The backend is rooted at the worktree, so agents see and write worktree-
-    relative paths, never host-absolute ones. The prompt and the matching allow
-    rule must name this same path.
+    The backend is rooted at the worktree, so agents see and write paths relative to the
+    worktree, never host-absolute ones. The prompt and the matching allow rule must name
+    this same path.
     """
     try:
         return "/" + Path(path).relative_to(worktree).as_posix()
